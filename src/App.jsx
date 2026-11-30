@@ -190,7 +190,7 @@ const AppContent = () => {
       const [route, param] = rawHash.split('/');
 
       // Role-Based Access Control Route Guards
-      if (['admin', 'reports', 'audit', 'users', 'contractors'].includes(route) && currentRole !== ROLES.ADMIN) {
+      if (['admin', 'audit', 'users', 'contractors'].includes(route) && currentRole !== ROLES.ADMIN) {
         window.location.hash = '#pipeline';
         setActiveView('pipeline');
         return;
@@ -454,8 +454,8 @@ const AppContent = () => {
                 </div>
               )}
 
-              {/* VIEW 6: REPORTS & CSV EXPORT (Admin Only) */}
-              {activeView === 'reports' && currentRole === ROLES.ADMIN && (
+              {/* VIEW 6: STAGE-WISE & MASTER REPORTS + CSV EXPORT */}
+              {activeView === 'reports' && (
                 <ReportsCenter />
               )}
 

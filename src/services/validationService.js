@@ -74,11 +74,43 @@ export const formatDuration = (startIso, endIso) => {
   return `${secs}s`;
 };
 
-export const validateHRStep = (data) => {
+export const normalizeGovId = (value) =>
+  String(value || '').replace(/[\s-]+/g, '').trim().toUpperCase();
+
+export const validateHRStep = (data, { existingWorkers = [], currentWorkerId = null } = {}) => {
   const errors = {};
 
   if (!data?.fullName?.trim() && !data?.assignedWorkerId?.trim()) {
     errors.fullName = 'Enter at least Worker Full Name (or Employee ID) to register.';
+  }
+
+  // Mandatory & Unique Government ID / Aadhaar validation
+  const idType = String(data?.idProofType || 'Aadhaar').trim();
+  const rawIdRef = String(data?.idProofRef || '').trim();
+  const normIdRef = normalizeGovId(rawIdRef);
+
+  if (!normIdRef) {
+    errors.idProofRef = `${idType} / Govt ID reference number is mandatory.`;
+  } else if (idType.toLowerCase().includes('aadhaar')) {
+    if (!/^\d{12}$/.test(normIdRef)) {
+      errors.idProofRef = 'Aadhaar number must be exactly 12 digits (spaces/hyphens optional).';
+    }
+  } else if (normIdRef.length < 5) {
+    errors.idProofRef = `${idType} reference number must be at least 5 characters.`;
+  }
+
+  if (!errors.idProofRef && Array.isArray(existingWorkers) && existingWorkers.length > 0) {
+    const duplicateGov = existingWorkers.find(
+      (w) => w && w.id !== currentWorkerId && normalizeGovId(w.hr?.idProofRef) === normIdRef
+    );
+    if (duplicateGov) {
+      errors.idProofRef = `Duplicate ID: ${duplicateGov.hr?.idProofType || 'Govt ID'} already registered to ${duplicateGov.hr?.fullName || 'another worker'} (${duplicateGov.assignedWorkerId || duplicateGov.id}).`;
+    }
+  }
+
+  // Mandatory Portrait Photo validation (prevents blank photo boxes on Gate Pass / Induction Report)
+  if (!String(data?.photo || '').trim()) {
+    errors.photo = 'Worker portrait photograph is mandatory for induction certificate & Gate Pass ID Card.';
   }
 
   return {
@@ -221,6 +253,8 @@ export const getWorkerMissingDetails = (worker) => {
   // Step 1: HR Profile
   const hrMissing = [];
   if (!worker.hr?.fullName?.trim()) hrMissing.push('Full candidate name');
+  if (!worker.hr?.idProofRef?.trim()) hrMissing.push('Valid Aadhaar / Govt ID reference');
+  if (!String(worker.hr?.photo || worker.photo || '').trim()) hrMissing.push('Worker portrait photograph');
   if (!worker.hr?.mobileNumber?.trim()) hrMissing.push('Contact mobile number');
   if (!worker.hr?.contractorName?.trim()) hrMissing.push('Contractor agency name');
   if (!worker.hr?.trade) hrMissing.push('Trade category');

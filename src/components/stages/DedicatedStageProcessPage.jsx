@@ -434,7 +434,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
           {selectedStageTab === STAGES.HR && (
             <Step1HR
               key={worker.id}
-              initialData={worker.hr ? { ...worker.hr, assignedWorkerId: worker.assignedWorkerId } : null}
+              initialData={worker.hr ? { ...worker.hr, assignedWorkerId: worker.assignedWorkerId, id: worker.id } : null}
               onSave={(hrData) => handleStageSave(updateWorkerHR?.(worker.id, hrData))}
               isReadOnly={!canEditStage(STAGES.HR)}
             />

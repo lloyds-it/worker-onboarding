@@ -4,10 +4,12 @@ import { CAMPS, BLOCKS, DEFAULT_DROPDOWN_MASTERS } from '../../types/constants';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 
 export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser } = useAuth();
-  const { dropdownMasters = {} } = useWorkers();
+  const { dropdownMasters = {}, updateWorkerPhoto } = useWorkers();
+  const workerPhoto = String(worker?.hr?.photo || worker?.photo || '').trim();
 
   const campOptions = useMemo(() => {
     const base = dropdownMasters?.camps?.length ? dropdownMasters.camps : CAMPS;
@@ -80,6 +82,9 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
     const errs = {};
     if (!formData.campName) errs.campName = 'Camp selection is required.';
     if (!formData.roomNumber?.trim()) errs.roomNumber = 'Room number is required.';
+    if (!workerPhoto) {
+      errs.photo = 'Worker portrait photograph is required before final induction completion & Gate Pass activation.';
+    }
 
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
@@ -129,6 +134,31 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
               <li key={field} style={{ marginBottom: '2px' }}>{msg}</li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {!workerPhoto && (
+        <div style={{
+          marginBottom: '1.25rem',
+          padding: '1rem',
+          borderRadius: '8px',
+          border: '1px solid var(--danger-solid, #EF4444)',
+          backgroundColor: 'rgba(239, 68, 68, 0.06)'
+        }}>
+          <div style={{ fontWeight: 700, color: 'var(--danger-solid, #EF4444)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+            Mandatory Portrait Photograph Missing — Upload Before Final Completion
+          </div>
+          <WorkerPhotoUpload
+            photo={workerPhoto}
+            onChange={(photoDataUrl) => {
+              if (worker?.id) {
+                updateWorkerPhoto(worker.id, photoDataUrl);
+                setErrors(prev => ({ ...prev, photo: null }));
+              }
+            }}
+            isReadOnly={isReadOnly}
+            label="Capture / Upload Worker Portrait Photo (Mandatory for Induction Report & Gate Pass) *"
+          />
         </div>
       )}
 

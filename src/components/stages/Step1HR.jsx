@@ -237,7 +237,10 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
     e.preventDefault();
     if (isReadOnly || isSubmitting) return;
 
-    const validation = validateHRStep(formData);
+    const validation = validateHRStep(formData, {
+      existingWorkers: workers,
+      currentWorkerId: initialData?.id || null
+    });
     if (!validation.isValid) {
       setErrors(validation.errors);
       const firstErrorEl = document.querySelector('.form-input.error');
@@ -299,8 +302,13 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
         photo={formData.photo}
         onChange={(photoDataUrl) => handleChange('photo', photoDataUrl)}
         isReadOnly={isReadOnly}
-        label="Worker Portrait Photograph (Official Gate Pass ID Card)"
+        label="Worker Portrait Photograph (Official Gate Pass ID Card) *"
       />
+      {errors.photo && (
+        <div className="error-text" style={{ marginTop: '-0.75rem', marginBottom: '1rem', fontWeight: 600 }}>
+          {errors.photo}
+        </div>
+      )}
 
       <div className="form-grid">
         {/* Employee ID (Created at HR Start Page) */}
@@ -469,13 +477,13 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
         {/* ID Proof Reference */}
         <div className="form-group">
           <label htmlFor="worker-id-ref">
-            ID Proof Reference No.
+            ID Proof Reference No. <span className="required">*</span>
           </label>
           <input
             id="worker-id-ref"
             type="text"
             className={`form-input ${errors.idProofRef ? 'error' : ''}`}
-            placeholder="e.g. 8821 4452 9012"
+            placeholder="e.g. 8821 4452 9012 (Mandatory & Unique)"
             value={formData.idProofRef}
             onChange={(e) => handleChange('idProofRef', e.target.value)}
             disabled={isReadOnly}

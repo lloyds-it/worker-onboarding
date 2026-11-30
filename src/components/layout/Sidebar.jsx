@@ -251,6 +251,17 @@ export const Sidebar = ({
               <Building2 size={18} />
               <span>HR Department Dashboard</span>
             </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="HR Reports & Export"
+              title={isCollapsed ? "HR Reports & Export" : undefined}
+            >
+              <FileText size={18} />
+              <span>HR Reports &amp; Export</span>
+            </button>
           </>
         )}
 
@@ -284,6 +295,17 @@ export const Sidebar = ({
             >
               <Activity size={18} />
               <span>Medical Vitals Dashboard</span>
+            </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="Medical Reports & Export"
+              title={isCollapsed ? "Medical Reports & Export" : undefined}
+            >
+              <FileText size={18} />
+              <span>Medical Reports &amp; Export</span>
             </button>
           </>
         )}
@@ -319,6 +341,17 @@ export const Sidebar = ({
               <ShieldCheck size={18} />
               <span>PPE Equipment Ledger</span>
             </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="EHS Safety Reports & Export"
+              title={isCollapsed ? "EHS Safety Reports & Export" : undefined}
+            >
+              <FileText size={18} />
+              <span>EHS Reports &amp; Export</span>
+            </button>
           </>
         )}
 
@@ -353,6 +386,17 @@ export const Sidebar = ({
               <Activity size={18} />
               <span>IT Systems & CWMS Sync</span>
             </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="IT Reports & Export"
+              title={isCollapsed ? "IT Reports & Export" : undefined}
+            >
+              <FileText size={18} />
+              <span>IT Reports &amp; Export</span>
+            </button>
           </>
         )}
 
@@ -386,6 +430,17 @@ export const Sidebar = ({
             >
               <Building2 size={18} />
               <span>Gondwana Bed Capacity</span>
+            </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="Camp Reports & Export"
+              title={isCollapsed ? "Camp Reports & Export" : undefined}
+            >
+              <FileText size={18} />
+              <span>Camp Reports &amp; Export</span>
             </button>
           </>
         )}

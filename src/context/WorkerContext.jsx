@@ -403,10 +403,10 @@ export const WorkerProvider = ({ children }) => {
   const updateWorkerHR = async (workerId, hrData) => {
     if (currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN) {
       showToast('Unauthorized: Only HR Operations can update HR candidate profiles.', 'danger');
-      return;
+      return { ok: false };
     }
 
-    const { assignedWorkerId: inputEmployeeId, ...cleanHrData } = hrData || {};
+    const { assignedWorkerId: inputEmployeeId, id: _ignoredWorkerId, ...cleanHrData } = hrData || {};
 
     const updated = workers.map(w => {
       if (w.id !== workerId) return w;
@@ -463,13 +463,13 @@ export const WorkerProvider = ({ children }) => {
       const hasPriorRecord = Boolean(w.medical && (w.medical.fitnessStatus || w.medical.examinedAt || w.medical.examinerName));
       const updatedHistory = hasPriorRecord
         ? [
-            {
-              ...w.medical,
-              history: undefined,
-              archivedAt: now
-            },
-            ...existingHistory
-          ]
+          {
+            ...w.medical,
+            history: undefined,
+            archivedAt: now
+          },
+          ...existingHistory
+        ]
         : existingHistory;
 
       let nextStage = STAGES.FLAGGED;

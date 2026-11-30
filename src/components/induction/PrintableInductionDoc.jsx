@@ -25,6 +25,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
   const safety = worker?.safety || {};
   const it = worker?.it || {};
   const camp = worker?.camp || {};
+  const workerPhoto = String(hr?.photo || worker?.photo || '').trim();
 
   const resolveRoleSignature = (role, recordedOfficerText) => {
     if (recordedOfficerText) {
@@ -184,8 +185,12 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
               <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '18%', backgroundColor: '#F8FAFC' }}><strong>Contractor License No:</strong></td>
               <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '18%' }}>{hr.contractorLicense || '—'}</td>
               <td rowSpan="4" style={{ width: '95px', textAlign: 'center', verticalAlign: 'middle', border: '1px solid #CBD5E0', padding: '4px', backgroundColor: '#FAFAFA' }}>
-                {hr.photo ? (
-                  <img src={hr.photo} alt="Worker" style={{ width: '80px', height: '90px', objectFit: 'cover', border: '1.5px solid #0F172A', display: 'block', margin: '0 auto' }} />
+                {workerPhoto ? (
+                  <img
+                    src={workerPhoto}
+                    alt={hr.fullName || 'Worker'}
+                    style={{ width: '80px', height: '90px', objectFit: 'cover', border: '1.5px solid #0F172A', display: 'block', margin: '0 auto' }}
+                  />
                 ) : (
                   <div style={{ width: '80px', height: '90px', border: '1px dashed #94A3B8', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto', fontSize: '0.7rem', color: '#64748B' }}>
                     Affix Photo

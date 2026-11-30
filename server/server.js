@@ -1292,6 +1292,85 @@ app.post('/api/workers/reconcile', authenticateToken, async (req, res) => {
 });
 
 // POST new worker (Step 1: HR Registration - Restricted to ADMIN and HR)
+// Serialized FIFO lock protecting Worker ID / Employee ID sequence allocation against concurrent HR desks
+let _workerRegistrationLock = Promise.resolve();
+const withWorkerRegistrationLock = (taskFn) => {
+  const next = _workerRegistrationLock.then(() => taskFn(), () => taskFn());
+  _workerRegistrationLock = next.catch(() => {});
+  return next;
+};
+
+const normalizeGovIdServer = (value) =>
+  String(value || '').replace(/[\s-]+/g, '').trim().toUpperCase();
+
+const allocateUniqueWorkerIds = (existingWorkers, requestedWorker, { isUpdate = false } = {}) => {
+  const year = new Date().getFullYear();
+  const usedIds = new Set(existingWorkers.map(w => String(w.id || '').trim()).filter(Boolean));
+
+  let refId = String(requestedWorker.id || '').trim();
+  if (!isUpdate && (!refId || usedIds.has(refId))) {
+    let maxRef = 0;
+    existingWorkers.forEach(w => {
+      const m = String(w.id || '').match(/-(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxRef) maxRef = n;
+      }
+    });
+    do {
+      maxRef += 1;
+      refId = `WRK-${year}-${String(maxRef).padStart(3, '0')}`;
+    } while (usedIds.has(refId));
+  }
+
+  const usedEmpIds = new Set(
+    existingWorkers
+      .filter(w => w.id !== refId)
+      .map(w => String(w.assignedWorkerId || '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  let empId = String(requestedWorker.assignedWorkerId || '').trim().toUpperCase();
+  if (!empId || usedEmpIds.has(empId)) {
+    const cleanContractor = String(requestedWorker.hr?.contractorCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const cleanLocation = String(requestedWorker.hr?.locationCode || '15').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || '15';
+    if (cleanContractor) {
+      const prefix = `${cleanContractor}${cleanLocation}`;
+      let maxSeq = 0;
+      existingWorkers.forEach(w => {
+        const raw = String(w.assignedWorkerId || '').trim().toUpperCase();
+        if (raw.startsWith(prefix)) {
+          const suffix = raw.slice(prefix.length);
+          if (/^\d+$/.test(suffix)) {
+            const n = parseInt(suffix, 10);
+            if (n > maxSeq) maxSeq = n;
+          }
+        }
+      });
+      do {
+        maxSeq += 1;
+        empId = `${prefix}${String(maxSeq).padStart(4, '0')}`;
+      } while (usedEmpIds.has(empId));
+    } else {
+      let maxNum = 1000;
+      existingWorkers.forEach(w => {
+        const match = String(w.assignedWorkerId || '').match(/-(\d+)$/);
+        if (match) {
+          const n = parseInt(match[1], 10);
+          if (n > maxNum) maxNum = n;
+        }
+      });
+      do {
+        maxNum += 1;
+        empId = `LME-${year}-${maxNum}`;
+      } while (usedEmpIds.has(empId));
+    }
+  }
+
+  return { id: refId, assignedWorkerId: empId };
+};
+
+// POST Register New Worker (Step 1: HR -> Medical Queue)
 app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR']), async (req, res) => {
   try {
     const { _isUpdate, ...newWorker } = req.body || {};
@@ -1302,67 +1381,96 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR']), async 
       newWorker.hr.fullName = newWorker.assignedWorkerId ? `Candidate (${newWorker.assignedWorkerId})` : 'Unnamed Candidate';
     }
 
-    const existing = await dbGetAllWorkers();
+    const txResult = await withWorkerRegistrationLock(async () => {
+      const existing = await dbGetAllWorkers();
+      const targetIdForMatch = _isUpdate ? newWorker.id : null;
+      const existingRecord = _isUpdate ? existing.find(w => w.id === newWorker.id) : null;
 
-    // Prevent accidental overwrite of an existing worker when browser state had not loaded all records yet
-    if (!_isUpdate && existing.some(w => w.id === newWorker.id)) {
-      const year = new Date().getFullYear();
-      let maxRef = 0;
-      existing.forEach(w => {
-        const m = String(w.id || '').match(/-(\d+)$/);
-        if (m) {
-          const n = parseInt(m[1], 10);
-          if (n > maxRef) maxRef = n;
-        }
-      });
-      newWorker.id = `WRK-${year}-${String(maxRef + 1).padStart(3, '0')}`;
-    }
+      // 1. Strict Backend Govt ID / Aadhaar Mandatory & Uniqueness Validation
+      const idType = String(newWorker.hr.idProofType || 'Aadhaar').trim();
+      const normGovId = normalizeGovIdServer(newWorker.hr.idProofRef);
+      if (!normGovId) {
+        return {
+          status: 400,
+          body: { success: false, error: `${idType} / Govt ID reference number is mandatory and cannot be blank.` }
+        };
+      }
+      if (idType.toLowerCase().includes('aadhaar') && !/^\d{12}$/.test(normGovId)) {
+        return {
+          status: 400,
+          body: { success: false, error: 'Aadhaar reference number must be exactly 12 digits.' }
+        };
+      }
+      if (!idType.toLowerCase().includes('aadhaar') && normGovId.length < 5) {
+        return {
+          status: 400,
+          body: { success: false, error: `${idType} reference number must be at least 5 characters.` }
+        };
+      }
 
-    if (!_isUpdate) {
-      newWorker.stage = Number(newWorker.stage) || 2;
-      newWorker.status = newWorker.status || 'IN_PROGRESS';
-    }
+      const dupGov = existing.find(
+        w => w && w.id !== targetIdForMatch && normalizeGovIdServer(w.hr?.idProofRef) === normGovId
+      );
+      if (dupGov) {
+        return {
+          status: 400,
+          body: {
+            success: false,
+            error: `Duplicate Govt ID: ${dupGov.hr?.idProofType || idType} (${newWorker.hr.idProofRef}) is already registered to ${dupGov.hr?.fullName || 'another worker'} (${dupGov.assignedWorkerId || dupGov.id}).`
+          }
+        };
+      }
 
-    // Ensure Employee ID is created at HR intake if not already provided
-    if (!newWorker.assignedWorkerId || !String(newWorker.assignedWorkerId).trim()) {
-      const year = new Date().getFullYear();
-      let maxNum = 1000;
-      existing.forEach(w => {
-        const match = String(w.assignedWorkerId || '').match(/-(\d+)$/);
-        if (match) {
-          const n = parseInt(match[1], 10);
-          if (n > maxNum) maxNum = n;
-        }
-      });
-      newWorker.assignedWorkerId = `LME-${year}-${maxNum + 1}`;
-    } else {
-      newWorker.assignedWorkerId = String(newWorker.assignedWorkerId).trim();
-    }
+      // 2. Strict Portrait Photo Mandatory Validation (allow preserving existing stored photo during metadata edits)
+      const effectivePhoto = String(newWorker.hr.photo || existingRecord?.hr?.photo || '').trim();
+      if (!effectivePhoto) {
+        return {
+          status: 400,
+          body: { success: false, error: 'Worker portrait photograph is mandatory before submitting HR registration.' }
+        };
+      }
+      newWorker.hr.photo = effectivePhoto;
 
-    const saved = await dbRegisterWorkerHR(newWorker);
+      // 3. Concurrency-Safe Server ID Allocation (prevents duplicate Worker / Employee IDs across parallel HR desks)
+      const allocated = allocateUniqueWorkerIds(existing, newWorker, { isUpdate: Boolean(_isUpdate) });
+      newWorker.id = allocated.id;
+      newWorker.assignedWorkerId = allocated.assignedWorkerId;
 
-    let emailNotification = null;
-    if (!_isUpdate && saved.stage === 2) {
-      syncAccountsWithStore();
-      emailNotification = await notifyNextStageUsers({
-        transitionKey: 'STEP_1_TO_MEDICAL',
-        nextRoles: ['MEDICAL'],
-        worker: saved,
-        accounts: SYSTEM_ACCOUNTS,
-        actor: req.user,
-        extraDetails: `Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
-      });
-    }
+      if (!_isUpdate) {
+        newWorker.stage = Number(newWorker.stage) || 2;
+        newWorker.status = newWorker.status || 'IN_PROGRESS';
+      }
 
-    res.status(201).json({ success: true, data: saved, emailNotification });
+      const saved = await dbRegisterWorkerHR(newWorker);
+
+      let emailNotification = null;
+      if (!_isUpdate && saved.stage === 2) {
+        syncAccountsWithStore();
+        emailNotification = await notifyNextStageUsers({
+          transitionKey: 'STEP_1_TO_MEDICAL',
+          nextRoles: ['MEDICAL'],
+          worker: saved,
+          accounts: SYSTEM_ACCOUNTS,
+          actor: req.user,
+          extraDetails: `Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
+        });
+      }
+
+      return {
+        status: _isUpdate ? 200 : 201,
+        body: { success: true, data: saved, emailNotification }
+      };
+    });
+
+    res.status(txResult.status).json(txResult.body);
   } catch (err) {
     console.error('[API POST /api/workers] Error:', err.message);
     res.status(500).json({ success: false, error: 'Database write error during candidate registration.' });
   }
 });
 
-// PATCH Worker Photo (Direct to Fabric SQL - Restricted to ADMIN, HR, IT)
-app.patch('/api/workers/:id/photo', authenticateToken, requireRole(['ADMIN', 'HR', 'IT']), async (req, res) => {
+// PATCH Worker Photo (Direct to Fabric SQL - Restricted to ADMIN, HR, IT, CAMP)
+app.patch('/api/workers/:id/photo', authenticateToken, requireRole(['ADMIN', 'HR', 'IT', 'CAMP']), async (req, res) => {
   try {
     const { id } = req.params;
     const { photo } = req.body || {};
@@ -1472,6 +1580,15 @@ app.patch('/api/workers/:id/camp', authenticateToken, requireRole(['ADMIN', 'CAM
     const { camp, worker } = req.body || {};
     if (!camp || !worker) {
       return res.status(400).json({ success: false, error: 'Invalid camp accommodation payload.' });
+    }
+    const existingList = await dbGetAllWorkers();
+    const existingWorker = existingList.find(w => w.id === id);
+    const hasPhoto = Boolean(String(worker.hr?.photo || worker.photo || existingWorker?.hr?.photo || '').trim());
+    if (!hasPhoto) {
+      return res.status(400).json({
+        success: false,
+        error: 'Worker portrait photograph is required before completing induction and activating the Gate Pass.'
+      });
     }
     const updated = await dbUpdateCamp(id, camp, worker);
     syncAccountsWithStore();

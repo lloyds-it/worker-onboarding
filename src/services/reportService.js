@@ -269,3 +269,319 @@ export const exportWorkersToCSV = (workers) => {
   link.click();
   document.body.removeChild(link);
 };
+
+const csvEscape = (value) => {
+  const s = value === null || value === undefined ? '' : String(value);
+  return `"${s.replace(/"/g, '""')}"`;
+};
+
+export const getStageActivityDate = (worker, reportStage = 'ALL') => {
+  if (!worker) return '';
+  switch (reportStage) {
+    case 'HR':
+      return worker.stageTimestamps?.hrAt || worker.createdAt || '';
+    case 'MEDICAL':
+      return worker.medical?.examinedAt || worker.stageTimestamps?.medicalAt || worker.updatedAt || '';
+    case 'SAFETY':
+      return worker.safety?.briefedAt || worker.safety?.inductionDate || worker.stageTimestamps?.safetyAt || worker.updatedAt || '';
+    case 'IT':
+      return worker.it?.enrolledAt || worker.it?.itDate || worker.stageTimestamps?.itAt || worker.updatedAt || '';
+    case 'CAMP':
+      return worker.camp?.allocatedAt || worker.camp?.allocationDate || worker.stageTimestamps?.campAt || worker.completedAt || worker.updatedAt || '';
+    default:
+      return worker.createdAt || '';
+  }
+};
+
+export const hasStageRecord = (worker, reportStage = 'ALL') => {
+  if (!worker) return false;
+  switch (reportStage) {
+    case 'HR':
+      return Boolean(worker.hr && (worker.hr.fullName || worker.assignedWorkerId || worker.hr.idProofRef));
+    case 'MEDICAL':
+      return Boolean(
+        worker.medical &&
+        (worker.medical.fitnessStatus || worker.medical.examinedAt || worker.medical.examinerName || worker.medical.bloodGroup)
+      );
+    case 'SAFETY':
+      return Boolean(
+        worker.safety &&
+        (worker.safety.briefingDone || worker.safety.safetyOfficerName || (worker.safety.ppeIssued && worker.safety.ppeIssued.length > 0))
+      );
+    case 'IT':
+      return Boolean(
+        worker.it &&
+        (worker.it.faceBiometricRegistered || worker.it.cwmsRegistered || worker.it.campusMasterRegistered || worker.it.itAdminSignature || worker.it.enrolledAt)
+      );
+    case 'CAMP':
+      return Boolean(
+        worker.camp &&
+        (worker.camp.campName || worker.camp.roomNumber || worker.camp.gatePassActive || worker.camp.allocatedAt)
+      );
+    default:
+      return true;
+  }
+};
+
+const parseActivityTimestampMs = (rawValue) => {
+  if (!rawValue) return null;
+  const s = String(rawValue).trim();
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00` : s;
+  const ms = new Date(normalized).getTime();
+  return Number.isNaN(ms) ? null : ms;
+};
+
+export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', filters = {}) => {
+  const {
+    fromDate = '',
+    toDate = '',
+    searchQuery = '',
+    contractor = 'ALL',
+    trade = 'ALL',
+    location = 'ALL',
+    stageStatus = 'ALL',
+    fitness = 'ALL',
+    bloodGroup = 'ALL',
+    alcoholTest = 'ALL',
+    ppeItem = 'ALL',
+    safetyOfficer = 'ALL',
+    biometricStatus = 'ALL',
+    cwmsStatus = 'ALL',
+    campName = 'ALL',
+    blockNumber = 'ALL',
+    gatePassStatus = 'ALL'
+  } = filters || {};
+
+  const fromMs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
+  const toMs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
+  const q = String(searchQuery || '').trim().toLowerCase();
+
+  return (workers || []).filter((w) => {
+    if (!hasStageRecord(w, reportStage)) return false;
+
+    // Date range filter against the stage's recorded date/timestamp
+    if (fromMs !== null || toMs !== null) {
+      const actMs = parseActivityTimestampMs(getStageActivityDate(w, reportStage));
+      if (actMs === null) return false;
+      if (fromMs !== null && actMs < fromMs) return false;
+      if (toMs !== null && actMs > toMs) return false;
+    }
+
+    // Free-text search
+    if (q) {
+      const hay = [
+        w.id,
+        w.assignedWorkerId,
+        w.hr?.fullName,
+        w.hr?.fatherHusbandName,
+        w.hr?.mobileNumber,
+        w.hr?.idProofRef,
+        w.hr?.contractorName,
+        w.hr?.contractorCode
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    if (contractor !== 'ALL' && w.hr?.contractorName !== contractor) return false;
+    if (trade !== 'ALL' && w.hr?.trade !== trade) return false;
+
+    if (reportStage === 'HR') {
+      if (location !== 'ALL' && String(w.hr?.locationCode || '') !== String(location)) return false;
+      if (stageStatus !== 'ALL' && String(w.stage) !== String(stageStatus)) return false;
+    }
+
+    if (reportStage === 'MEDICAL' || reportStage === 'ALL') {
+      if (fitness !== 'ALL') {
+        if (fitness === 'PENDING' && w.medical?.fitnessStatus) return false;
+        if (fitness !== 'PENDING' && w.medical?.fitnessStatus !== fitness) return false;
+      }
+    }
+
+    if (reportStage === 'MEDICAL') {
+      if (bloodGroup !== 'ALL' && (w.medical?.bloodGroup || '') !== bloodGroup) return false;
+      if (alcoholTest !== 'ALL' && (w.medical?.alcoholTest || '') !== alcoholTest) return false;
+    }
+
+    if (reportStage === 'SAFETY') {
+      if (ppeItem !== 'ALL' && !(w.safety?.ppeIssued || []).includes(ppeItem)) return false;
+      if (safetyOfficer !== 'ALL' && (w.safety?.safetyOfficerName || '') !== safetyOfficer) return false;
+    }
+
+    if (reportStage === 'IT') {
+      if (biometricStatus === 'ENROLLED' && !w.it?.faceBiometricRegistered) return false;
+      if (biometricStatus === 'PENDING' && w.it?.faceBiometricRegistered) return false;
+      if (cwmsStatus === 'SYNCED' && !w.it?.cwmsRegistered) return false;
+      if (cwmsStatus === 'PENDING' && w.it?.cwmsRegistered) return false;
+    }
+
+    if (reportStage === 'CAMP') {
+      if (campName !== 'ALL' && (w.camp?.campName || '') !== campName) return false;
+      if (blockNumber !== 'ALL' && (w.camp?.blockNumber || '') !== blockNumber) return false;
+      if (gatePassStatus === 'ACTIVE' && !w.camp?.gatePassActive) return false;
+      if (gatePassStatus === 'INACTIVE' && w.camp?.gatePassActive) return false;
+    }
+
+    return true;
+  });
+};
+
+export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
+  if (reportStage === 'ALL' || reportStage === 'ADMIN') {
+    exportWorkersToCSV(workers);
+    return;
+  }
+
+  let headers = [];
+  let rows = [];
+
+  if (reportStage === 'HR') {
+    headers = [
+      'System ID', 'Employee ID', 'Worker Full Name', 'Father/Husband Name', 'DOB', 'Age', 'Gender',
+      'Mobile Number', 'Govt ID Type', 'Govt ID Ref No', 'Contractor Agency', 'Contractor Code',
+      'Contractor License', 'Location Code', 'Working Location', 'Trade', 'Activity',
+      'Residential Address', 'Emergency Contact', 'Emergency Relation', 'Emergency Mobile',
+      'Photo Uploaded', 'Current Stage', 'HR Registered At'
+    ];
+    rows = workers.map(w => [
+      w.id,
+      w.assignedWorkerId || 'PENDING',
+      csvEscape(w.hr?.fullName),
+      csvEscape(w.hr?.fatherHusbandName),
+      w.hr?.dob || '',
+      w.hr?.age || '',
+      w.hr?.gender || '',
+      w.hr?.mobileNumber || '',
+      csvEscape(w.hr?.idProofType),
+      csvEscape(w.hr?.idProofRef),
+      csvEscape(w.hr?.contractorName),
+      csvEscape(w.hr?.contractorCode),
+      csvEscape(w.hr?.contractorLicense),
+      csvEscape(w.hr?.locationCode),
+      csvEscape(w.hr?.workingLocation || w.hr?.locationName),
+      csvEscape(w.hr?.trade),
+      csvEscape(w.hr?.activity),
+      csvEscape(w.hr?.address),
+      csvEscape(w.hr?.emergencyPerson),
+      csvEscape(w.hr?.emergencyRelationship),
+      w.hr?.emergencyMobile || '',
+      String(w.hr?.photo || w.photo || '').trim() ? 'YES' : 'NO',
+      w.stage,
+      csvEscape(formatTimestamp(getStageActivityDate(w, 'HR')))
+    ]);
+  } else if (reportStage === 'MEDICAL') {
+    headers = [
+      'System ID', 'Employee ID', 'Worker Full Name', 'Contractor Agency', 'Trade',
+      'Blood Group', 'Height (cm)', 'Weight (kg)', 'BMI', 'BMI Category',
+      'BP (Sys/Dia)', 'SpO2 (%)', 'Pulse (bpm)', 'Resp Rate', 'RBS (mg/dL)',
+      'Alcohol Test', 'Color Vision', 'Distant Vision', 'Hearing Test', 'Vertigo/Height',
+      'Pre-Existing Illness', 'Fitness Verdict', 'Follow-Up Days', 'Follow-Up Date',
+      'Prior Exam History Count', 'Medical Officer', 'Remarks', 'Examined At'
+    ];
+    rows = workers.map(w => [
+      w.id,
+      w.assignedWorkerId || 'PENDING',
+      csvEscape(w.hr?.fullName),
+      csvEscape(w.hr?.contractorName),
+      csvEscape(w.hr?.trade),
+      csvEscape(w.medical?.bloodGroup),
+      w.medical?.heightCm || '',
+      w.medical?.weightKg || '',
+      w.medical?.bmi || '',
+      csvEscape(w.medical?.bmiCategory),
+      w.medical?.bpSystolic ? `${w.medical.bpSystolic}/${w.medical.bpDiastolic}` : '',
+      w.medical?.spo2 || '',
+      w.medical?.pulseRate || '',
+      w.medical?.respirationRate || '',
+      w.medical?.rbs || '',
+      csvEscape(w.medical?.alcoholTest),
+      csvEscape(w.medical?.colorVision),
+      csvEscape(w.medical?.distantVision),
+      csvEscape(w.medical?.hearingTest),
+      csvEscape(w.medical?.vertigoTest),
+      csvEscape(w.medical?.preExistingIllness),
+      csvEscape(w.medical?.fitnessStatus),
+      w.medical?.followUpDays || '',
+      w.medical?.followUpDate || '',
+      Array.isArray(w.medical?.history) ? w.medical.history.length : 0,
+      csvEscape(w.medical?.examinerName),
+      csvEscape(w.medical?.medicalRemarks),
+      csvEscape(formatTimestamp(getStageActivityDate(w, 'MEDICAL')))
+    ]);
+  } else if (reportStage === 'SAFETY') {
+    headers = [
+      'System ID', 'Employee ID', 'Worker Full Name', 'Contractor Agency', 'Trade',
+      'Briefing Completed', 'Topics Covered Count', 'Topics Covered',
+      'PPE Items Count', 'PPE Items Dispatched', 'PPE Notes',
+      'Safety Officer', 'Induction Date'
+    ];
+    rows = workers.map(w => [
+      w.id,
+      w.assignedWorkerId || 'PENDING',
+      csvEscape(w.hr?.fullName),
+      csvEscape(w.hr?.contractorName),
+      csvEscape(w.hr?.trade),
+      w.safety?.briefingDone ? 'YES' : 'NO',
+      Array.isArray(w.safety?.topicsCovered) ? w.safety.topicsCovered.length : 0,
+      csvEscape((w.safety?.topicsCovered || []).join('; ')),
+      Array.isArray(w.safety?.ppeIssued) ? w.safety.ppeIssued.length : 0,
+      csvEscape((w.safety?.ppeIssued || []).join('; ')),
+      csvEscape(w.safety?.ppeNotes),
+      csvEscape(w.safety?.safetyOfficerName),
+      csvEscape(w.safety?.inductionDate || formatTimestamp(getStageActivityDate(w, 'SAFETY')))
+    ]);
+  } else if (reportStage === 'IT') {
+    headers = [
+      'System ID', 'Employee ID', 'Worker Full Name', 'Contractor Agency', 'Trade',
+      'Face Biometric Enrolled', 'CWMS Registered', 'Campus Master Registered',
+      'Declaration Undertaking', 'IT Admin Officer', 'Enrollment Date'
+    ];
+    rows = workers.map(w => [
+      w.id,
+      w.assignedWorkerId || 'PENDING',
+      csvEscape(w.hr?.fullName),
+      csvEscape(w.hr?.contractorName),
+      csvEscape(w.hr?.trade),
+      w.it?.faceBiometricRegistered ? 'YES' : 'NO',
+      w.it?.cwmsRegistered ? 'YES' : 'NO',
+      w.it?.campusMasterRegistered ? 'YES' : 'NO',
+      w.it?.undertakingAccepted ? 'ACCEPTED' : 'PENDING',
+      csvEscape(w.it?.itAdminSignature),
+      csvEscape(w.it?.itDate || formatTimestamp(getStageActivityDate(w, 'IT')))
+    ]);
+  } else if (reportStage === 'CAMP') {
+    headers = [
+      'System ID', 'Employee ID', 'Worker Full Name', 'Contractor Agency', 'Trade',
+      'Camp Facility', 'Block Number', 'Room Number', 'Bed Number',
+      'Contractor Supervisor', 'Supervisor Mobile', 'Gate Pass Status',
+      'Allocated By', 'Allocation Date'
+    ];
+    rows = workers.map(w => [
+      w.id,
+      w.assignedWorkerId || 'PENDING',
+      csvEscape(w.hr?.fullName),
+      csvEscape(w.hr?.contractorName),
+      csvEscape(w.hr?.trade),
+      csvEscape(w.camp?.campName),
+      csvEscape(w.camp?.blockNumber),
+      csvEscape(w.camp?.roomNumber),
+      csvEscape(w.camp?.bedNumber),
+      csvEscape(w.camp?.contractorSupervisor),
+      w.camp?.supervisorMobile || '',
+      w.camp?.gatePassActive ? 'ACTIVE' : 'INACTIVE',
+      csvEscape(w.camp?.allocatedBy),
+      csvEscape(w.camp?.allocationDate || formatTimestamp(getStageActivityDate(w, 'CAMP')))
+    ]);
+  }
+
+  const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+  const encodedUri = encodeURI(csvContent);
+  const link = document.createElement('a');
+  link.setAttribute('href', encodedUri);
+  link.setAttribute('download', `Lloyd_${reportStage}_Stage_Report_${new Date().toISOString().slice(0, 10)}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};

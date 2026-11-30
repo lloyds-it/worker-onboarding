@@ -61,7 +61,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
   // Safe object references
   const hr = currentWorker?.hr || {};
   const medical = currentWorker?.medical || {};
-  const workerPhoto = hr?.photo || '';
+  const workerPhoto = String(hr?.photo || currentWorker?.photo || '').trim();
 
   // View modes: 'both' (side-by-side), 'flip' (3D flip card), 'front', 'back'
   const [viewMode, setViewMode] = useState('both');
