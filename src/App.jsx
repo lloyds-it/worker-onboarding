@@ -6,6 +6,7 @@ import { LoginPage } from './components/auth/LoginPage';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { PipelineOverview } from './components/dashboard/PipelineOverview';
+import { StageKPICards } from './components/dashboard/StageKPICards';
 import { WorkerTable } from './components/dashboard/WorkerTable';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { Toast } from './components/common/Toast';
@@ -429,7 +430,7 @@ const AppContent = () => {
                     )}
                   </div>
 
-                  {currentRole === ROLES.ADMIN && <PipelineOverview />}
+                  {currentRole === ROLES.ADMIN ? <PipelineOverview /> : <StageKPICards />}
 
                   <WorkerTable
                     onOpenProcessModal={handleStartProcessWorker}
