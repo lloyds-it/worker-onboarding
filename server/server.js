@@ -170,13 +170,13 @@ const SYSTEM_ACCOUNTS = [
   },
   {
     id: 'USR-LEAD-01',
-    name: 'Executive Leadership (Director / President)',
+    name: 'Leadership',
     email: (process.env.LEADERSHIP_EMAIL || 'leadership@lloyds.in').toLowerCase(),
     aliases: ['leadership', 'president', 'director', 'leadership@lloyds.in', 'president@lloyds.in', 'director@lloyds.in'],
     passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-LEAD-01'], 10),
     role: 'LEADERSHIP',
-    designation: 'President / Executive Director',
-    department: 'Executive Leadership Board'
+    designation: 'Leadership',
+    department: 'Leadership'
   }
 ];
 
@@ -323,9 +323,9 @@ const DEFAULT_USER_MASTER_CONFIG = {
       canManageMasters: false
     },
     LEADERSHIP: {
-      label: 'Executive Leadership (Director / President)',
-      department: 'Executive Leadership Board',
-      defaultDesignation: 'President / Executive Director',
+      label: 'Leadership',
+      department: 'Leadership',
+      defaultDesignation: 'Leadership',
       canViewAllStages: false,
       canExportReports: false,
       canManageMasters: false
@@ -618,7 +618,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
       }
       const deptMap = {
         ADMIN: 'Site Administration & Master Control',
-        LEADERSHIP: 'Executive Leadership Board',
+        LEADERSHIP: 'Leadership',
         HR: 'Human Resources',
         MEDICAL: 'Occupational Health & Medical Services',
         SAFETY: 'Environment, Health & Safety',
@@ -627,7 +627,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
       };
       const desigMap = {
         ADMIN: 'Site Administrator',
-        LEADERSHIP: 'President / Executive Director',
+        LEADERSHIP: 'Leadership',
         HR: 'HR Operations Lead',
         MEDICAL: 'Chief Medical Officer',
         SAFETY: 'Lead EHS Safety Engineer',

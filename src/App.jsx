@@ -340,7 +340,7 @@ const AppContent = () => {
 
   const getPageTitle = () => {
     if (currentRole === ROLES.ADMIN) return 'Executive Workforce Pipeline & Control Center';
-    if (currentRole === ROLES.LEADERSHIP) return 'Executive Leadership KPI Command';
+    if (currentRole === ROLES.LEADERSHIP) return 'Leadership KPI Overview';
     if (currentRole === ROLES.HR) return 'HR Candidate Registration & Intake (Step 1)';
     if (currentRole === ROLES.MEDICAL) return 'Medical Screening & Fitness Verification Queue (Step 2)';
     if (currentRole === ROLES.SAFETY) return 'EHS Safety Briefing & PPE Kit Issuance (Step 3)';

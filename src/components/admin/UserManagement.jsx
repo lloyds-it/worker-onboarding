@@ -586,7 +586,7 @@ export const UserManagement = () => {
                     <option value={ROLES.SAFETY}>EHS Safety (Step 3)</option>
                     <option value={ROLES.IT}>IT Systems &amp; Biometrics (Step 4)</option>
                     <option value={ROLES.CAMP}>Camp Housing (Step 5)</option>
-                    <option value={ROLES.LEADERSHIP}>Executive Leadership (President / Director — KPI Only)</option>
+                    <option value={ROLES.LEADERSHIP}>Leadership</option>
                     <option value={ROLES.ADMIN}>Chief Administrator (Executive Full Access)</option>
                   </SearchableSelect>
                 </div>
@@ -966,7 +966,7 @@ export const UserManagement = () => {
                     <option value={ROLES.SAFETY}>EHS Safety (Step 3)</option>
                     <option value={ROLES.IT}>IT Systems &amp; Biometrics (Step 4)</option>
                     <option value={ROLES.CAMP}>Camp Housing (Step 5)</option>
-                    <option value={ROLES.LEADERSHIP}>Executive Leadership (President / Director — KPI Only)</option>
+                    <option value={ROLES.LEADERSHIP}>Leadership</option>
                     <option value={ROLES.ADMIN}>Chief Administrator</option>
                   </SearchableSelect>
                 </div>

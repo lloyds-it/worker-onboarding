@@ -39,9 +39,9 @@ export const DEFAULT_USER_MASTER_CONFIG = {
       canManageMasters: true
     },
     [ROLES.LEADERSHIP]: {
-      label: 'Executive Leadership (Director / President)',
-      department: 'Executive Leadership Board',
-      defaultDesignation: 'President / Executive Director',
+      label: 'Leadership',
+      department: 'Leadership',
+      defaultDesignation: 'Leadership',
       canViewAllStages: false,
       canExportReports: false,
       canManageMasters: false
@@ -137,14 +137,14 @@ export const HARDCODED_ADMIN = {
 
 export const HARDCODED_LEADERSHIP = {
   id: 'USR-LEAD-01',
-  name: 'Executive Leadership (Director / President)',
-  designation: 'President / Executive Director',
+  name: 'Leadership',
+  designation: 'Leadership',
   email: 'leadership@lloyds.in',
   alias: 'leadership',
   aliases: ['leadership', 'president', 'director', 'leadership@lloyds.in', 'president@lloyds.in', 'director@lloyds.in'],
   password: 'Lloyds@2026#',
   role: ROLES.LEADERSHIP,
-  department: 'Executive Leadership Board',
+  department: 'Leadership',
   status: 'ACTIVE',
   createdAt: '2026-09-01T08:00:00Z'
 };

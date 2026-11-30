@@ -51,12 +51,38 @@ export const AdminDashboard = ({
     return `${y}-${m}-${day}`;
   };
 
-  const applyDatePreset = (daysBack) => {
+  const getPresetRange = (daysBack) => {
     const end = new Date();
     const start = new Date();
     start.setDate(end.getDate() - daysBack);
-    setFromDate(toLocalDateStr(start));
-    setToDate(toLocalDateStr(end));
+    return { startStr: toLocalDateStr(start), endStr: toLocalDateStr(end) };
+  };
+
+  const isDatePresetActive = (daysBack) => {
+    const { startStr, endStr } = getPresetRange(daysBack);
+    return fromDate === startStr && toDate === endStr;
+  };
+
+  const applyDatePreset = (daysBack) => {
+    const { startStr, endStr } = getPresetRange(daysBack);
+    if (fromDate === startStr && toDate === endStr) {
+      setFromDate('');
+      setToDate('');
+      return;
+    }
+    setFromDate(startStr);
+    setToDate(endStr);
+  };
+
+  const toggleSingleDateFilter = (dateStr) => {
+    if (!dateStr || dateStr === 'Unknown') return;
+    if (fromDate === dateStr && toDate === dateStr) {
+      setFromDate('');
+      setToDate('');
+    } else {
+      setFromDate(dateStr);
+      setToDate(dateStr);
+    }
   };
 
   const contractorOptions = useMemo(() => {
@@ -159,13 +185,13 @@ export const AdminDashboard = ({
               }}
             >
               {isLeadershipView ? <Crown size={12} /> : <ShieldCheck size={12} />}
-              {isLeadershipView ? 'EXECUTIVE LEADERSHIP KPI PORTAL (READ-ONLY)' : 'CHIEF ADMINISTRATOR CONTROL CENTER'}
+              {isLeadershipView ? 'LEADERSHIP KPI PORTAL (READ-ONLY)' : 'CHIEF ADMINISTRATOR CONTROL CENTER'}
             </span>
             <span style={{ fontSize: '0.75rem', color: '#CBD5E1' }}>
               {isSyncing && workers.length === 0
                 ? 'Syncing live database records...'
                 : (isLeadershipView
-                  ? 'Director & President Real-Time Workforce Telemetry'
+                  ? 'Leadership Real-Time Workforce Telemetry'
                   : 'System Health: Optimal (OWASP ASVS & WCAG Compliant)')}
             </span>
           </div>
@@ -252,13 +278,31 @@ export const AdminDashboard = ({
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }} onClick={() => applyDatePreset(0)}>
+            <button
+              type="button"
+              className={`btn ${isDatePresetActive(0) ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }}
+              onClick={() => applyDatePreset(0)}
+              title="Click again to clear Today filter"
+            >
               Today
             </button>
-            <button type="button" className="btn btn-secondary" style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }} onClick={() => applyDatePreset(6)}>
+            <button
+              type="button"
+              className={`btn ${isDatePresetActive(6) ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }}
+              onClick={() => applyDatePreset(6)}
+              title="Click again to clear Last 7 Days filter"
+            >
               Last 7 Days
             </button>
-            <button type="button" className="btn btn-secondary" style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }} onClick={() => applyDatePreset(29)}>
+            <button
+              type="button"
+              className={`btn ${isDatePresetActive(29) ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }}
+              onClick={() => applyDatePreset(29)}
+              title="Click again to clear Last 30 Days filter"
+            >
               Last 30 Days
             </button>
             <input
@@ -572,11 +616,12 @@ export const AdminDashboard = ({
               {stats.dailyTrend.map(day => {
                 const totalHeightPct = Math.max(8, Math.round((day.total / maxTrendTotal) * 100));
                 const compHeightPct = day.total > 0 ? Math.round((day.completed / maxTrendTotal) * 100) : 0;
+                const isSelectedDay = fromDate === day.date && toDate === day.date;
                 return (
                   <div
                     key={day.date}
-                    onClick={() => { setFromDate(day.date); setToDate(day.date); }}
-                    title={`${day.date}: ${day.total} registered, ${day.completed} completed, ${day.flagged} unfit (Click to filter)`}
+                    onClick={() => toggleSingleDateFilter(day.date)}
+                    title={`${day.date}: ${day.total} registered, ${day.completed} completed, ${day.flagged} unfit (${isSelectedDay ? 'Click again to clear filter' : 'Click to filter'})`}
                     style={{
                       flex: '1 1 28px',
                       minWidth: '28px',
@@ -586,7 +631,10 @@ export const AdminDashboard = ({
                       justifyContent: 'flex-end',
                       alignItems: 'center',
                       cursor: 'pointer',
-                      gap: '3px'
+                      gap: '3px',
+                      borderRadius: '6px 6px 0 0',
+                      backgroundColor: isSelectedDay ? 'rgba(232, 35, 41, 0.08)' : 'transparent',
+                      outline: isSelectedDay ? '1.5px solid var(--brand-primary)' : 'none'
                     }}
                   >
                     <div style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)' }}>
@@ -703,25 +751,26 @@ export const AdminDashboard = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {stats.hr.dateWiseRegistrations.map(row => (
-                    <tr
-                      key={row.date}
-                      style={{ cursor: row.date !== 'Unknown' ? 'pointer' : 'default' }}
-                      onClick={() => {
-                        if (row.date !== 'Unknown') {
-                          setFromDate(row.date);
-                          setToDate(row.date);
-                        }
-                      }}
-                      title={row.date !== 'Unknown' ? `Click to filter KPIs to ${row.date}` : undefined}
-                    >
-                      <td style={{ fontWeight: 700, fontFamily: 'var(--font-family-mono)' }}>{row.date}</td>
-                      <td style={{ fontWeight: 700 }}>{row.total}</td>
-                      <td style={{ color: 'var(--success-solid)', fontWeight: 700 }}>{row.completed}</td>
-                      <td style={{ color: 'var(--warning-solid)', fontWeight: 600 }}>{row.inProgress}</td>
-                      <td style={{ color: 'var(--danger-solid)', fontWeight: 600 }}>{row.flagged}</td>
-                    </tr>
-                  ))}
+                  {stats.hr.dateWiseRegistrations.map(row => {
+                    const isSelectedRow = row.date !== 'Unknown' && fromDate === row.date && toDate === row.date;
+                    return (
+                      <tr
+                        key={row.date}
+                        style={{
+                          cursor: row.date !== 'Unknown' ? 'pointer' : 'default',
+                          backgroundColor: isSelectedRow ? 'rgba(232, 35, 41, 0.08)' : undefined
+                        }}
+                        onClick={() => toggleSingleDateFilter(row.date)}
+                        title={row.date !== 'Unknown' ? (isSelectedRow ? `Click again to clear ${row.date} filter` : `Click to filter KPIs to ${row.date}`) : undefined}
+                      >
+                        <td style={{ fontWeight: 700, fontFamily: 'var(--font-family-mono)', color: isSelectedRow ? 'var(--brand-primary)' : undefined }}>{row.date}</td>
+                        <td style={{ fontWeight: 700 }}>{row.total}</td>
+                        <td style={{ color: 'var(--success-solid)', fontWeight: 700 }}>{row.completed}</td>
+                        <td style={{ color: 'var(--warning-solid)', fontWeight: 600 }}>{row.inProgress}</td>
+                        <td style={{ color: 'var(--danger-solid)', fontWeight: 600 }}>{row.flagged}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}

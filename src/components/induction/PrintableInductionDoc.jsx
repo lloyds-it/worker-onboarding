@@ -222,17 +222,20 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
         </div>
       </div>
 
-      {/* Printable Sheet Container */}
+      {/* Printable Sheet Container (Aligned to A4 Portrait 210mm x 297mm) */}
       <div className="printable-document" style={{
         backgroundColor: '#FFFFFF',
         border: '1px solid #CBD5E1',
         borderRadius: '8px',
-        padding: '2.5rem',
-        maxWidth: '900px',
+        padding: '12mm 14mm',
+        width: '100%',
+        maxWidth: '210mm',
+        boxSizing: 'border-box',
         margin: '0 auto',
         boxShadow: '0 4px 20px rgba(0,0,0,0.06)',
         color: '#1E293B',
-        fontSize: '0.85rem'
+        fontSize: '0.78rem',
+        lineHeight: 1.35
       }}>
         {/* Logos Header */}
         <div style={{
@@ -240,8 +243,8 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           alignItems: 'center',
           justifyContent: 'space-between',
           borderBottom: '2px solid #0F172A',
-          paddingBottom: '1rem',
-          marginBottom: '1rem'
+          paddingBottom: '0.6rem',
+          marginBottom: '0.65rem'
         }}>
           <img
             src={logoInfra}
@@ -384,38 +387,43 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           </tbody>
         </table>
 
-        {/* Fitness Banner Box */}
+        {/* Fitness Banner Box — Only displays the actual recorded verdict */}
         <div style={{
-          border: '2px solid #CBD5E0',
-          padding: '0.65rem 1rem',
+          border: '1.5px solid #CBD5E0',
+          padding: '0.5rem 0.75rem',
           backgroundColor: '#F8FAFC',
-          marginBottom: '1rem',
+          marginBottom: '0.7rem',
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'center'
+          alignItems: 'center',
+          gap: '0.75rem'
         }}>
           <div>
-            <strong>FINAL MEDICAL FITNESS STATUS:</strong> &nbsp;&nbsp;
+            <strong>FINAL MEDICAL FITNESS STATUS:</strong> &nbsp;
             <span style={{
               fontWeight: 900,
-              fontSize: '0.88rem',
-              color: fitnessMeta.badge === 'success' ? '#059669' : (fitnessMeta.badge === 'info' ? '#1D4ED8' : (fitnessMeta.badge === 'warning' ? '#B45309' : '#DC2626'))
+              fontSize: '0.85rem',
+              color: !medical.fitnessStatus
+                ? '#64748B'
+                : (fitnessMeta.badge === 'success' ? '#059669' : (fitnessMeta.badge === 'info' ? '#1D4ED8' : (fitnessMeta.badge === 'warning' ? '#B45309' : '#DC2626')))
             }}>
-              [{medical.fitnessStatus === 'FIT' ? '✔' : ' '}] FIT FOR GENERAL WORK &nbsp;&nbsp;
-              [{medical.fitnessStatus === 'FIT_WITH_PRECAUTIONS' ? '✔' : ' '}] FIT WITH PRECAUTIONS &nbsp;&nbsp;
-              [{medical.fitnessStatus === 'HOLD' ? '✔' : ' '}] HOLD &nbsp;&nbsp;
-              [{medical.fitnessStatus === 'UNFIT' ? '✔' : ' '}] UNFIT
+              {medical.fitnessStatus === 'FIT' && '✔ FIT FOR GENERAL WORK'}
+              {medical.fitnessStatus === 'FIT_WITH_PRECAUTIONS' && '✔ FIT WITH PRECAUTIONS'}
+              {medical.fitnessStatus === 'FIT_WITH_FOLLOW_UP' && `✔ FIT WITH FOLLOW-UP${medical.followUpDate ? ` (Follow-Up: ${medical.followUpDate})` : ''}`}
+              {medical.fitnessStatus === 'HOLD' && '⏸ MEDICAL HOLD'}
+              {medical.fitnessStatus === 'UNFIT' && '✖ UNFIT / HALTED'}
+              {!medical.fitnessStatus && 'PENDING'}
             </span>
-            <div style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
+            <div style={{ fontSize: '0.74rem', marginTop: '0.2rem' }}>
               <strong>Remark if any:</strong> {medical.remarks || 'None'}
             </div>
           </div>
-          <div style={{ textAlign: 'right', fontSize: '0.75rem' }}>
+          <div style={{ textAlign: 'right', fontSize: '0.74rem' }}>
             <div><strong>Medical Examiner:</strong> {medical.examinerName || '—'}</div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', minHeight: '28px', marginTop: '0.2rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', minHeight: '26px', marginTop: '0.15rem' }}>
               <span>Signature & Stamp:</span>
               {medSignature ? (
-                <img src={medSignature} alt="Medical Sig" style={{ maxHeight: '26px', maxWidth: '90px', objectFit: 'contain' }} />
+                <img src={medSignature} alt="Medical Sig" style={{ maxHeight: '24px', maxWidth: '85px', objectFit: 'contain' }} />
               ) : (
                 <span>______________________</span>
               )}
@@ -423,78 +431,98 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           </div>
         </div>
 
-        {/* SECTION 3: EHS SAFETY */}
+        {/* SECTION 3: EHS SAFETY (Only confirmed/ticked topics and PPE items) */}
         <div style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
           padding: '0.35rem 0.65rem',
           fontWeight: 800,
-          fontSize: '0.85rem',
-          marginBottom: '0.5rem'
+          fontSize: '0.82rem',
+          marginBottom: '0.45rem'
         }}>
           {copy.s3}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.75rem', border: '1px solid #CBD5E0' }}>
-          <tbody>
-            <tr>
-              <td style={{ verticalAlign: 'top', padding: '0.5rem', width: '50%', border: '1px solid #CBD5E0' }}>
-                <strong style={{ display: 'block', marginBottom: '0.3rem' }}>Safety Topics Covered in Briefing:</strong>
-                {SAFETY_TOPICS.map((topic, i) => {
-                  const checked = safety.topicsCovered?.includes(topic);
-                  return (
-                    <div key={i} style={{ marginBottom: '0.15rem' }}>
-                      [{checked ? '✔' : ' '}] {topic}
-                    </div>
-                  );
-                })}
-              </td>
-              <td style={{ verticalAlign: 'top', padding: '0.5rem', width: '50%', border: '1px solid #CBD5E0' }}>
-                <strong style={{ display: 'block', marginBottom: '0.3rem' }}>Mandatory PPE Issued to Worker:</strong>
-                {PPE_ITEMS.map((item) => {
-                  const checked = safety.ppeIssued?.includes(item.id);
-                  return (
-                    <div key={item.id} style={{ marginBottom: '0.15rem' }}>
-                      [{checked ? '✔' : ' '}] {item.label}
-                    </div>
-                  );
-                })}
-              </td>
-            </tr>
-            <tr>
-              <td colSpan="2" style={{ padding: '0.5rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC' }}>
-                <strong>Safety Officer Name:</strong> {safety.safetyOfficerName || '—'} &nbsp;&nbsp;&nbsp;&nbsp;
-                <strong>Signature:</strong> {safetySignature ? (
-                  <img src={safetySignature} alt="Safety Sig" style={{ maxHeight: '24px', maxWidth: '85px', verticalAlign: 'middle', objectFit: 'contain' }} />
-                ) : '________________________'} &nbsp;&nbsp;&nbsp;&nbsp;
-                <strong>Date:</strong> {safety.safetyDate || '—'}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        {(() => {
+          const confirmedTopics = Array.isArray(safety.topicsCovered)
+            ? safety.topicsCovered.filter(Boolean)
+            : [];
+          const confirmedPpeRaw = Array.isArray(safety.ppeIssued)
+            ? safety.ppeIssued.filter(Boolean)
+            : [];
+          const confirmedPpeLabels = confirmedPpeRaw.map((entry) => {
+            const matched = PPE_ITEMS.find((p) => p.id === entry || p.label === entry);
+            return matched ? matched.label : entry;
+          });
 
-        {/* SECTION 4: IT & BIOMETRIC ENROLLMENT */}
+          return (
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
+              <tbody>
+                <tr>
+                  <td style={{ verticalAlign: 'top', padding: '0.45rem 0.55rem', width: '50%', border: '1px solid #CBD5E0' }}>
+                    <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Safety Topics Confirmed in Briefing:</strong>
+                    {confirmedTopics.length > 0 ? confirmedTopics.map((topic, i) => (
+                      <div key={i} style={{ marginBottom: '0.12rem' }}>
+                        [✔] {topic}
+                      </div>
+                    )) : (
+                      <div style={{ color: '#64748B', fontStyle: 'italic' }}>No topics confirmed yet</div>
+                    )}
+                  </td>
+                  <td style={{ verticalAlign: 'top', padding: '0.45rem 0.55rem', width: '50%', border: '1px solid #CBD5E0' }}>
+                    <strong style={{ display: 'block', marginBottom: '0.25rem' }}>PPE Issued &amp; Confirmed by Safety Officer:</strong>
+                    {confirmedPpeLabels.length > 0 ? confirmedPpeLabels.map((label, i) => (
+                      <div key={i} style={{ marginBottom: '0.12rem' }}>
+                        [✔] {label}
+                      </div>
+                    )) : (
+                      <div style={{ color: '#64748B', fontStyle: 'italic' }}>No PPE items ticked / issued</div>
+                    )}
+                    {safety.ppeNotes && (
+                      <div style={{ marginTop: '0.25rem', fontSize: '0.71rem', color: '#334155' }}>
+                        <strong>Notes:</strong> {safety.ppeNotes}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+                <tr>
+                  <td colSpan="2" style={{ padding: '0.45rem 0.55rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC' }}>
+                    <strong>Safety Officer Name:</strong> {safety.safetyOfficerName || '—'} &nbsp;&nbsp;&nbsp;&nbsp;
+                    <strong>Signature:</strong> {safetySignature ? (
+                      <img src={safetySignature} alt="Safety Sig" style={{ maxHeight: '22px', maxWidth: '80px', verticalAlign: 'middle', objectFit: 'contain' }} />
+                    ) : '________________________'} &nbsp;&nbsp;&nbsp;&nbsp;
+                    <strong>Date:</strong> {safety.safetyDate || '—'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          );
+        })()}
+
         {/* SECTION 4: IT & BIOMETRIC ENROLLMENT */}
         <div style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
           padding: '0.35rem 0.65rem',
           fontWeight: 800,
-          fontSize: '0.85rem',
-          marginTop: '1rem',
-          marginBottom: '0.5rem'
+          fontSize: '0.82rem',
+          marginTop: '0.65rem',
+          marginBottom: '0.45rem'
         }}>
           {copy.s4}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.75rem', border: '1px solid #CBD5E0' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.45rem', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '30%' }}>
+              <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '30%' }}>
                 <strong>Assigned Worker ID:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 800 }}>{worker.assignedWorkerId || 'PENDING'}</span>
               </td>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '35%' }}>
-                <strong>Biometric / Face Registered:</strong> [{it.faceBiometricRegistered ? '✔' : ' '}] YES &nbsp;&nbsp; [{!it.faceBiometricRegistered ? '✔' : ' '}] NO
+              <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '35%' }}>
+                <strong>Biometric / Face Registered:</strong>{' '}
+                <strong style={{ color: it.faceBiometricRegistered ? '#059669' : '#B45309' }}>
+                  {it.faceBiometricRegistered ? '✔ YES (Enrolled)' : 'PENDING'}
+                </strong>
               </td>
               <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '35%' }}>
                 <strong>IT Admin Signature:</strong> {itSignature ? (
@@ -511,29 +539,26 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           color: '#FFFFFF',
           padding: '0.35rem 0.65rem',
           fontWeight: 800,
-          fontSize: '0.85rem',
-          marginTop: '1rem',
-          marginBottom: '0.5rem'
+          fontSize: '0.82rem',
+          marginTop: '0.6rem',
+          marginBottom: '0.4rem'
         }}>
           {copy.s5}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem', border: '1px solid #CBD5E0', marginBottom: '1rem' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.73rem', border: '1px solid #CBD5E0', marginBottom: '0.6rem' }}>
           <tbody>
             <tr>
-              <td style={{ verticalAlign: 'top', padding: '0.65rem', width: '50%', border: '1px solid #CBD5E0' }}>
-                <strong style={{ display: 'block', marginBottom: '0.3rem' }}>CONTRACTOR / SUB-CONTRACTOR CONFIRMATION:</strong>
-                We confirm that the worker is deployed by our agency, credentials are verified, and we ensure compliance to site rules.<br /><br />
-                Supervisor Name: <strong>{camp.contractorSupervisor || 'Sunil Verma'}</strong><br />
-                Mobile: {camp.supervisorMobile || '9822001144'}<br />
-                Signature & Stamp: ___________________________
+              <td style={{ verticalAlign: 'top', padding: '0.45rem 0.55rem', width: '50%', border: '1px solid #CBD5E0' }}>
+                <strong style={{ display: 'block', marginBottom: '0.2rem' }}>CONTRACTOR / SUB-CONTRACTOR CONFIRMATION:</strong>
+                We confirm that the worker is deployed by our agency, credentials are verified, and we ensure compliance to site rules.<br />
+                Supervisor Name: <strong>{camp.contractorSupervisor || 'Sunil Verma'}</strong> • Mobile: {camp.supervisorMobile || '9822001144'}<br />
+                <span style={{ display: 'inline-block', marginTop: '0.35rem' }}>Signature &amp; Stamp: ___________________________</span>
               </td>
-              <td style={{ verticalAlign: 'top', padding: '0.65rem', width: '50%', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC' }}>
-                <strong style={{ display: 'block', marginBottom: '0.3rem', color: '#E82329' }}>CAMP ACCOMMODATION ALLOCATION:</strong>
+              <td style={{ verticalAlign: 'top', padding: '0.45rem 0.55rem', width: '50%', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC' }}>
+                <strong style={{ display: 'block', marginBottom: '0.2rem', color: '#E82329' }}>CAMP ACCOMMODATION ALLOCATION:</strong>
                 Camp Name: <strong>{camp.campName || 'Gondwana Phase 3'}</strong><br />
-                Block Number: <strong>{camp.blockNumber || 'Block A'}</strong><br />
-                Room Number: <strong>{camp.roomNumber || 'A-102'}</strong><br />
-                Bed Number: <strong>{camp.bedNumber || 'Bed 1'}</strong><br />
+                Block: <strong>{camp.blockNumber || 'Block A'}</strong> • Room: <strong>{camp.roomNumber || 'A-102'}</strong> • Bed: <strong>{camp.bedNumber || 'Bed 1'}</strong><br />
                 Gate Pass Status: <strong style={{ color: '#059669' }}>ACTIVE (PERMITTED SITE ENTRY)</strong>
               </td>
             </tr>
@@ -546,40 +571,40 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           color: '#FFFFFF',
           padding: '0.35rem 0.65rem',
           fontWeight: 800,
-          fontSize: '0.85rem',
-          marginTop: '1rem',
-          marginBottom: '0.5rem',
+          fontSize: '0.82rem',
+          marginTop: '0.6rem',
+          marginBottom: '0.4rem',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
         }}>
           <span>{copy.declBar}</span>
-          <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#FCA5A5' }}>{copy.declBadge}</span>
+          <span style={{ fontSize: '0.68rem', fontWeight: 600, color: '#FCA5A5' }}>{copy.declBadge}</span>
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem', border: '1px solid #CBD5E0' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.72rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
-              <td style={{ padding: '0.75rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC', lineHeight: 1.6 }}>
+              <td style={{ padding: '0.5rem 0.65rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC', lineHeight: 1.45 }}>
                 <div>
                   <strong style={{ color: '#0F172A' }}>{copy.declBar}:</strong><br />
                   {copy.safetyLines.map((line, i) => (
-                    <div key={`saf-${i}`} style={{ marginTop: i > 0 ? '0.35rem' : '0.2rem' }}>{line}</div>
+                    <div key={`saf-${i}`} style={{ marginTop: i > 0 ? '0.25rem' : '0.15rem' }}>{line}</div>
                   ))}
                   <div style={{
-                    marginTop: '0.55rem',
-                    padding: '0.45rem 0.6rem',
+                    marginTop: '0.4rem',
+                    padding: '0.35rem 0.5rem',
                     backgroundColor: '#FFFFFF',
                     border: '1px solid #CBD5E0',
                     borderRadius: '4px'
                   }}>
                     <strong style={{ color: '#1E3A8A' }}>DATA, AADHAAR &amp; SOFTWARE CONSENT:</strong>
                     {copy.consentLines.map((line, i) => (
-                      <div key={`con-${i}`} style={{ marginTop: '0.2rem', color: '#0F172A' }}>{line}</div>
+                      <div key={`con-${i}`} style={{ marginTop: '0.15rem', color: '#0F172A' }}>{line}</div>
                     ))}
                   </div>
                 </div>
-                <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.5rem', borderTop: '1px dashed #CBD5E0' }}>
+                <div style={{ marginTop: '0.65rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.4rem', borderTop: '1px dashed #CBD5E0' }}>
                   <div><strong>{copy.sigLabel}</strong> ___________________________</div>
                   <div><strong>{copy.dateLabel}</strong> {new Date().toLocaleDateString('en-GB')}</div>
                 </div>
@@ -590,12 +615,12 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
 
         {/* Document Footer */}
         <div style={{
-          marginTop: '1.5rem',
+          marginTop: '0.7rem',
           borderTop: '1px solid #E2E8F0',
-          paddingTop: '0.5rem',
+          paddingTop: '0.35rem',
           display: 'flex',
           justifyContent: 'space-between',
-          fontSize: '0.7rem',
+          fontSize: '0.68rem',
           color: '#64748B'
         }}>
           <span>Form Version: LME-EHS-WIF-2026-V2</span>

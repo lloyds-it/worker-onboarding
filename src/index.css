@@ -1215,11 +1215,23 @@ a {
   gap: 0.75rem;
 }
 
-/* Print Specific */
+/* Print Specific — Strict A4 Portrait Alignment */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  html,
   body {
-    background: #FFF;
-    color: #000;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFF !important;
+    color: #000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .sidebar,
@@ -1228,14 +1240,35 @@ a {
     display: none !important;
   }
 
+  .app-container,
+  .main-content,
   .page-body {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: auto !important;
+    margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
+    position: static !important;
   }
 
   .printable-document {
+    width: 100% !important;
+    max-width: 194mm !important;
+    min-height: auto !important;
+    margin: 0 auto !important;
+    padding: 4mm 5mm !important;
     border: none !important;
     box-shadow: none !important;
-    padding: 0 !important;
+    box-sizing: border-box !important;
+    font-size: 9pt !important;
+  }
+
+  .printable-document table {
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
 }
 

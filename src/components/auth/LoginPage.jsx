@@ -51,11 +51,11 @@ export const DEPARTMENT_PRESETS = [
     stageName: 'KPI View',
     badge: 'Leadership',
     icon: Shield,
-    name: 'Executive Leadership (Director / President)',
-    designation: 'President / Executive Director',
+    name: 'Leadership',
+    designation: 'Leadership',
     email: 'leadership@lloyds.in',
     alias: 'leadership',
-    department: 'Executive Leadership Board',
+    department: 'Leadership',
     color: '#B45309'
   },
   {
