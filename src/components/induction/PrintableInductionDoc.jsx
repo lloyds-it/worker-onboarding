@@ -227,63 +227,68 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
         backgroundColor: '#FFFFFF',
         border: '1px solid #CBD5E1',
         borderRadius: '8px',
-        padding: '12mm 14mm',
+        padding: '8mm 10mm',
         width: '100%',
         maxWidth: '210mm',
         boxSizing: 'border-box',
         margin: '0 auto',
         boxShadow: '0 4px 20px rgba(0,0,0,0.06)',
         color: '#1E293B',
-        fontSize: '0.78rem',
-        lineHeight: 1.35
+        fontSize: '0.75rem',
+        lineHeight: 1.3
       }}>
-        {/* Logos Header */}
+        {/* Equal Medium Aligned Header Logos */}
         <div style={{
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: '120px 1fr 120px',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          gap: '10px',
           borderBottom: '2px solid #0F172A',
-          paddingBottom: '0.6rem',
-          marginBottom: '0.65rem'
+          paddingBottom: '0.45rem',
+          marginBottom: '0.5rem'
         }}>
-          <img
-            src={logoInfra}
-            alt="Lloyds Infra"
-            style={{ height: '50px', objectFit: 'contain' }}
-            onError={(e) => { e.target.style.display = 'none'; }}
-          />
-          <div style={{ textAlign: 'center' }}>
-            <h1 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0F172A', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-              LLOYDS METALS & ENERGY LIMITED
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
+            <img
+              src={logoInfra}
+              alt="Lloyds Infra"
+              style={{ height: '32px', maxWidth: '115px', width: 'auto', objectFit: 'contain', display: 'block' }}
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+          </div>
+          <div style={{ textAlign: 'center', minWidth: 0 }}>
+            <h1 style={{ fontSize: '1.08rem', fontWeight: 900, color: '#0F172A', textTransform: 'uppercase', letterSpacing: '0.02em', margin: 0, lineHeight: 1.15 }}>
+              LLOYDS METALS &amp; ENERGY LIMITED
             </h1>
-            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#E82329' }}>
+            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#E82329', marginTop: '2px', lineHeight: 1.2 }}>
               {copy.formTitle}
             </div>
           </div>
-          <img
-            src={logoMetals}
-            alt="Lloyds Metals"
-            style={{ height: '38px', objectFit: 'contain' }}
-            onError={(e) => { e.target.style.display = 'none'; }}
-          />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+            <img
+              src={logoMetals}
+              alt="Lloyds Metals"
+              style={{ height: '32px', maxWidth: '115px', width: 'auto', objectFit: 'contain', display: 'block' }}
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+          </div>
         </div>
 
         {/* Top Reference Metadata Grid */}
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '1.25rem', fontSize: '0.8rem', border: '1px solid #CBD5E0' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '35%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '35%' }}>
                 <strong>Project / Location:</strong> Lloyds Surjagarh / Plant Site
               </td>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '25%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '22%' }}>
                 <strong>Doc Ref No:</strong> {worker.id}
               </td>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '24%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '25%' }}>
                 <strong>Started:</strong> {worker.createdAt ? new Date(worker.createdAt).toLocaleString('en-IN') : '—'}
                 <br />
                 <strong>Completed:</strong> {worker.completedAt ? new Date(worker.completedAt).toLocaleString('en-IN') : 'In Progress'}
               </td>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '20%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '18%' }}>
                 <strong>Gate Pass / ID:</strong> <span style={{ fontWeight: 800, color: '#E82329' }}>{worker.assignedWorkerId || 'PENDING'}</span>
               </td>
             </tr>
@@ -291,18 +296,19 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
         </table>
 
         {/* SECTION 1: HR DETAILS */}
-        <div style={{
-          backgroundColor: '#0F172A',
-          color: '#FFFFFF',
-          padding: '0.35rem 0.65rem',
-          fontWeight: 800,
-          fontSize: '0.85rem',
-          marginBottom: '0.5rem'
-        }}>
-          {copy.s1}
-        </div>
+        <div className="print-section-group" style={{ marginBottom: '0.5rem' }}>
+          <div className="print-section-bar" style={{
+            backgroundColor: '#0F172A',
+            color: '#FFFFFF',
+            padding: '0.28rem 0.55rem',
+            fontWeight: 800,
+            fontSize: '0.8rem',
+            marginBottom: '0.3rem'
+          }}>
+            {copy.s1}
+          </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '1rem', fontSize: '0.8rem', border: '1px solid #CBD5E0' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
               <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '22%', backgroundColor: '#F8FAFC' }}><strong>Contractor / Agency:</strong></td>
@@ -351,20 +357,22 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
             </tr>
           </tbody>
         </table>
-
-        {/* SECTION 2: MEDICAL CHECK */}
-        <div style={{
-          backgroundColor: '#0F172A',
-          color: '#FFFFFF',
-          padding: '0.35rem 0.65rem',
-          fontWeight: 800,
-          fontSize: '0.85rem',
-          marginBottom: '0.5rem'
-        }}>
-          {copy.s2}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.8rem', border: '1px solid #CBD5E0' }}>
+        {/* SECTION 2: MEDICAL CHECK */}
+        <div className="print-section-group" style={{ marginBottom: '0.5rem' }}>
+          <div className="print-section-bar" style={{
+            backgroundColor: '#0F172A',
+            color: '#FFFFFF',
+            padding: '0.28rem 0.55rem',
+            fontWeight: 800,
+            fontSize: '0.8rem',
+            marginBottom: '0.3rem'
+          }}>
+            {copy.s2}
+          </div>
+
+          <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.3rem', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
               <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '25%' }}><strong>Blood Group:</strong> {medical.bloodGroup || '—'}</td>
@@ -390,9 +398,8 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
         {/* Fitness Banner Box — Only displays the actual recorded verdict */}
         <div style={{
           border: '1.5px solid #CBD5E0',
-          padding: '0.5rem 0.75rem',
+          padding: '0.4rem 0.65rem',
           backgroundColor: '#F8FAFC',
-          marginBottom: '0.7rem',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -402,7 +409,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
             <strong>FINAL MEDICAL FITNESS STATUS:</strong> &nbsp;
             <span style={{
               fontWeight: 900,
-              fontSize: '0.85rem',
+              fontSize: '0.8rem',
               color: !medical.fitnessStatus
                 ? '#64748B'
                 : (fitnessMeta.badge === 'success' ? '#059669' : (fitnessMeta.badge === 'info' ? '#1D4ED8' : (fitnessMeta.badge === 'warning' ? '#B45309' : '#DC2626')))
@@ -414,31 +421,33 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
               {medical.fitnessStatus === 'UNFIT' && '✖ UNFIT / HALTED'}
               {!medical.fitnessStatus && 'PENDING'}
             </span>
-            <div style={{ fontSize: '0.74rem', marginTop: '0.2rem' }}>
+            <div style={{ fontSize: '0.72rem', marginTop: '0.15rem' }}>
               <strong>Remark if any:</strong> {medical.remarks || 'None'}
             </div>
           </div>
-          <div style={{ textAlign: 'right', fontSize: '0.74rem' }}>
+          <div style={{ textAlign: 'right', fontSize: '0.72rem' }}>
             <div><strong>Medical Examiner:</strong> {medical.examinerName || '—'}</div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', minHeight: '26px', marginTop: '0.15rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', minHeight: '22px', marginTop: '0.1rem' }}>
               <span>Signature & Stamp:</span>
               {medSignature ? (
-                <img src={medSignature} alt="Medical Sig" style={{ maxHeight: '24px', maxWidth: '85px', objectFit: 'contain' }} />
+                <img src={medSignature} alt="Medical Sig" style={{ maxHeight: '22px', maxWidth: '80px', objectFit: 'contain' }} />
               ) : (
                 <span>______________________</span>
               )}
             </div>
           </div>
         </div>
+        </div>
 
         {/* SECTION 3: EHS SAFETY (Only confirmed/ticked topics and PPE items) */}
-        <div style={{
+        <div className="print-section-group" style={{ marginBottom: '0.5rem' }}>
+        <div className="print-section-bar" style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
-          padding: '0.35rem 0.65rem',
+          padding: '0.28rem 0.55rem',
           fontWeight: 800,
-          fontSize: '0.82rem',
-          marginBottom: '0.45rem'
+          fontSize: '0.8rem',
+          marginBottom: '0.3rem'
         }}>
           {copy.s3}
         </div>
@@ -498,65 +507,67 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
             </table>
           );
         })()}
+        </div>
 
         {/* SECTION 4: IT & BIOMETRIC ENROLLMENT */}
-        <div style={{
+        <div className="print-section-group" style={{ marginBottom: '0.5rem' }}>
+        <div className="print-section-bar" style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
-          padding: '0.35rem 0.65rem',
+          padding: '0.28rem 0.55rem',
           fontWeight: 800,
-          fontSize: '0.82rem',
-          marginTop: '0.65rem',
-          marginBottom: '0.45rem'
+          fontSize: '0.8rem',
+          marginBottom: '0.3rem'
         }}>
           {copy.s4}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.45rem', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
-              <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '30%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '30%' }}>
                 <strong>Assigned Worker ID:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 800 }}>{worker.assignedWorkerId || 'PENDING'}</span>
               </td>
-              <td style={{ padding: '0.45rem', border: '1px solid #CBD5E0', width: '35%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '35%' }}>
                 <strong>Biometric / Face Registered:</strong>{' '}
                 <strong style={{ color: it.faceBiometricRegistered ? '#059669' : '#B45309' }}>
                   {it.faceBiometricRegistered ? '✔ YES (Enrolled)' : 'PENDING'}
                 </strong>
               </td>
-              <td style={{ padding: '0.5rem', border: '1px solid #CBD5E0', width: '35%' }}>
+              <td style={{ padding: '0.35rem 0.45rem', border: '1px solid #CBD5E0', width: '35%' }}>
                 <strong>IT Admin Signature:</strong> {itSignature ? (
-                  <img src={itSignature} alt="IT Sig" style={{ maxHeight: '24px', maxWidth: '85px', verticalAlign: 'middle', objectFit: 'contain' }} />
+                  <img src={itSignature} alt="IT Sig" style={{ maxHeight: '22px', maxWidth: '80px', verticalAlign: 'middle', objectFit: 'contain' }} />
                 ) : (it.itAdminSignature || '—')}
               </td>
             </tr>
           </tbody>
         </table>
+        </div>
 
         {/* SECTION 5: CONTRACTOR & ACCOMMODATION */}
-        <div style={{
+        <div className="print-section-group" style={{ marginBottom: '0.5rem' }}>
+        <div className="print-section-bar" style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
-          padding: '0.35rem 0.65rem',
+          padding: '0.28rem 0.55rem',
           fontWeight: 800,
-          fontSize: '0.82rem',
-          marginTop: '0.6rem',
-          marginBottom: '0.4rem'
+          fontSize: '0.8rem',
+          marginBottom: '0.3rem'
         }}>
           {copy.s5}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.73rem', border: '1px solid #CBD5E0', marginBottom: '0.6rem' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.73rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
-              <td style={{ verticalAlign: 'top', padding: '0.45rem 0.55rem', width: '50%', border: '1px solid #CBD5E0' }}>
-                <strong style={{ display: 'block', marginBottom: '0.2rem' }}>CONTRACTOR / SUB-CONTRACTOR CONFIRMATION:</strong>
+              <td style={{ verticalAlign: 'top', padding: '0.35rem 0.5rem', width: '50%', border: '1px solid #CBD5E0' }}>
+                <strong style={{ display: 'block', marginBottom: '0.15rem' }}>CONTRACTOR / SUB-CONTRACTOR CONFIRMATION:</strong>
                 We confirm that the worker is deployed by our agency, credentials are verified, and we ensure compliance to site rules.<br />
                 Supervisor Name: <strong>{camp.contractorSupervisor || 'Sunil Verma'}</strong> • Mobile: {camp.supervisorMobile || '9822001144'}<br />
-                <span style={{ display: 'inline-block', marginTop: '0.35rem' }}>Signature &amp; Stamp: ___________________________</span>
+                <span style={{ display: 'inline-block', marginTop: '0.25rem' }}>Signature &amp; Stamp: ___________________________</span>
               </td>
-              <td style={{ verticalAlign: 'top', padding: '0.45rem 0.55rem', width: '50%', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC' }}>
-                <strong style={{ display: 'block', marginBottom: '0.2rem', color: '#E82329' }}>CAMP ACCOMMODATION ALLOCATION:</strong>
+              <td style={{ verticalAlign: 'top', padding: '0.35rem 0.5rem', width: '50%', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC' }}>
+                <strong style={{ display: 'block', marginBottom: '0.15rem', color: '#E82329' }}>CAMP ACCOMMODATION ALLOCATION:</strong>
                 Camp Name: <strong>{camp.campName || 'Gondwana Phase 3'}</strong><br />
                 Block: <strong>{camp.blockNumber || 'Block A'}</strong> • Room: <strong>{camp.roomNumber || 'A-102'}</strong> • Bed: <strong>{camp.bedNumber || 'Bed 1'}</strong><br />
                 Gate Pass Status: <strong style={{ color: '#059669' }}>ACTIVE (PERMITTED SITE ENTRY)</strong>
@@ -564,16 +575,17 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
             </tr>
           </tbody>
         </table>
+        </div>
 
         {/* FINAL CONCLUDING SECTION: WORKER DECLARATION & UNDERTAKING */}
-        <div style={{
+        <div className="print-section-group">
+        <div className="print-section-bar" style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
-          padding: '0.35rem 0.65rem',
+          padding: '0.28rem 0.55rem',
           fontWeight: 800,
-          fontSize: '0.82rem',
-          marginTop: '0.6rem',
-          marginBottom: '0.4rem',
+          fontSize: '0.8rem',
+          marginBottom: '0.3rem',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
@@ -582,29 +594,29 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           <span style={{ fontSize: '0.68rem', fontWeight: 600, color: '#FCA5A5' }}>{copy.declBadge}</span>
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.72rem', border: '1px solid #CBD5E0' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.71rem', border: '1px solid #CBD5E0' }}>
           <tbody>
             <tr>
-              <td style={{ padding: '0.5rem 0.65rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC', lineHeight: 1.45 }}>
+              <td style={{ padding: '0.4rem 0.55rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC', lineHeight: 1.35 }}>
                 <div>
                   <strong style={{ color: '#0F172A' }}>{copy.declBar}:</strong><br />
                   {copy.safetyLines.map((line, i) => (
-                    <div key={`saf-${i}`} style={{ marginTop: i > 0 ? '0.25rem' : '0.15rem' }}>{line}</div>
+                    <div key={`saf-${i}`} style={{ marginTop: i > 0 ? '0.2rem' : '0.1rem' }}>{line}</div>
                   ))}
                   <div style={{
-                    marginTop: '0.4rem',
-                    padding: '0.35rem 0.5rem',
+                    marginTop: '0.3rem',
+                    padding: '0.3rem 0.45rem',
                     backgroundColor: '#FFFFFF',
                     border: '1px solid #CBD5E0',
                     borderRadius: '4px'
                   }}>
                     <strong style={{ color: '#1E3A8A' }}>DATA, AADHAAR &amp; SOFTWARE CONSENT:</strong>
                     {copy.consentLines.map((line, i) => (
-                      <div key={`con-${i}`} style={{ marginTop: '0.15rem', color: '#0F172A' }}>{line}</div>
+                      <div key={`con-${i}`} style={{ marginTop: '0.1rem', color: '#0F172A' }}>{line}</div>
                     ))}
                   </div>
                 </div>
-                <div style={{ marginTop: '0.65rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.4rem', borderTop: '1px dashed #CBD5E0' }}>
+                <div style={{ marginTop: '0.45rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.3rem', borderTop: '1px dashed #CBD5E0' }}>
                   <div><strong>{copy.sigLabel}</strong> ___________________________</div>
                   <div><strong>{copy.dateLabel}</strong> {new Date().toLocaleDateString('en-GB')}</div>
                 </div>
@@ -612,15 +624,16 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
             </tr>
           </tbody>
         </table>
+        </div>
 
         {/* Document Footer */}
         <div style={{
-          marginTop: '0.7rem',
+          marginTop: '0.45rem',
           borderTop: '1px solid #E2E8F0',
-          paddingTop: '0.35rem',
+          paddingTop: '0.25rem',
           display: 'flex',
           justifyContent: 'space-between',
-          fontSize: '0.68rem',
+          fontSize: '0.66rem',
           color: '#64748B'
         }}>
           <span>Form Version: LME-EHS-WIF-2026-V2</span>

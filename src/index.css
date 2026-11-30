@@ -1219,7 +1219,7 @@ a {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 6mm;
   }
 
   html,
@@ -1256,19 +1256,30 @@ a {
 
   .printable-document {
     width: 100% !important;
-    max-width: 194mm !important;
+    max-width: 198mm !important;
     min-height: auto !important;
     margin: 0 auto !important;
-    padding: 4mm 5mm !important;
+    padding: 2mm 3mm !important;
     border: none !important;
     box-shadow: none !important;
     box-sizing: border-box !important;
-    font-size: 9pt !important;
+    font-size: 8.2pt !important;
+    line-height: 1.25 !important;
   }
 
-  .printable-document table {
-    page-break-inside: avoid;
-    break-inside: avoid;
+  .printable-document .print-section-bar {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  .printable-document .print-section-group {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .printable-document td,
+  .printable-document th {
+    padding: 3px 5px !important;
   }
 }
 
