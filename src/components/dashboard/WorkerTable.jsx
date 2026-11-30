@@ -27,13 +27,27 @@ import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META, ROLES } from '../../types/constants';
 import { formatTimestamp, formatDuration, getMedicalFitnessMeta } from '../../services/validationService';
 import { WorkerQrCode } from '../common/WorkerQrCode';
+import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter } = useWorkers();
-  const [stageQueueTab, setStageQueueTab] = useState('ALL');
+  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers } = useWorkers();
+  const getDefaultTab = (role) => (
+    role === ROLES.MEDICAL || role === ROLES.SAFETY || role === ROLES.IT || role === ROLES.CAMP
+      ? 'PENDING'
+      : 'ALL'
+  );
+  const [stageQueueTab, setStageQueueTab] = useState(() => getDefaultTab(currentRole));
   const [searchInput, setSearchInput] = useState(searchQuery || '');
   const [qrModalWorker, setQrModalWorker] = useState(null);
+  const [lightboxWorker, setLightboxWorker] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
+  useEffect(() => {
+    setStageQueueTab(getDefaultTab(currentRole));
+    setCurrentPage(1);
+  }, [currentRole]);
 
   useEffect(() => {
     setSearchInput(searchQuery || '');
@@ -115,6 +129,16 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
 
     return true;
   });
+
+  const totalPages = pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(filteredWorkers.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedWorkers = pageSize === 'ALL'
+    ? filteredWorkers
+    : filteredWorkers.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [stageQueueTab, selectedStageFilter, searchQuery, searchInput, pageSize]);
 
   const handleStageSearchSubmit = (e) => {
     e.preventDefault();
@@ -363,14 +387,61 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             </tr>
           </thead>
           <tbody>
-            {filteredWorkers.length === 0 ? (
+            {paginatedWorkers.length === 0 ? (
               <tr>
                 <td colSpan="8" style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
-                  No candidates currently in your department's queue.
+                  {isSyncing && workers.length === 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+                      <div style={{
+                        width: '28px',
+                        height: '28px',
+                        border: '3px solid var(--border-medium)',
+                        borderTopColor: 'var(--brand-primary)',
+                        borderRadius: '50%',
+                        animation: 'spin 0.8s linear infinite'
+                      }} />
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                        Loading live records from database...
+                      </div>
+                      <div style={{ fontSize: '0.78rem' }}>
+                        Connecting to Microsoft Fabric &amp; hydrating your stage queue.
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
+                      <span>
+                        {stageQueueTab === 'PENDING' && scopedWorkers.length > 0
+                          ? `All caught up! No pending candidates right now (${completedByStageCount} completed by your stage).`
+                          : 'No candidates currently matching your department queue or search filter.'}
+                      </span>
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {stageQueueTab === 'PENDING' && scopedWorkers.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                            onClick={() => setStageQueueTab('ALL')}
+                          >
+                            View All Records ({scopedWorkers.length})
+                          </button>
+                        )}
+                        {refreshWorkers && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                            onClick={() => refreshWorkers(false, true)}
+                          >
+                            Refresh Queue
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </td>
               </tr>
             ) : (
-              filteredWorkers.map(worker => {
+              paginatedWorkers.map(worker => {
                 const canProcess = canProcessWorker(worker);
                 const isFlagged = worker.stage === STAGES.FLAGGED;
 
@@ -388,19 +459,29 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                         {/* Worker Portrait Thumbnail for Gate Pass ID */}
-                        <div style={{
-                          width: '38px',
-                          height: '42px',
-                          borderRadius: '4px',
-                          border: '1.5px solid var(--border-medium)',
-                          backgroundColor: '#FFFFFF',
-                          overflow: 'hidden',
-                          flexShrink: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          boxShadow: '0 1px 3px rgba(0,0,0,0.08)'
-                        }}>
+                        <div
+                          onClick={(e) => {
+                            if (worker.hr?.photo) {
+                              e.stopPropagation();
+                              setLightboxWorker(worker);
+                            }
+                          }}
+                          title={worker.hr?.photo ? 'Click to view larger photo or download by Worker ID' : undefined}
+                          style={{
+                            width: '38px',
+                            height: '42px',
+                            borderRadius: '4px',
+                            border: '1.5px solid var(--border-medium)',
+                            backgroundColor: '#FFFFFF',
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+                            cursor: worker.hr?.photo ? 'zoom-in' : 'default'
+                          }}
+                        >
                           {worker.hr?.photo ? (
                             <img src={worker.hr.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                           ) : (
@@ -769,6 +850,79 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           </tbody>
         </table>
       </div>
+
+      {/* Pagination Bar */}
+      {filteredWorkers.length > 0 && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+          padding: '0.85rem 1.25rem',
+          borderTop: '1px solid var(--border-light)',
+          backgroundColor: 'var(--bg-subtle, #F8FAFC)',
+          fontSize: '0.8rem'
+        }}>
+          <div style={{ color: 'var(--text-muted)' }}>
+            Showing{' '}
+            <strong>
+              {pageSize === 'ALL' ? 1 : (safePage - 1) * pageSize + 1}
+              –
+              {pageSize === 'ALL' ? filteredWorkers.length : Math.min(safePage * pageSize, filteredWorkers.length)}
+            </strong>{' '}
+            of <strong>{filteredWorkers.length}</strong> records
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--text-muted)' }}>Rows:</span>
+            {[25, 50, 100, 'ALL'].map(sz => (
+              <button
+                key={String(sz)}
+                type="button"
+                className={`btn ${pageSize === sz ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '0.25rem 0.55rem', fontSize: '0.74rem' }}
+                onClick={() => setPageSize(sz)}
+              >
+                {sz === 'ALL' ? 'All' : sz}
+              </button>
+            ))}
+
+            {totalPages > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                >
+                  Prev
+                </button>
+                <span style={{ fontWeight: 700, padding: '0 0.35rem' }}>
+                  Page {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <WorkerPhotoLightbox
+        isOpen={Boolean(lightboxWorker)}
+        onClose={() => setLightboxWorker(null)}
+        photo={lightboxWorker?.hr?.photo || lightboxWorker?.photo}
+        worker={lightboxWorker}
+      />
     </div>
   );
 };

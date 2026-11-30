@@ -48,6 +48,7 @@ export const Sidebar = ({
   const flaggedCount = workers.filter(w => w.stage === STAGES.FLAGGED).length;
 
   const isAdmin = currentRole === ROLES.ADMIN;
+  const isLeadership = currentRole === ROLES.LEADERSHIP;
   const isHR = currentRole === ROLES.HR;
   const isMedical = currentRole === ROLES.MEDICAL;
   const isSafety = currentRole === ROLES.SAFETY;
@@ -110,6 +111,24 @@ export const Sidebar = ({
       </div>
 
       <nav className="sidebar-nav">
+        {/* ================= LEADERSHIP SPECIFIC NAVIGATION (KPI VIEW ONLY) ================= */}
+        {isLeadership && (
+          <>
+            <div className="nav-section-title">Executive Boardroom</div>
+
+            <button
+              id="nav-leadership-kpi"
+              className={`nav-item ${activeView === 'leadership_kpi' ? 'active' : ''}`}
+              onClick={() => setActiveView('leadership_kpi')}
+              data-tooltip="Executive KPI Overview"
+              title={isCollapsed ? "Executive KPI Overview" : undefined}
+            >
+              <BarChart3 size={18} />
+              <span>Executive KPI Overview</span>
+            </button>
+          </>
+        )}
+
         {/* ================= ADMIN SPECIFIC NAVIGATION ================= */}
         {isAdmin && (
           <>

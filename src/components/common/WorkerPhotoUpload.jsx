@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Camera, Upload, Trash2, RefreshCw, CheckCircle2, User, Sparkles, X } from 'lucide-react';
+import { Camera, Upload, Trash2, RefreshCw, CheckCircle2, User, Sparkles, X, Download, ZoomIn } from 'lucide-react';
+import { WorkerPhotoLightbox, downloadWorkerPhoto, getWorkerPhotoFilename } from './WorkerPhotoLightbox';
 
 // Preset high quality vector portraits for fast demo testing
 const SAMPLE_AVATARS = [
@@ -69,10 +70,11 @@ const SAMPLE_AVATARS = [
   }
 ];
 
-export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label = "Worker Photo (Passport Size for Gate Pass)" }) => {
+export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label = "Worker Photo (Passport Size for Gate Pass)", workerId = '', workerName = '' }) => {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [showLightbox, setShowLightbox] = useState(false);
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -235,7 +237,7 @@ export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label =
         gap: '1.5rem'
       }}>
         {/* Photo Box matching ID Card specifications */}
-        <div 
+        <div
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
@@ -252,22 +254,42 @@ export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label =
             justifyContent: 'center',
             position: 'relative',
             boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-            cursor: !isReadOnly ? 'pointer' : 'default',
+            cursor: photo ? 'zoom-in' : (!isReadOnly ? 'pointer' : 'default'),
             flexShrink: 0
           }}
           onClick={() => {
-            if (!isReadOnly && !isCameraActive && fileInputRef.current) {
+            if (photo) {
+              setShowLightbox(true);
+            } else if (!isReadOnly && !isCameraActive && fileInputRef.current) {
               fileInputRef.current.click();
             }
           }}
-          title={!isReadOnly ? "Click or drag & drop photo here" : undefined}
+          title={photo ? "Click to view bigger photo or download by Worker ID" : (!isReadOnly ? "Click or drag & drop photo here" : undefined)}
         >
           {photo ? (
-            <img 
-              src={photo} 
-              alt="Worker Photograph" 
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            />
+            <>
+              <img
+                src={photo}
+                alt="Worker Photograph"
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+              <span style={{
+                position: 'absolute',
+                bottom: '4px',
+                right: '4px',
+                backgroundColor: 'rgba(15, 23, 42, 0.72)',
+                color: '#FFFFFF',
+                borderRadius: '4px',
+                padding: '2px 4px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '2px',
+                fontSize: '0.6rem',
+                fontWeight: 700
+              }}>
+                <ZoomIn size={10} />
+              </span>
+            </>
           ) : (
             <div style={{ textAlign: 'center', padding: '0.5rem', color: '#64748B' }}>
               <User size={36} strokeWidth={1.5} color="#94A3B8" />
@@ -338,20 +360,55 @@ export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label =
                 ))}
               </div>
 
-              {/* Remove Photo Button */}
+              {/* Download / Zoom Photo Buttons */}
               {photo && (
-                <button
-                  type="button"
-                  id="btn-remove-worker-photo"
-                  className="btn btn-secondary"
-                  style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', color: 'var(--danger-text, #DC2626)', borderColor: 'var(--danger-border, #FCA5A5)' }}
-                  onClick={() => onChange('')}
-                  title="Remove uploaded photo"
-                >
-                  <Trash2 size={14} />
-                  <span>Remove</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}
+                    onClick={() => downloadWorkerPhoto(photo, null, workerId)}
+                    title={`Download photo as ${getWorkerPhotoFilename(null, workerId)}`}
+                  >
+                    <Download size={14} />
+                    <span>Download ({getWorkerPhotoFilename(null, workerId)})</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-remove-worker-photo"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', color: 'var(--danger-text, #DC2626)', borderColor: 'var(--danger-border, #FCA5A5)' }}
+                    onClick={() => onChange('')}
+                    title="Remove uploaded photo"
+                  >
+                    <Trash2 size={14} />
+                    <span>Remove</span>
+                  </button>
+                </>
               )}
+            </div>
+          )}
+
+          {isReadOnly && photo && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+                onClick={() => setShowLightbox(true)}
+              >
+                <ZoomIn size={14} />
+                <span>View Bigger Photo</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+                onClick={() => downloadWorkerPhoto(photo, null, workerId)}
+              >
+                <Download size={14} />
+                <span>Download ({getWorkerPhotoFilename(null, workerId)})</span>
+              </button>
             </div>
           )}
 
@@ -467,6 +524,14 @@ export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label =
           </div>
         </div>
       )}
+      <WorkerPhotoLightbox
+        isOpen={showLightbox}
+        onClose={() => setShowLightbox(false)}
+        photo={photo}
+        workerName={workerName}
+        workerId={workerId}
+        onReplacePhoto={!isReadOnly ? () => fileInputRef.current?.click() : null}
+      />
     </div>
   );
 };

@@ -157,6 +157,8 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
               }
             }}
             isReadOnly={isReadOnly}
+            workerId={worker?.assignedWorkerId || worker?.id}
+            workerName={worker?.hr?.fullName}
             label="Capture / Upload Worker Portrait Photo (Mandatory for Induction Report & Gate Pass) *"
           />
         </div>

@@ -38,6 +38,14 @@ export const DEFAULT_USER_MASTER_CONFIG = {
       canExportReports: true,
       canManageMasters: true
     },
+    [ROLES.LEADERSHIP]: {
+      label: 'Executive Leadership (Director / President)',
+      department: 'Executive Leadership Board',
+      defaultDesignation: 'President / Executive Director',
+      canViewAllStages: false,
+      canExportReports: false,
+      canManageMasters: false
+    },
     [ROLES.HR]: {
       label: 'HR Operations Team',
       department: 'Human Resources',
@@ -127,12 +135,27 @@ export const HARDCODED_ADMIN = {
   createdAt: '2026-09-01T08:00:00Z'
 };
 
+export const HARDCODED_LEADERSHIP = {
+  id: 'USR-LEAD-01',
+  name: 'Executive Leadership (Director / President)',
+  designation: 'President / Executive Director',
+  email: 'leadership@lloyds.in',
+  alias: 'leadership',
+  aliases: ['leadership', 'president', 'director', 'leadership@lloyds.in', 'president@lloyds.in', 'director@lloyds.in'],
+  password: 'Lloyds@2026#',
+  role: ROLES.LEADERSHIP,
+  department: 'Executive Leadership Board',
+  status: 'ACTIVE',
+  createdAt: '2026-09-01T08:00:00Z'
+};
+
 export const INITIAL_SYSTEM_USERS = [
-  HARDCODED_ADMIN
+  HARDCODED_ADMIN,
+  HARDCODED_LEADERSHIP
 ];
 
 export const AuthProvider = ({ children }) => {
-  // Load users from storage or seed defaults, guaranteeing hardcoded admin credentials
+  // Load users from storage or seed defaults, guaranteeing hardcoded admin & leadership credentials
   const [users, setUsers] = useState(() => {
     try {
       const raw = localStorage.getItem(USERS_STORAGE_KEY);
@@ -153,6 +176,20 @@ export const AuthProvider = ({ children }) => {
       } else {
         loadedUsers.unshift(HARDCODED_ADMIN);
       }
+
+      const leadIdx = loadedUsers.findIndex(u =>
+        u.id === 'USR-LEAD-01' ||
+        u.email === 'leadership@lloyds.in'
+      );
+      if (leadIdx >= 0) {
+        loadedUsers[leadIdx] = {
+          ...HARDCODED_LEADERSHIP,
+          ...loadedUsers[leadIdx]
+        };
+      } else {
+        loadedUsers.push(HARDCODED_LEADERSHIP);
+      }
+
       localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(loadedUsers));
       return loadedUsers;
     } catch {

@@ -25,6 +25,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { useAuth } from '../../context/AuthContext';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
+import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 import { getWorkerMissingDetails } from '../../services/validationService';
 
 export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
@@ -68,6 +69,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
   const [isFlipped, setIsFlipped] = useState(false);
   const [isBlankTemplate, setIsBlankTemplate] = useState(false);
   const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
 
   // Editable fields with default calculated values
   const defaultDates = useMemo(() => {
@@ -218,8 +220,15 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
       <div className="id-photo-container">
         <div 
           className="id-photo-box"
-          onClick={() => setShowPhotoModal(true)}
-          title="Click to change or upload worker photo"
+          onClick={() => {
+            if (!isBlankTemplate && workerPhoto) {
+              setShowPhotoLightbox(true);
+            } else {
+              setShowPhotoModal(true);
+            }
+          }}
+          style={{ cursor: !isBlankTemplate && workerPhoto ? 'zoom-in' : 'pointer' }}
+          title={!isBlankTemplate && workerPhoto ? "Click to view larger photo, download by Worker ID, or change photo" : "Click to upload worker photo"}
         >
           {!isBlankTemplate && workerPhoto ? (
             <img src={workerPhoto} alt={hr?.fullName || 'Worker'} className="id-worker-img" />
@@ -563,15 +572,23 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
               border: '1px solid var(--border-medium)',
               boxSizing: 'border-box'
             }}>
-              <div style={{
-                width: '44px',
-                height: '48px',
-                border: '1px solid #333',
-                backgroundColor: '#FFF',
-                overflow: 'hidden',
-                borderRadius: '3px',
-                flexShrink: 0
-              }}>
+              <div
+                onClick={() => {
+                  if (workerPhoto) setShowPhotoLightbox(true);
+                  else setShowPhotoModal(true);
+                }}
+                title={workerPhoto ? "Click to view larger photo or download by Worker ID" : "Click to upload worker photo"}
+                style={{
+                  width: '44px',
+                  height: '48px',
+                  border: '1px solid #333',
+                  backgroundColor: '#FFF',
+                  overflow: 'hidden',
+                  borderRadius: '3px',
+                  flexShrink: 0,
+                  cursor: workerPhoto ? 'zoom-in' : 'pointer'
+                }}
+              >
                 {workerPhoto ? (
                   <img src={workerPhoto} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
@@ -875,6 +892,8 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
                   updateWorkerPhoto(currentWorker.id, newPhoto);
                 }
               }}
+              workerId={currentWorker?.assignedWorkerId || currentWorker?.id}
+              workerName={hr?.fullName}
               label="Worker Passport Photograph"
             />
 
@@ -891,6 +910,14 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
           </div>
         </div>
       )}
+
+      <WorkerPhotoLightbox
+        isOpen={showPhotoLightbox}
+        onClose={() => setShowPhotoLightbox(false)}
+        photo={workerPhoto}
+        worker={currentWorker}
+        onReplacePhoto={() => setShowPhotoModal(true)}
+      />
     </div>
   );
 };

@@ -24,9 +24,11 @@ import { Step4IT } from './Step4IT';
 import { Step5Camp } from './Step5Camp';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
 export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, onBack }) => {
   const { currentRole, canEditStage } = useAuth();
+  const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
   const {
     workers = [],
     updateWorkerHR,
@@ -251,22 +253,27 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
           top: '90px'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
-            <div style={{
-              width: '54px',
-              height: '58px',
-              borderRadius: '6px',
-              border: '1.5px solid var(--border-medium)',
-              backgroundColor: '#FFFFFF',
-              overflow: 'hidden',
-              flexShrink: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 800,
-              fontSize: '1.35rem',
-              color: 'var(--brand-primary)',
-              boxShadow: '0 2px 5px rgba(0,0,0,0.1)'
-            }}>
+            <div
+              onClick={() => { if (worker.hr?.photo) setShowPhotoLightbox(true); }}
+              title={worker.hr?.photo ? 'Click to view larger photo or download by Worker ID' : undefined}
+              style={{
+                width: '54px',
+                height: '58px',
+                borderRadius: '6px',
+                border: '1.5px solid var(--border-medium)',
+                backgroundColor: '#FFFFFF',
+                overflow: 'hidden',
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 800,
+                fontSize: '1.35rem',
+                color: 'var(--brand-primary)',
+                boxShadow: '0 2px 5px rgba(0,0,0,0.1)',
+                cursor: worker.hr?.photo ? 'zoom-in' : 'default'
+              }}
+            >
               {worker.hr?.photo ? (
                 <img src={worker.hr.photo} alt={worker.hr?.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               ) : (
@@ -483,6 +490,13 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
           )}
         </div>
       </div>
+
+      <WorkerPhotoLightbox
+        isOpen={showPhotoLightbox}
+        onClose={() => setShowPhotoLightbox(false)}
+        photo={worker.hr?.photo}
+        worker={worker}
+      />
     </div>
   );
 };

@@ -15,6 +15,7 @@ import fs from 'fs';
 import os from 'os';
 import dns from 'dns';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import helmet from 'helmet';
@@ -108,6 +109,35 @@ app.use(cors({
 
 app.use(express.json({ limit: '10mb' }));
 
+// Built-in lightweight gzip compression for JSON API payloads (cuts multi-MB photo rosters by 3x-5x)
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      const payload = Buffer.from(JSON.stringify(body));
+      if (payload.length < 2048) {
+        return origJson(body);
+      }
+      zlib.gzip(payload, { level: 6 }, (err, compressed) => {
+        if (err || res.headersSent) {
+          return origJson(body);
+        }
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(compressed);
+      });
+      return res;
+    } catch (e) {
+      return origJson(body);
+    }
+  };
+  next();
+});
+
 // Resilient Subpath Normalization: seamlessly route requests with or without subpath prefix
 app.use((req, res, next) => {
   if (req.url.startsWith('/workeronboarding/api')) {
@@ -123,7 +153,8 @@ const loginAttempts = new Map();
 
 // Default Account Seed Configurations (Passwords hashed with bcrypt)
 const DEFAULT_ACCOUNT_PASSWORDS = {
-  'USR-ADMIN-01': process.env.ADMIN_PASSWORD || 'Lloyds@2026#'
+  'USR-ADMIN-01': process.env.ADMIN_PASSWORD || 'Lloyds@2026#',
+  'USR-LEAD-01': process.env.LEADERSHIP_PASSWORD || 'Lloyds@2026#'
 };
 
 const SYSTEM_ACCOUNTS = [
@@ -136,6 +167,16 @@ const SYSTEM_ACCOUNTS = [
     role: 'ADMIN',
     designation: 'Site Administrator & Chief Director',
     department: 'Site Administration & Master Control'
+  },
+  {
+    id: 'USR-LEAD-01',
+    name: 'Executive Leadership (Director / President)',
+    email: (process.env.LEADERSHIP_EMAIL || 'leadership@lloyds.in').toLowerCase(),
+    aliases: ['leadership', 'president', 'director', 'leadership@lloyds.in', 'president@lloyds.in', 'director@lloyds.in'],
+    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-LEAD-01'], 10),
+    role: 'LEADERSHIP',
+    designation: 'President / Executive Director',
+    department: 'Executive Leadership Board'
   }
 ];
 
@@ -277,6 +318,14 @@ const DEFAULT_USER_MASTER_CONFIG = {
       label: 'Camp Accommodation Lead',
       department: 'Camp Administration (Gondwana)',
       defaultDesignation: 'Camp Housing Coordinator',
+      canViewAllStages: false,
+      canExportReports: false,
+      canManageMasters: false
+    },
+    LEADERSHIP: {
+      label: 'Executive Leadership (Director / President)',
+      department: 'Executive Leadership Board',
+      defaultDesignation: 'President / Executive Director',
       canViewAllStages: false,
       canExportReports: false,
       canManageMasters: false
@@ -563,12 +612,13 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
       let inferredRole = 'IT';
       if (targetUserId) {
         const parts = targetUserId.split('-');
-        if (parts.length > 1 && ['ADMIN', 'HR', 'MEDICAL', 'SAFETY', 'IT', 'CAMP'].includes(parts[1])) {
+        if (parts.length > 1 && ['ADMIN', 'LEADERSHIP', 'HR', 'MEDICAL', 'SAFETY', 'IT', 'CAMP'].includes(parts[1])) {
           inferredRole = parts[1];
         }
       }
       const deptMap = {
         ADMIN: 'Site Administration & Master Control',
+        LEADERSHIP: 'Executive Leadership Board',
         HR: 'Human Resources',
         MEDICAL: 'Occupational Health & Medical Services',
         SAFETY: 'Environment, Health & Safety',
@@ -577,6 +627,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
       };
       const desigMap = {
         ADMIN: 'Site Administrator',
+        LEADERSHIP: 'President / Executive Director',
         HR: 'HR Operations Lead',
         MEDICAL: 'Chief Medical Officer',
         SAFETY: 'Lead EHS Safety Engineer',
@@ -1895,6 +1946,10 @@ const startServer = () => {
     connectToFabric().catch(err => {
       console.warn('[Server] Initial Fabric connection attempt:', err.message);
     });
+    // Keep Fabric SQL connection warm across shift idle gaps
+    setInterval(() => {
+      testFabricConnection().catch(() => {});
+    }, 10 * 60 * 1000);
     setTimeout(() => { processDueMedicalFollowUps(); }, 15000);
     setInterval(() => { processDueMedicalFollowUps(); }, 15 * 60 * 1000);
   });

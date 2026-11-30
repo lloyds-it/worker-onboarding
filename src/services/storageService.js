@@ -53,12 +53,21 @@ export const clearStoredWorkers = () => {
 };
 
 export const saveWorkers = (workers) => {
+  if (!Array.isArray(workers)) return;
   try {
-    if (Array.isArray(workers)) {
-      localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(workers));
-    }
+    localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(workers));
   } catch (err) {
-    console.error('Failed to save workers:', err);
+    // When full base64 worker photos exceed browser ~5MB localStorage quota, store compact metadata cache
+    try {
+      const compact = workers.map(w => (
+        w?.hr?.photo
+          ? { ...w, hr: { ...w.hr, photo: '' } }
+          : w
+      ));
+      localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(compact));
+    } catch (compactErr) {
+      console.warn('Failed to save workers cache:', compactErr);
+    }
   }
 };
 

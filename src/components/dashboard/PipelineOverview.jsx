@@ -4,7 +4,7 @@ import { STAGES } from '../../types/constants';
 import { useWorkers } from '../../context/WorkerContext';
 
 export const PipelineOverview = () => {
-  const { workers, selectedStageFilter, setSelectedStageFilter } = useWorkers();
+  const { workers, selectedStageFilter, setSelectedStageFilter, isSyncing } = useWorkers();
 
   const counts = {
     hr: workers.filter(w => w.stage === STAGES.HR).length,
@@ -75,8 +75,13 @@ export const PipelineOverview = () => {
         justifyContent: 'space-between',
         marginBottom: '0.75rem'
       }}>
-        <h3 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          5-Stage Sequential Pipeline Tracker
+        <h3 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <span>5-Stage Sequential Pipeline Tracker</span>
+          {isSyncing && workers.length === 0 && (
+            <span className="badge badge-info" style={{ textTransform: 'none', fontSize: '0.72rem' }}>
+              Loading live records...
+            </span>
+          )}
         </h3>
         <button
           style={{

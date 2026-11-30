@@ -56,6 +56,8 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
     switch (role) {
       case ROLES.ADMIN:
         return { bg: 'rgba(232, 35, 41, 0.1)', text: '#DC2626', border: 'rgba(232, 35, 41, 0.25)', icon: ShieldCheck };
+      case ROLES.LEADERSHIP:
+        return { bg: 'rgba(180, 83, 9, 0.12)', text: '#B45309', border: 'rgba(180, 83, 9, 0.3)', icon: ShieldCheck };
       case ROLES.HR:
         return { bg: 'rgba(2, 132, 199, 0.1)', text: '#0284C7', border: 'rgba(2, 132, 199, 0.25)', icon: Users };
       case ROLES.MEDICAL:
@@ -120,27 +122,29 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
             />
           </div>
 
-          {/* Global Quick Search */}
-          <div className="header-search-box">
-            <Search size={16} className="search-icon" />
-            <input
-              id="worker-quick-search"
-              type="text"
-              placeholder="Search by name, Emp ID, Aadhaar, contractor..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                className="search-clear-btn"
-                onClick={() => setSearchQuery('')}
-                title="Clear search"
-                aria-label="Clear search"
-              >
-                ×
-              </button>
-            )}
-          </div>
+          {/* Global Quick Search (hidden on KPI-only Leadership login) */}
+          {currentRole !== ROLES.LEADERSHIP && (
+            <div className="header-search-box">
+              <Search size={16} className="search-icon" />
+              <input
+                id="worker-quick-search"
+                type="text"
+                placeholder="Search by name, Emp ID, Aadhaar, contractor..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  className="search-clear-btn"
+                  onClick={() => setSearchQuery('')}
+                  title="Clear search"
+                  aria-label="Clear search"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="header-right">

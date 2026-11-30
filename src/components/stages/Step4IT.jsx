@@ -14,13 +14,13 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   const hasSubmittedIT = Boolean(initialData?.itAdminSignature || initialData?.itDate);
 
   const [faceBiometricRegistered, setFaceBiometricRegistered] = useState(
-    hasSubmittedIT ? (initialData?.faceBiometricRegistered ?? true) : true
+    hasSubmittedIT ? Boolean(initialData?.faceBiometricRegistered) : false
   );
   const [cwmsRegistered, setCwmsRegistered] = useState(
-    hasSubmittedIT ? (initialData?.cwmsRegistered ?? true) : true
+    hasSubmittedIT ? Boolean(initialData?.cwmsRegistered) : false
   );
   const [campusMasterUploaded, setCampusMasterUploaded] = useState(
-    hasSubmittedIT ? (initialData?.campusMasterUploaded ?? true) : true
+    hasSubmittedIT ? Boolean(initialData?.campusMasterUploaded) : false
   );
   const [itAdminSignature, setItAdminSignature] = useState(
     initialData?.itAdminSignature || loggedInIT
@@ -36,9 +36,9 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
     lastInitialJsonRef.current = serialized;
     if (isDirtyRef.current) return;
     if (initialData && (initialData.itAdminSignature || initialData.itDate)) {
-      setFaceBiometricRegistered(initialData.faceBiometricRegistered ?? true);
-      setCwmsRegistered(initialData.cwmsRegistered ?? true);
-      setCampusMasterUploaded(initialData.campusMasterUploaded ?? true);
+      setFaceBiometricRegistered(Boolean(initialData.faceBiometricRegistered));
+      setCwmsRegistered(Boolean(initialData.cwmsRegistered));
+      setCampusMasterUploaded(Boolean(initialData.campusMasterUploaded));
       setItAdminSignature(initialData.itAdminSignature || loggedInIT);
       setError(null);
     }
@@ -118,18 +118,35 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
           <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
             Digital Enrollment & Site Gate Access Master
           </h4>
-          <span style={{
-            fontFamily: 'var(--font-family-mono)',
-            fontSize: '0.8rem',
-            fontWeight: 800,
-            padding: '0.25rem 0.65rem',
-            borderRadius: '6px',
-            backgroundColor: 'rgba(37, 99, 235, 0.1)',
-            color: '#2563EB',
-            border: '1px solid rgba(37, 99, 235, 0.25)'
-          }}>
-            Employee ID: {worker?.assignedWorkerId || 'Pending'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {!isReadOnly && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem' }}
+                onClick={() => {
+                  isDirtyRef.current = true;
+                  setFaceBiometricRegistered(true);
+                  setCwmsRegistered(true);
+                  setCampusMasterUploaded(true);
+                }}
+              >
+                Mark All Verified
+              </button>
+            )}
+            <span style={{
+              fontFamily: 'var(--font-family-mono)',
+              fontSize: '0.8rem',
+              fontWeight: 800,
+              padding: '0.25rem 0.65rem',
+              borderRadius: '6px',
+              backgroundColor: 'rgba(37, 99, 235, 0.1)',
+              color: '#2563EB',
+              border: '1px solid rgba(37, 99, 235, 0.25)'
+            }}>
+              Employee ID: {worker?.assignedWorkerId || 'Pending'}
+            </span>
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
@@ -215,6 +232,8 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
             }
           }}
           isReadOnly={isReadOnly}
+          workerId={worker?.assignedWorkerId || worker?.id}
+          workerName={worker?.hr?.fullName}
           label="Biometric / Gate Pass Portrait Photograph (Upload here overwrites HR photo)"
         />
       </div>

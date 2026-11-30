@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Printer,
   ArrowLeft,
@@ -9,13 +9,109 @@ import {
   XCircle,
   CheckCircle2,
   Lock,
-  ShieldAlert
+  ShieldAlert,
+  Languages
 } from 'lucide-react';
 import logoMetals from '../../assets/logo_metals.png';
 import logoInfra from '../../assets/logo_infra.png';
 import { TRADES, SAFETY_TOPICS, PPE_ITEMS } from '../../types/constants';
 import { useAuth } from '../../context/AuthContext';
 import { getWorkerMissingDetails, getMedicalFitnessMeta } from '../../services/validationService';
+import { SearchableSelect } from '../common/SearchableSelect';
+import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
+
+const FORM_LANGUAGE_COPY = {
+  EN: {
+    formTitle: 'STANDARDIZED WORKER INDUCTION & CAMP HOUSING ALLOCATION FORM',
+    s1: '👤 SECTION 1: HR & WORKER PERSONAL DETAILS',
+    s2: '🩺 SECTION 2: MEDICAL & PHYSICAL FITNESS CHECK',
+    s3: '🛡️ SECTION 3: EHS SAFETY INDUCTION & PPE ISSUANCE',
+    s4: '💻 SECTION 4: IT & BIOMETRIC ENROLLMENT',
+    s5: '✍️ SECTION 5: CONTRACTOR STAMP & SITE APPROVAL / ACCOMMODATION',
+    declBar: '📝 WORKER DECLARATION & UNDERTAKING',
+    declBadge: 'LEGAL MANDATE & DATA CONSENT',
+    safetyLines: [
+      'I have received the site safety briefing, understood all site rules including MANDATORY DAILY FACE PUNCHING (NO PUNCH = NO PAYMENT), STRICT ALCOHOL/DRUGS PROHIBITION, and mandatory PPE usage. I agree to comply with all safety instructions.'
+    ],
+    consentLines: [
+      'I hereby agree to use my personal details, Aadhaar card / Government ID, and mobile phone number for employee confirmation & verification, Gate Pass issuance, and to use this information in other authorized worker-related software platforms.'
+    ],
+    sigLabel: 'Worker Signature / Right Thumb Impression:',
+    dateLabel: 'Date:'
+  },
+  HI: {
+    formTitle: 'मानकीकृत श्रमिक इंडक्शन एवं कैंप आवास आवंटन प्रपत्र',
+    s1: '👤 अनुभाग 1: मानव संसाधन एवं श्रमिक व्यक्तिगत विवरण',
+    s2: '🩺 अनुभाग 2: चिकित्सा एवं शारीरिक स्वास्थ्य जांच',
+    s3: '🛡️ अनुभाग 3: ईएचएस सुरक्षा इंडक्शन एवं पीपीई वितरण',
+    s4: '💻 अनुभाग 4: आईटी एवं बायोमेट्रिक पंजीकरण',
+    s5: '✍️ अनुभाग 5: ठेकेदार मुहर, साइट स्वीकृति एवं आवास आवंटन',
+    declBar: '📝 श्रमिक घोषणा, शपथ एवं डेटा सहमति',
+    declBadge: 'कानूनी शपथ एवं सहमति',
+    safetyLines: [
+      'मैंने साइट सुरक्षा नियमों को समझ लिया है। मैं दैनिक बायोमेट्रिक फेस पंच (पंच नहीं तो भुगतान नहीं), शराब/नशे पर पूर्ण प्रतिबंध और पीपीई के नियमों का कड़ाई से पालन करूंगा।'
+    ],
+    consentLines: [
+      'मैं कर्मचारी पुष्टि एवं सत्यापन, गेट पास जारी करने तथा अन्य अधिकृत श्रमिक-संबंधी सॉफ्टवेयर में अपने व्यक्तिगत विवरण, आधार कार्ड / सरकारी पहचान पत्र और मोबाइल फोन नंबर के उपयोग के लिए अपनी सहमति प्रदान करता/करती हूँ।'
+    ],
+    sigLabel: 'श्रमिक हस्ताक्षर / दाहिने अंगूठे का निशान:',
+    dateLabel: 'दिनांक:'
+  },
+  MR: {
+    formTitle: 'प्रमाणित कामगार इंडक्शन व कॅम्प निवास वाटप फॉर्म',
+    s1: '👤 विभाग १: एचआर व कामगार वैयक्तिक तपशील',
+    s2: '🩺 विभाग २: वैद्यकीय व शारीरिक तंदुरुस्ती तपासणी',
+    s3: '🛡️ विभाग ३: ईएचएस सुरक्षा इंडक्शन व पीपीई वाटप',
+    s4: '💻 विभाग ४: आयटी व बायोमेट्रिक नोंदणी',
+    s5: '✍️ विभाग ५: कंत्राटदार शिक्का, साइट मंजुरी व निवास व्यवस्था',
+    declBar: '📝 कामगार घोषणापत्र, शपथ व डेटा संमती',
+    declBadge: 'कायदेशीर शपथ व संमती',
+    safetyLines: [
+      'मला साइट सुरक्षा प्रशिक्षण मिळाले आहे आणि मी सर्व नियम समजून घेतले आहेत — दैनंदिन बायोमेट्रिक फेस पंच अनिवार्य (पंच नाही तर पगार नाही), मद्य/अमली पदार्थांवर पूर्ण बंदी आणि पीपीई वापर अनिवार्य राहील.'
+    ],
+    consentLines: [
+      'मी कर्मचारी पडताळणी व पुष्टीकरणासाठी, गेट पास वितरणासाठी तसेच इतर अधिकृत कामगार-संबंधित सॉफ्टवेअरमध्ये माझे वैयक्तिक तपशील, आधार कार्ड / शासकीय ओळखपत्र आणि मोबाईल फोन नंबर वापरण्यास माझी संमती देतो/देते.'
+    ],
+    sigLabel: 'कामगाराची स्वाक्षरी / उजव्या अंगठ्याचा ठसा:',
+    dateLabel: 'दिनांक:'
+  }
+};
+
+const getLocalizedCopy = (langCode) => {
+  if (langCode === 'EN') return FORM_LANGUAGE_COPY.EN;
+  if (langCode === 'HI') return FORM_LANGUAGE_COPY.HI;
+  if (langCode === 'MR') return FORM_LANGUAGE_COPY.MR;
+  if (langCode === 'EN_MR') {
+    return {
+      formTitle: `${FORM_LANGUAGE_COPY.EN.formTitle} • ${FORM_LANGUAGE_COPY.MR.formTitle}`,
+      s1: `${FORM_LANGUAGE_COPY.EN.s1} (वैयक्तिक तपशील)`,
+      s2: `${FORM_LANGUAGE_COPY.EN.s2} (वैद्यकीय तपासणी)`,
+      s3: `${FORM_LANGUAGE_COPY.EN.s3} (सुरक्षा व पीपीई)`,
+      s4: `${FORM_LANGUAGE_COPY.EN.s4} (बायोमेट्रिक नोंदणी)`,
+      s5: `${FORM_LANGUAGE_COPY.EN.s5} (निवास व्यवस्था)`,
+      declBar: `${FORM_LANGUAGE_COPY.EN.declBar} (कामगार घोषणापत्र व संमती)`,
+      declBadge: 'LEGAL MANDATE • कायदेशीर शपथ व संमती',
+      safetyLines: [FORM_LANGUAGE_COPY.EN.safetyLines[0], FORM_LANGUAGE_COPY.MR.safetyLines[0]],
+      consentLines: [FORM_LANGUAGE_COPY.EN.consentLines[0], FORM_LANGUAGE_COPY.MR.consentLines[0]],
+      sigLabel: 'Worker Signature / Right Thumb Impression (स्वाक्षरी / अंगठ्याचा ठसा):',
+      dateLabel: 'Date / दिनांक:'
+    };
+  }
+  return {
+    formTitle: `${FORM_LANGUAGE_COPY.EN.formTitle} • ${FORM_LANGUAGE_COPY.HI.formTitle}`,
+    s1: `${FORM_LANGUAGE_COPY.EN.s1} (व्यक्तिगत विवरण)`,
+    s2: `${FORM_LANGUAGE_COPY.EN.s2} (चिकित्सा जांच)`,
+    s3: `${FORM_LANGUAGE_COPY.EN.s3} (सुरक्षा एवं पीपीई)`,
+    s4: `${FORM_LANGUAGE_COPY.EN.s4} (बायोमेट्रिक एवं आईटी पंजीकरण)`,
+    s5: `${FORM_LANGUAGE_COPY.EN.s5} (आवास आवंटन)`,
+    declBar: `${FORM_LANGUAGE_COPY.EN.declBar} (श्रमिक घोषणा एवं शपथ)`,
+    declBadge: 'LEGAL MANDATE • कानूनी शपथ एवं सहमति',
+    safetyLines: [FORM_LANGUAGE_COPY.EN.safetyLines[0], FORM_LANGUAGE_COPY.HI.safetyLines[0]],
+    consentLines: [FORM_LANGUAGE_COPY.EN.consentLines[0], FORM_LANGUAGE_COPY.HI.consentLines[0]],
+    sigLabel: 'Worker Signature / Right Thumb Impression (हस्ताक्षर / अंगूठे का निशान):',
+    dateLabel: 'Date / दिनांक:'
+  };
+};
 
 export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
   const { users = [] } = useAuth();
@@ -26,6 +122,17 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
   const it = worker?.it || {};
   const camp = worker?.camp || {};
   const workerPhoto = String(hr?.photo || worker?.photo || '').trim();
+
+  const [formLanguage, setFormLanguage] = useState(() => hr?.formLanguage || 'EN_HI');
+  const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
+
+  useEffect(() => {
+    if (hr?.formLanguage) {
+      setFormLanguage(hr.formLanguage);
+    }
+  }, [worker?.id, hr?.formLanguage]);
+
+  const copy = getLocalizedCopy(formLanguage);
 
   const resolveRoleSignature = (role, recordedOfficerText) => {
     if (recordedOfficerText) {
@@ -70,7 +177,22 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           <span>Back to Workspace</span>
         </button>
 
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: '220px' }}>
+            <Languages size={16} color="var(--brand-primary)" />
+            <SearchableSelect
+              id="induction-form-language"
+              className="filter-select"
+              value={formLanguage}
+              onChange={(e) => setFormLanguage(e.target.value)}
+            >
+              <option value="EN_HI">Bilingual: English + Hindi</option>
+              <option value="EN_MR">Bilingual: English + Marathi</option>
+              <option value="EN">English Only</option>
+              <option value="HI">Hindi Only (हिन्दी)</option>
+              <option value="MR">Marathi Only (मराठी)</option>
+            </SearchableSelect>
+          </div>
           <button className="btn btn-primary" onClick={() => window.print()}>
             <Printer size={16} />
             <span>Print Official Induction Sheet</span>
@@ -132,7 +254,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
               LLOYDS METALS & ENERGY LIMITED
             </h1>
             <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#E82329' }}>
-              STANDARDIZED WORKER INDUCTION & CAMP HOUSING ALLOCATION FORM
+              {copy.formTitle}
             </div>
           </div>
           <img
@@ -174,7 +296,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           fontSize: '0.85rem',
           marginBottom: '0.5rem'
         }}>
-          👤 SECTION 1: HR & WORKER PERSONAL DETAILS
+          {copy.s1}
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '1rem', fontSize: '0.8rem', border: '1px solid #CBD5E0' }}>
@@ -189,7 +311,9 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
                   <img
                     src={workerPhoto}
                     alt={hr.fullName || 'Worker'}
-                    style={{ width: '80px', height: '90px', objectFit: 'cover', border: '1.5px solid #0F172A', display: 'block', margin: '0 auto' }}
+                    onClick={() => setShowPhotoLightbox(true)}
+                    title="Click to view larger photo or download by Worker ID"
+                    style={{ width: '80px', height: '90px', objectFit: 'cover', border: '1.5px solid #0F172A', display: 'block', margin: '0 auto', cursor: 'zoom-in' }}
                   />
                 ) : (
                   <div style={{ width: '80px', height: '90px', border: '1px dashed #94A3B8', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto', fontSize: '0.7rem', color: '#64748B' }}>
@@ -234,7 +358,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           fontSize: '0.85rem',
           marginBottom: '0.5rem'
         }}>
-          🩺 SECTION 2: MEDICAL & PHYSICAL FITNESS CHECK
+          {copy.s2}
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.8rem', border: '1px solid #CBD5E0' }}>
@@ -308,7 +432,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           fontSize: '0.85rem',
           marginBottom: '0.5rem'
         }}>
-          🛡️ SECTION 3: EHS SAFETY INDUCTION & PPE ISSUANCE
+          {copy.s3}
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.75rem', border: '1px solid #CBD5E0' }}>
@@ -350,6 +474,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
         </table>
 
         {/* SECTION 4: IT & BIOMETRIC ENROLLMENT */}
+        {/* SECTION 4: IT & BIOMETRIC ENROLLMENT */}
         <div style={{
           backgroundColor: '#0F172A',
           color: '#FFFFFF',
@@ -359,7 +484,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           marginTop: '1rem',
           marginBottom: '0.5rem'
         }}>
-          💻 SECTION 4: IT & BIOMETRIC ENROLLMENT (बायोमेट्रिक एवं आईटी पंजीकरण)
+          {copy.s4}
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '0.5rem', fontSize: '0.75rem', border: '1px solid #CBD5E0' }}>
@@ -390,7 +515,7 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           marginTop: '1rem',
           marginBottom: '0.5rem'
         }}>
-          ✍️ SECTION 5: CONTRACTOR STAMP & SITE APPROVAL / ACCOMMODATION
+          {copy.s5}
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem', border: '1px solid #CBD5E0', marginBottom: '1rem' }}>
@@ -428,8 +553,8 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           justifyContent: 'space-between',
           alignItems: 'center'
         }}>
-          <span>📝 WORKER DECLARATION & UNDERTAKING (श्रमिक घोषणा एवं शपथ)</span>
-          <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#FCA5A5' }}>LEGAL MANDATE • कानूनी शपथ</span>
+          <span>{copy.declBar}</span>
+          <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#FCA5A5' }}>{copy.declBadge}</span>
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem', border: '1px solid #CBD5E0' }}>
@@ -437,15 +562,26 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
             <tr>
               <td style={{ padding: '0.75rem', border: '1px solid #CBD5E0', backgroundColor: '#F8FAFC', lineHeight: 1.6 }}>
                 <div>
-                  <strong style={{ color: '#0F172A' }}>WORKER DECLARATION & UNDERTAKING (श्रमिक घोषणा):</strong><br />
-                  I have received the site safety briefing, understood all site rules including <strong style={{ color: '#E82329' }}>MANDATORY DAILY FACE PUNCHING (NO PUNCH = NO PAYMENT)</strong>, STRICT ALCOHOL/DRUGS PROHIBITION, and mandatory PPE usage. I agree to comply with all safety instructions.<br />
-                  <span style={{ color: '#0F172A', display: 'inline-block', marginTop: '0.35rem' }}>
-                    मैंने साइट सुरक्षा नियमों को समझ लिया है। मैं दैनिक बायोमेट्रिक फेस पंच (पंच नहीं तो भुगतान नहीं), शराब/नशे पर पूर्ण प्रतिबंध और पीपीई के नियमों का कड़ाई से पालन करूंगा।
-                  </span>
+                  <strong style={{ color: '#0F172A' }}>{copy.declBar}:</strong><br />
+                  {copy.safetyLines.map((line, i) => (
+                    <div key={`saf-${i}`} style={{ marginTop: i > 0 ? '0.35rem' : '0.2rem' }}>{line}</div>
+                  ))}
+                  <div style={{
+                    marginTop: '0.55rem',
+                    padding: '0.45rem 0.6rem',
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid #CBD5E0',
+                    borderRadius: '4px'
+                  }}>
+                    <strong style={{ color: '#1E3A8A' }}>DATA, AADHAAR &amp; SOFTWARE CONSENT:</strong>
+                    {copy.consentLines.map((line, i) => (
+                      <div key={`con-${i}`} style={{ marginTop: '0.2rem', color: '#0F172A' }}>{line}</div>
+                    ))}
+                  </div>
                 </div>
                 <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.5rem', borderTop: '1px dashed #CBD5E0' }}>
-                  <div><strong>Worker Signature / Right Thumb Impression:</strong> ___________________________</div>
-                  <div><strong>Date:</strong> {new Date().toLocaleDateString('en-GB')}</div>
+                  <div><strong>{copy.sigLabel}</strong> ___________________________</div>
+                  <div><strong>{copy.dateLabel}</strong> {new Date().toLocaleDateString('en-GB')}</div>
                 </div>
               </td>
             </tr>
@@ -463,10 +599,17 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
           color: '#64748B'
         }}>
           <span>Form Version: LME-EHS-WIF-2026-V2</span>
-          <span>Confidential • Internal Human Resources & Security Operations</span>
+          <span>Confidential • Internal Human Resources &amp; Security Operations</span>
           <span>Page 1 of 1</span>
         </div>
       </div>
+
+      <WorkerPhotoLightbox
+        isOpen={showPhotoLightbox}
+        onClose={() => setShowPhotoLightbox(false)}
+        photo={workerPhoto}
+        worker={worker}
+      />
     </div>
   );
 };

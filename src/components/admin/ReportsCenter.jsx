@@ -547,8 +547,8 @@ export const ReportsCenter = () => {
                   onChange={(e) => setSelectedAlcoholTest(e.target.value)}
                 >
                   <option value="ALL">All Results</option>
-                  <option value="NEGATIVE">NEGATIVE (Clear)</option>
-                  <option value="POSITIVE">POSITIVE (Detected)</option>
+                  <option value="Pass">Pass (0.00% BAC)</option>
+                  <option value="Fail">Fail (Detected)</option>
                 </SearchableSelect>
               </div>
             </>
@@ -848,7 +848,7 @@ export const ReportsCenter = () => {
                         </div>
                       </td>
                       <td style={{ fontSize: '0.74rem' }}>
-                        <div>Vis: {w.medical?.distantVision || '—'} / {w.medical?.colorVision || '—'}</div>
+                        <div>Vis: {w.medical?.visionTest || '—'} • Vertigo: {w.medical?.vertigoTest || '—'}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                           Ear: {w.medical?.hearingTest || '—'} • Alcohol: <strong>{w.medical?.alcoholTest || '—'}</strong>
                         </div>
@@ -868,8 +868,8 @@ export const ReportsCenter = () => {
                       </td>
                       <td style={{ fontSize: '0.75rem' }}>
                         <div style={{ fontWeight: 600 }}>{w.medical?.examinerName || '—'}</div>
-                        {w.medical?.medicalRemarks && (
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', maxWidth: '180px' }}>{w.medical.medicalRemarks}</div>
+                        {w.medical?.remarks && (
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', maxWidth: '180px' }}>{w.medical.remarks}</div>
                         )}
                       </td>
                       <td style={{ fontSize: '0.74rem' }}>
@@ -911,7 +911,7 @@ export const ReportsCenter = () => {
                         {w.safety?.safetyOfficerName || '—'}
                       </td>
                       <td style={{ fontSize: '0.74rem' }}>
-                        {w.safety?.inductionDate || formatTimestamp(getStageActivityDate(w, 'SAFETY'))}
+                        {w.safety?.safetyDate || formatTimestamp(getStageActivityDate(w, 'SAFETY'))}
                       </td>
                     </tr>
                   );
@@ -939,8 +939,8 @@ export const ReportsCenter = () => {
                         </span>
                       </td>
                       <td>
-                        <span className={`badge badge-${w.it?.campusMasterRegistered ? 'success' : 'warning'}`}>
-                          {w.it?.campusMasterRegistered ? 'REGISTERED' : 'PENDING'}
+                        <span className={`badge badge-${w.it?.campusMasterUploaded ? 'success' : 'warning'}`}>
+                          {w.it?.campusMasterUploaded ? 'UPLOADED' : 'PENDING'}
                         </span>
                       </td>
                       <td>

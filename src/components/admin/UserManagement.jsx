@@ -209,6 +209,8 @@ export const UserManagement = () => {
     switch (role) {
       case ROLES.ADMIN:
         return <span className="badge badge-purple" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><ShieldCheck size={12} /> {ROLE_LABELS[role]}</span>;
+      case ROLES.LEADERSHIP:
+        return <span className="badge badge-warning" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><ShieldCheck size={12} /> {ROLE_LABELS[role]}</span>;
       case ROLES.HR:
         return <span className="badge badge-info" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Users size={12} /> {ROLE_LABELS[role]}</span>;
       case ROLES.MEDICAL:
@@ -584,6 +586,7 @@ export const UserManagement = () => {
                     <option value={ROLES.SAFETY}>EHS Safety (Step 3)</option>
                     <option value={ROLES.IT}>IT Systems &amp; Biometrics (Step 4)</option>
                     <option value={ROLES.CAMP}>Camp Housing (Step 5)</option>
+                    <option value={ROLES.LEADERSHIP}>Executive Leadership (President / Director — KPI Only)</option>
                     <option value={ROLES.ADMIN}>Chief Administrator (Executive Full Access)</option>
                   </SearchableSelect>
                 </div>
@@ -963,6 +966,7 @@ export const UserManagement = () => {
                     <option value={ROLES.SAFETY}>EHS Safety (Step 3)</option>
                     <option value={ROLES.IT}>IT Systems &amp; Biometrics (Step 4)</option>
                     <option value={ROLES.CAMP}>Camp Housing (Step 5)</option>
+                    <option value={ROLES.LEADERSHIP}>Executive Leadership (President / Director — KPI Only)</option>
                     <option value={ROLES.ADMIN}>Chief Administrator</option>
                   </SearchableSelect>
                 </div>

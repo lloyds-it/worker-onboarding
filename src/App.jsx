@@ -105,6 +105,7 @@ const ViewSuspenseFallback = () => (
 
 const VIEW_TO_HASH = {
   admin_dashboard: 'admin',
+  leadership_kpi: 'leadership',
   pipeline: 'pipeline',
   register_worker: 'register',
   process_worker: 'process',
@@ -119,6 +120,7 @@ const VIEW_TO_HASH = {
 
 const HASH_TO_VIEW = {
   admin: 'admin_dashboard',
+  leadership: 'leadership_kpi',
   pipeline: 'pipeline',
   register: 'register_worker',
   process: 'process_worker',
@@ -133,7 +135,7 @@ const HASH_TO_VIEW = {
 
 const AppContent = () => {
   const { isAuthenticated, currentRole } = useAuth();
-  const { workers, toastMessage, activeWorker, setSelectedStageFilter } = useWorkers();
+  const { workers, toastMessage, dismissToast, activeWorker, setSelectedStageFilter } = useWorkers();
 
   // Collapsible sidebar state with local storage persistence
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
@@ -182,12 +184,23 @@ const AppContent = () => {
     const handleHashChange = () => {
       const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
       if (!rawHash) {
-        const defaultView = currentRole === ROLES.ADMIN ? 'admin_dashboard' : 'pipeline';
+        const defaultView = currentRole === ROLES.ADMIN
+          ? 'admin_dashboard'
+          : (currentRole === ROLES.LEADERSHIP ? 'leadership_kpi' : 'pipeline');
         setActiveView(defaultView);
         return;
       }
 
       const [route, param] = rawHash.split('/');
+
+      // Strict KPI-Only Guard for Executive Leadership (Directors / Presidents)
+      if (currentRole === ROLES.LEADERSHIP) {
+        if (route !== 'leadership') {
+          window.location.hash = '#leadership';
+        }
+        setActiveView('leadership_kpi');
+        return;
+      }
 
       // Role-Based Access Control Route Guards
       if (['admin', 'audit', 'users', 'contractors'].includes(route) && currentRole !== ROLES.ADMIN) {
@@ -241,6 +254,12 @@ const AppContent = () => {
 
     if (currentRole === ROLES.ADMIN) {
       if (!window.location.hash) setActiveView('admin_dashboard');
+      setSelectedStageFilter('ALL');
+    } else if (currentRole === ROLES.LEADERSHIP) {
+      if (!window.location.hash || window.location.hash !== '#leadership') {
+        window.location.hash = '#leadership';
+      }
+      setActiveView('leadership_kpi');
       setSelectedStageFilter('ALL');
     } else if (currentRole === ROLES.HR) {
       if (!window.location.hash) setActiveView('pipeline');
@@ -320,6 +339,7 @@ const AppContent = () => {
 
   const getPageTitle = () => {
     if (currentRole === ROLES.ADMIN) return 'Executive Workforce Pipeline & Control Center';
+    if (currentRole === ROLES.LEADERSHIP) return 'Executive Leadership KPI Command';
     if (currentRole === ROLES.HR) return 'HR Candidate Registration & Intake (Step 1)';
     if (currentRole === ROLES.MEDICAL) return 'Medical Screening & Fitness Verification Queue (Step 2)';
     if (currentRole === ROLES.SAFETY) return 'EHS Safety Briefing & PPE Kit Issuance (Step 3)';
@@ -432,6 +452,11 @@ const AppContent = () => {
                 />
               )}
 
+              {/* VIEW 4A: LEADERSHIP READ-ONLY KPI COMMAND (Presidents / Directors) */}
+              {activeView === 'leadership_kpi' && (currentRole === ROLES.LEADERSHIP || currentRole === ROLES.ADMIN) && (
+                <AdminDashboard isLeadershipView={true} />
+              )}
+
               {/* VIEW 4B: USER & DEPARTMENT ACCESS MANAGEMENT (Admin Only) */}
               {activeView === 'user_management' && currentRole === ROLES.ADMIN && (
                 <UserManagement />
@@ -516,7 +541,7 @@ const AppContent = () => {
         )}
       </Suspense>
 
-      <Toast toast={toastMessage} />
+      <Toast toast={toastMessage} onClose={dismissToast} />
     </div>
   );
 };

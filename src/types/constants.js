@@ -2,6 +2,7 @@
 
 export const ROLES = {
   ADMIN: 'ADMIN',
+  LEADERSHIP: 'LEADERSHIP',
   HR: 'HR',
   MEDICAL: 'MEDICAL',
   SAFETY: 'SAFETY',
@@ -11,6 +12,7 @@ export const ROLES = {
 
 export const ROLE_LABELS = {
   [ROLES.ADMIN]: 'Chief Administrator',
+  [ROLES.LEADERSHIP]: 'Executive Leadership (Director / President)',
   [ROLES.HR]: 'HR Operations Team',
   [ROLES.MEDICAL]: 'Medical & Health Officer',
   [ROLES.SAFETY]: 'EHS Safety Officer',

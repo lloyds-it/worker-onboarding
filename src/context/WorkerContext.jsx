@@ -143,49 +143,68 @@ export const WorkerProvider = ({ children }) => {
         setIsSyncing(true);
       }
       try {
-        const health = await checkFabricHealth();
-        setFabricStatus(health);
+        const [
+          healthRes,
+          workersRes,
+          contractorsRes,
+          locationsRes,
+          dropdownsRes
+        ] = await Promise.allSettled([
+          checkFabricHealth(),
+          apiGetWorkers({ allowCacheFallback: !force }),
+          apiGetContractors(),
+          apiGetLocations(),
+          apiGetDropdownMasters()
+        ]);
 
-        const remoteWorkers = await apiGetWorkers({ allowCacheFallback: !force });
-        if (Array.isArray(remoteWorkers) && (force || lastMutationAtRef.current <= fetchStartedAt)) {
-          setWorkers(remoteWorkers);
-          saveWorkers(remoteWorkers);
-          setActiveWorker(prev => {
-            if (!prev) return remoteWorkers[0] || null;
-            const match = remoteWorkers.find(w => w.id === prev.id);
-            return match || remoteWorkers[0] || null;
-          });
+        if (healthRes.status === 'fulfilled' && healthRes.value) {
+          setFabricStatus(healthRes.value);
         }
 
-        try {
-          const remoteContractors = await apiGetContractors();
+        if (workersRes.status === 'fulfilled') {
+          const remoteWorkers = workersRes.value;
+          if (Array.isArray(remoteWorkers) && (force || lastMutationAtRef.current <= fetchStartedAt)) {
+            setWorkers(remoteWorkers);
+            saveWorkers(remoteWorkers);
+            setActiveWorker(prev => {
+              if (!prev) return remoteWorkers[0] || null;
+              const match = remoteWorkers.find(w => w.id === prev.id);
+              return match || remoteWorkers[0] || null;
+            });
+          }
+        } else {
+          console.warn('[WorkerContext] Workers sync notice:', workersRes.reason);
+        }
+
+        if (contractorsRes.status === 'fulfilled') {
+          const remoteContractors = contractorsRes.value;
           if (Array.isArray(remoteContractors)) {
             setContractors(remoteContractors);
             saveStoredContractors(remoteContractors);
           }
-        } catch (cErr) {
-          console.warn('[WorkerContext] Contractors sync notice:', cErr.message);
+        } else {
+          console.warn('[WorkerContext] Contractors sync notice:', contractorsRes.reason?.message);
         }
 
-        try {
-          const remoteLocations = await apiGetLocations();
+        if (locationsRes.status === 'fulfilled') {
+          const remoteLocations = locationsRes.value;
           if (Array.isArray(remoteLocations) && remoteLocations.length > 0) {
             setLocations(remoteLocations);
             saveStoredLocations(remoteLocations);
           }
-        } catch (lErr) {
-          console.warn('[WorkerContext] Locations sync notice:', lErr.message);
+        } else {
+          console.warn('[WorkerContext] Locations sync notice:', locationsRes.reason?.message);
         }
 
-        try {
-          const remoteDropdowns = await apiGetDropdownMasters();
+        if (dropdownsRes.status === 'fulfilled') {
+          const remoteDropdowns = dropdownsRes.value;
           if (remoteDropdowns && typeof remoteDropdowns === 'object') {
             const merged = mergeDropdownMasters(remoteDropdowns);
             setDropdownMasters(merged);
             saveStoredDropdownMasters(merged);
           }
-        } catch (dErr) {
-          console.warn('[WorkerContext] Dropdown masters sync notice:', dErr.message);
+        } else {
+          console.warn('[WorkerContext] Dropdown masters sync notice:', dropdownsRes.reason?.message);
         }
       } catch (err) {
         console.warn('[WorkerContext] Fabric sync notice:', err);
@@ -231,8 +250,18 @@ export const WorkerProvider = ({ children }) => {
       setLocations(loadedLocations);
     }
 
-    // 2. Fetch fresh live data from database/Fabric
-    syncFabricData();
+    // 2. Fetch fresh live data from database/Fabric + quick 3.5s warmup follow-up if initial fetch returned empty
+    let quickRetryTimer = null;
+    syncFabricData().then(() => {
+      quickRetryTimer = setTimeout(() => {
+        setWorkers(curr => {
+          if (curr.length === 0) {
+            syncFabricData(true);
+          }
+          return curr;
+        });
+      }, 3500);
+    });
 
     // 3. Auto-refresh periodically and on tab focus when viewing queues/dashboards (paused during active stage form entry)
     const shouldBackgroundRefresh = () => {
@@ -256,6 +285,7 @@ export const WorkerProvider = ({ children }) => {
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
+      if (quickRetryTimer) clearTimeout(quickRetryTimer);
       clearInterval(pollInterval);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
@@ -279,11 +309,15 @@ export const WorkerProvider = ({ children }) => {
   }, [refreshFabricStatus]);
 
   const showToast = (message, type = 'success') => {
-    setToastMessage({ message, type, id: Date.now() });
+    const toastId = Date.now();
+    setToastMessage({ message, type, id: toastId });
+    const duration = (type === 'danger' || type === 'warning') ? 7000 : 4500;
     setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
+      setToastMessage(prev => (prev && prev.id === toastId ? null : prev));
+    }, duration);
   };
+
+  const dismissToast = () => setToastMessage(null);
 
   const handleEmailFeedback = (emailNotification) => {
     if (!emailNotification) return;
@@ -892,6 +926,7 @@ export const WorkerProvider = ({ children }) => {
     setSelectedStageFilter,
     toastMessage,
     showToast,
+    dismissToast,
     fabricStatus,
     refreshFabricStatus,
     runFabricDiagnostics,

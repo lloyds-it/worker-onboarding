@@ -83,6 +83,7 @@ let tokenExpiresAt = 0;
 let lastFabricFailureAt = 0;
 let connectInFlightPromise = null;
 let reconciliationDone = false;
+let schemaEnsured = false;
 const FABRIC_RETRY_COOLDOWN_MS = 15000;
 
 const WORKERS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'workers_store.json');
@@ -192,6 +193,8 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'workingLocation') BEGIN ALTER TABLE dbo.WorkerHRData ADD workingLocation VARCHAR(250) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'activity') BEGIN ALTER TABLE dbo.WorkerHRData ADD activity VARCHAR(200) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'registeredAt') BEGIN ALTER TABLE dbo.WorkerHRData ADD registeredAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'formLanguage') BEGIN ALTER TABLE dbo.WorkerHRData ADD formLanguage VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'declarationAccepted') BEGIN ALTER TABLE dbo.WorkerHRData ADD declarationAccepted BIT NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'contractorSupervisor') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD contractorSupervisor VARCHAR(200) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'supervisorMobile') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD supervisorMobile VARCHAR(30) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'allocatedAt') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD allocatedAt VARCHAR(50) NULL; END;`,
@@ -212,8 +215,9 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DropdownMastersConfig' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.DropdownMastersConfig (masterKey VARCHAR(80) NOT NULL, configJson VARCHAR(MAX) NOT NULL, updatedAt VARCHAR(50) NULL); ALTER TABLE dbo.DropdownMastersConfig ADD CONSTRAINT PK_DropdownMastersConfig PRIMARY KEY NONCLUSTERED (masterKey) NOT ENFORCED; END;`
 ];
 
-const ensureFabricSchema = async (targetPool) => {
+const ensureFabricSchema = async (targetPool, force = false) => {
   if (!targetPool || !targetPool.connected) return;
+  if (schemaEnsured && !force) return;
   for (const stmt of SCHEMA_STATEMENTS) {
     try {
       await targetPool.request().query(stmt);
@@ -221,6 +225,7 @@ const ensureFabricSchema = async (targetPool) => {
       console.warn('[Microsoft Fabric] Schema sync notice:', err.message);
     }
   }
+  schemaEnsured = true;
 };
 
 const toTimeMs = (iso) => {
@@ -460,7 +465,7 @@ const runFabricWriteWithRetry = async (label, writeFn) => {
     console.error(`[Microsoft Fabric] ${label} error:`, err.message);
     if (String(err.message || '').includes('Invalid column') || String(err.message || '').includes('Invalid object')) {
       try {
-        await ensureFabricSchema(pool);
+        await ensureFabricSchema(pool, true);
         await writeFn(pool);
         return true;
       } catch (retryErr) {
@@ -489,7 +494,7 @@ const getSqlConfig = (token = null) => {
     pool: {
       max: 10,
       min: 0,
-      idleTimeoutMillis: 120000
+      idleTimeoutMillis: 900000
     }
   };
 
@@ -600,11 +605,11 @@ export const connectWithToken = async (token) => {
     });
     await pool.connect();
 
-    // Auto-verify columns, master tables, and orphan/stage reconciliation
+    // Auto-verify schema once per server boot; run reconciliation asynchronously so requests return immediately
     await ensureFabricSchema(pool);
     if (!reconciliationDone) {
       reconciliationDone = true;
-      await reconcileWorkersInFabric(pool);
+      reconcileWorkersInFabric(pool).catch(err => console.warn('[Microsoft Fabric] Background reconciliation notice:', err.message));
     }
 
     connectionStatus = {
@@ -758,23 +763,25 @@ export const connectToFabric = async (force = false) => {
       }
     }
 
-    // 2. Secondary: Connect using bridge if available
-    try {
-      const pyResult = await runPyBridge('test');
-      if (pyResult && pyResult.connected) {
-        connectionStatus = {
-          isConnected: true,
-          server: FABRIC_SERVER,
-          database: FABRIC_DATABASE,
-          lastChecked: new Date().toISOString(),
-          error: null,
-          mode: 'FABRIC_ONLINE'
-        };
-        console.log(`[Microsoft Fabric] Connected successfully to live database via Python bridge!`);
-        return { connected: true };
+    // 2. Secondary: Python bridge fallback ONLY when explicitly enabled (prevents 25s spawn hangs on normal logins)
+    if (process.env.ENABLE_PY_BRIDGE === 'true') {
+      try {
+        const pyResult = await runPyBridge('test');
+        if (pyResult && pyResult.connected) {
+          connectionStatus = {
+            isConnected: true,
+            server: FABRIC_SERVER,
+            database: FABRIC_DATABASE,
+            lastChecked: new Date().toISOString(),
+            error: null,
+            mode: 'FABRIC_ONLINE'
+          };
+          console.log(`[Microsoft Fabric] Connected successfully to live database via Python bridge!`);
+          return { connected: true };
+        }
+      } catch (pyErr) {
+        // continue to direct SQL
       }
-    } catch (pyErr) {
-      // continue to direct SQL
     }
 
     try {
@@ -784,7 +791,7 @@ export const connectToFabric = async (force = false) => {
       await ensureFabricSchema(pool);
       if (!reconciliationDone) {
         reconciliationDone = true;
-        await reconcileWorkersInFabric(pool);
+        reconcileWorkersInFabric(pool).catch(err => console.warn('[Microsoft Fabric] Background reconciliation notice:', err.message));
       }
 
       connectionStatus = {
@@ -950,7 +957,14 @@ export const flushPendingSyncToFabric = async () => {
  */
 export const dbGetAllWorkers = async () => {
   if (!pool || !pool.connected) {
-    await connectToFabric();
+    if (Array.isArray(fallbackWorkersCache) && fallbackWorkersCache.length > 0) {
+      await Promise.race([
+        connectToFabric().catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 4000))
+      ]);
+    } else {
+      await connectToFabric();
+    }
   }
 
   if (pool && pool.connected) {
@@ -959,7 +973,7 @@ export const dbGetAllWorkers = async () => {
     const query = `
       SELECT 
         w.id, w.assignedWorkerId, w.stage, w.status, w.fullName, w.contractorName, w.trade, w.mobileNumber, w.createdAt, w.updatedAt, w.completedAt,
-        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.registeredAt,
+        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.registeredAt, hr.formLanguage, hr.declarationAccepted,
         m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
         s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
         it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.enrolledAt,
@@ -979,7 +993,7 @@ export const dbGetAllWorkers = async () => {
         result = await pool.request().query(query);
       } catch (qErr) {
         if (String(qErr.message || '').includes('Invalid column') || String(qErr.message || '').includes('Invalid object')) {
-          await ensureFabricSchema(pool);
+          await ensureFabricSchema(pool, true);
           result = await pool.request().query(query);
         } else {
           throw qErr;
@@ -1031,7 +1045,9 @@ export const dbGetAllWorkers = async () => {
             emergencyPerson: row.emergencyPerson || '',
             emergencyRelationship: row.emergencyRelationship || '',
             emergencyMobile: row.emergencyMobile || '',
-            photo: row.photo || ''
+            photo: row.photo || '',
+            formLanguage: row.formLanguage || 'EN_HI',
+            declarationAccepted: row.declarationAccepted === null || row.declarationAccepted === undefined ? true : Boolean(row.declarationAccepted)
           },
           medical: (row.bloodGroup || row.fitnessStatus || row.examinerName) ? {
             bloodGroup: row.bloodGroup,
@@ -1161,6 +1177,8 @@ export const dbRegisterWorkerHR = async (newWorker) => {
       .input('emergencyRelationship', sql.VarChar(100), clipStr(newWorker.hr.emergencyRelationship, 100))
       .input('emergencyMobile', sql.VarChar(20), clipStr(newWorker.hr.emergencyMobile, 20))
       .input('photo', sql.VarChar(sql.MAX), newWorker.hr.photo || '')
+      .input('formLanguage', sql.VarChar(30), clipStr(newWorker.hr.formLanguage || 'EN_HI', 30))
+      .input('declarationAccepted', sql.Bit, newWorker.hr.declarationAccepted === false ? 0 : 1)
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WHERE id = @id)
         BEGIN
@@ -1176,13 +1194,13 @@ export const dbRegisterWorkerHR = async (newWorker) => {
 
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerHRData WHERE workerId = @id)
         BEGIN
-          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, registeredAt)
-          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @createdAt);
+          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, registeredAt, formLanguage, declarationAccepted)
+          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @createdAt, @formLanguage, @declarationAccepted);
         END
         ELSE
         BEGIN
           UPDATE dbo.WorkerHRData
-          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo)
+          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), formLanguage = @formLanguage, declarationAccepted = @declarationAccepted
           WHERE workerId = @id;
         END;
       `);

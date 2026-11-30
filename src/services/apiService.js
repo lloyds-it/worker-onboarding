@@ -412,7 +412,7 @@ export const apiGetWorkers = async (options = {}) => {
     const res = await fetch(`${API_BASE}/workers`, {
       headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
       cache: 'no-store',
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(45000)
     });
     if (res.ok) {
       const json = await res.json();
@@ -638,7 +638,7 @@ export const apiGetAuditLogs = async () => {
 export const apiGetContractors = async () => {
   const res = await fetch(`${API_BASE}/contractors`, {
     headers: getAuthHeaders(),
-    signal: AbortSignal.timeout(5000)
+    signal: AbortSignal.timeout(15000)
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) {
@@ -690,7 +690,7 @@ export const apiDeleteContractor = async (contractorId) => {
 export const apiGetLocations = async () => {
   const res = await fetch(`${API_BASE}/locations`, {
     headers: getAuthHeaders(),
-    signal: AbortSignal.timeout(5000)
+    signal: AbortSignal.timeout(15000)
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) {
@@ -737,7 +737,7 @@ export const apiGetDropdownMasters = async () => {
   const res = await fetch(`${API_BASE}/masters/dropdowns`, {
     headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
     cache: 'no-store',
-    signal: AbortSignal.timeout(8000)
+    signal: AbortSignal.timeout(15000)
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) {

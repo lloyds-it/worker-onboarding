@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Building2, Wrench, RefreshCw, BadgeCheck } from 'lucide-react';
 import { TRADES, ID_TYPES } from '../../types/constants';
-import { validateHRStep, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
+import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { SearchableSelect } from '../common/SearchableSelect';
@@ -110,7 +110,9 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
       activity: data?.activity || (data?.trade ? `${data.trade} & Structural Work` : 'Welding & Structural Fabrication'),
       emergencyPerson: data?.emergencyPerson || '',
       emergencyRelationship: data?.emergencyRelationship || '',
-      emergencyMobile: data?.emergencyMobile || mob
+      emergencyMobile: data?.emergencyMobile || mob,
+      formLanguage: data?.formLanguage || 'EN_HI',
+      declarationAccepted: data ? (data.declarationAccepted ?? true) : false
     };
   };
 
@@ -241,6 +243,10 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
       existingWorkers: workers,
       currentWorkerId: initialData?.id || null
     });
+    if (!formData.declarationAccepted) {
+      validation.errors.declarationAccepted = 'Worker consent declaration (personal details, Aadhaar & mobile usage) must be confirmed.';
+      validation.isValid = false;
+    }
     if (!validation.isValid) {
       setErrors(validation.errors);
       const firstErrorEl = document.querySelector('.form-input.error');
@@ -302,6 +308,8 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
         photo={formData.photo}
         onChange={(photoDataUrl) => handleChange('photo', photoDataUrl)}
         isReadOnly={isReadOnly}
+        workerId={formData.assignedWorkerId}
+        workerName={formData.fullName}
         label="Worker Portrait Photograph (Official Gate Pass ID Card) *"
       />
       {errors.photo && (
@@ -489,6 +497,17 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
             disabled={isReadOnly}
           />
           {errors.idProofRef && <span className="error-text">{errors.idProofRef}</span>}
+          {!errors.idProofRef && (() => {
+            const norm = normalizeGovId(formData.idProofRef);
+            if (norm.length < 5) return null;
+            const dup = workers.find(w => w && w.id !== (initialData?.id || null) && normalizeGovId(w.hr?.idProofRef) === norm);
+            if (!dup) return null;
+            return (
+              <span className="error-text" style={{ fontWeight: 700 }}>
+                Already registered: {dup.hr?.fullName || 'Worker'} ({dup.assignedWorkerId || dup.id})
+              </span>
+            );
+          })()}
         </div>
 
         {/* Contractor Name */}
@@ -632,6 +651,26 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
             disabled={isReadOnly}
           />
         </div>
+
+        {/* Preferred Worker Form Language */}
+        <div className="form-group">
+          <label htmlFor="worker-form-language">
+            Worker Form Language (Induction Form &amp; Declaration)
+          </label>
+          <SearchableSelect
+            id="worker-form-language"
+            className="form-select"
+            value={formData.formLanguage || 'EN_HI'}
+            onChange={(e) => handleChange('formLanguage', e.target.value)}
+            disabled={isReadOnly}
+          >
+            <option value="EN_HI">Bilingual — English + Hindi (हिन्दी)</option>
+            <option value="EN_MR">Bilingual — English + Marathi (मराठी)</option>
+            <option value="EN">English Only</option>
+            <option value="HI">Hindi Only (हिन्दी)</option>
+            <option value="MR">Marathi Only (मराठी)</option>
+          </SearchableSelect>
+        </div>
       </div>
 
       <div style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-light)' }}>
@@ -702,6 +741,37 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
             {errors.emergencyMobile && <span className="error-text">{errors.emergencyMobile}</span>}
           </div>
         </div>
+      </div>
+
+      {/* Worker Consent & Personal Data Declaration */}
+      <div style={{
+        marginTop: '1.5rem',
+        padding: '1rem 1.15rem',
+        backgroundColor: 'var(--bg-surface-subtle, #F8FAFC)',
+        border: errors.declarationAccepted ? '1.5px solid var(--danger-solid, #EF4444)' : '1px solid var(--border-medium, #CBD5E1)',
+        borderRadius: 'var(--radius-md, 8px)'
+      }}>
+        <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.45rem' }}>
+          Worker Consent &amp; Data Declaration (श्रमिक सहमति घोषणा / कामगार संमती घोषणापत्र) <span className="required">*</span>
+        </div>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', cursor: isReadOnly ? 'default' : 'pointer', fontSize: '0.82rem', lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+          <input
+            id="worker-declaration-consent"
+            type="checkbox"
+            checked={Boolean(formData.declarationAccepted)}
+            onChange={(e) => handleChange('declarationAccepted', e.target.checked)}
+            disabled={isReadOnly}
+            style={{ marginTop: '0.25rem', width: '16px', height: '16px', flexShrink: 0 }}
+          />
+          <span>
+            <strong>I agree to use my personal details, Aadhaar card, and phone number for employee confirmation and to use this information in other worker-related software platforms.</strong>
+            <br />
+            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+              मैं कर्मचारी पुष्टि के लिए अपने व्यक्तिगत विवरण, आधार कार्ड और फोन नंबर के उपयोग तथा इस जानकारी को अन्य श्रमिक-संबंधी सॉफ्टवेयर में उपयोग करने के लिए सहमत हूँ।
+            </span>
+          </span>
+        </label>
+        {errors.declarationAccepted && <span className="error-text" style={{ display: 'block', marginTop: '0.35rem' }}>{errors.declarationAccepted}</span>}
       </div>
 
       {!isReadOnly && (
