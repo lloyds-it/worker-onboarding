@@ -111,7 +111,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
       <div className="form-section-header">
         <h3>
           <Home size={20} color="var(--warning-solid)" />
-          <span>Step 5: Camp Housing & Final Onboarding Activation</span>
+          <span>Step 6: Camp Housing & Final Onboarding Activation</span>
         </h3>
         {isReadOnly && (
           <span className="badge badge-success">Onboarding Completed & Gate Pass Active</span>
@@ -247,7 +247,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
 
       <div className="form-grid">
         <div className="form-group">
-          <label htmlFor="contractor-supv">Contractor Supervisor Name <span className="required">*</span></label>
+          <label htmlFor="contractor-supv">Contractor Supervisor Name (Optional)</label>
           <input
             id="contractor-supv"
             type="text"

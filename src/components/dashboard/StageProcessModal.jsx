@@ -6,6 +6,7 @@ import { STAGES, STAGE_META, ROLES, ROLE_LABELS } from '../../types/constants';
 import { Step1HR } from '../stages/Step1HR';
 import { Step2Medical } from '../stages/Step2Medical';
 import { Step3Safety } from '../stages/Step3Safety';
+import { Step4CWMS } from '../stages/Step4CWMS';
 import { Step4IT } from '../stages/Step4IT';
 import { Step5Camp } from '../stages/Step5Camp';
 
@@ -14,6 +15,7 @@ export const StageProcessModal = ({ worker, onClose }) => {
   const { 
     updateWorkerMedical, 
     updateWorkerSafety, 
+    updateWorkerCWMS,
     updateWorkerIT, 
     updateWorkerCamp 
   } = useWorkers();
@@ -63,8 +65,9 @@ export const StageProcessModal = ({ worker, onClose }) => {
             { id: STAGES.HR, label: '1. HR Profile' },
             { id: STAGES.MEDICAL, label: '2. Medical Exam' },
             { id: STAGES.SAFETY, label: '3. EHS Safety' },
-            { id: STAGES.IT, label: '4. IT Biometrics' },
-            { id: STAGES.CAMP, label: '5. Camp Housing' }
+            { id: STAGES.CWMS, label: '4. CWMS Data' },
+            { id: STAGES.IT, label: '5. IT Biometrics' },
+            { id: STAGES.CAMP, label: '6. Camp Housing' }
           ].map(tab => {
             const isTabActive = activeStageTab === tab.id;
             const isTabDone = worker.stage > tab.id || worker.stage === STAGES.COMPLETED;
@@ -149,6 +152,18 @@ export const StageProcessModal = ({ worker, onClose }) => {
               initialData={worker.safety}
               onSave={(data) => {
                 updateWorkerSafety(worker.id, data);
+                onClose();
+              }}
+              isReadOnly={!isAuthorizedToEdit}
+            />
+          )}
+
+          {activeStageTab === STAGES.CWMS && (
+            <Step4CWMS
+              initialData={worker.cwms}
+              worker={worker}
+              onSave={(data) => {
+                updateWorkerCWMS(worker.id, data);
                 onClose();
               }}
               isReadOnly={!isAuthorizedToEdit}

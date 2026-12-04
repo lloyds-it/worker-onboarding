@@ -306,7 +306,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
       {!isReadOnly && (
         <div style={{ marginTop: '2rem', display: 'flex', justifyContent: 'flex-end' }}>
           <button id="btn-save-step3" type="submit" disabled={isSubmitting} className="btn btn-primary">
-            <span>{isSubmitting ? 'Saving Safety Induction...' : 'Certify Safety Induction & Route to IT'}</span>
+            <span>{isSubmitting ? 'Saving Safety Induction...' : 'Certify Safety Induction & Route to CWMS Data'}</span>
             <CheckCircle2 size={16} />
           </button>
         </div>

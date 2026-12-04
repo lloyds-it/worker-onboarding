@@ -147,8 +147,9 @@ export const AdminDashboard = ({
     { label: '1. HR Intake', count: stats.pipeline.hrCount, color: '#0284C7' },
     { label: '2. Medical', count: stats.pipeline.medicalCount, color: '#EA580C' },
     { label: '3. EHS Safety', count: stats.pipeline.safetyCount, color: '#8B5CF6' },
-    { label: '4. IT Biometric', count: stats.pipeline.itCount, color: '#2563EB' },
-    { label: '5. Camp Alloc', count: stats.pipeline.campCount, color: '#D97706' },
+    { label: '4. CWMS Data', count: stats.pipeline.cwmsCount || 0, color: '#0EA5E9' },
+    { label: '5. IT Biometric', count: stats.pipeline.itCount, color: '#2563EB' },
+    { label: '6. Camp Alloc', count: stats.pipeline.campCount, color: '#D97706' },
     { label: 'Completed', count: stats.pipeline.completedCount, color: '#10B981' },
     { label: 'Unfit Halted', count: stats.pipeline.flaggedCount, color: '#EF4444' }
   ];
@@ -234,7 +235,7 @@ export const AdminDashboard = ({
             )}
             {onNavigateToReports && (
               <button className="btn btn-primary" onClick={onNavigateToReports}>
-                Executive Reports &amp; CSV
+                Executive Reports &amp; Excel
               </button>
             )}
             {onNavigateToAudit && (
@@ -687,8 +688,9 @@ export const AdminDashboard = ({
               { label: 'Step 1: HR Review', stat: stats.timing.stages.hr, color: '#0284C7', bg: '#F0F9FF' },
               { label: 'Step 2: Medical Exam', stat: stats.timing.stages.medical, color: '#EA580C', bg: '#FFF7ED' },
               { label: 'Step 3: EHS Safety', stat: stats.timing.stages.safety, color: '#B45309', bg: '#FFFBEB' },
-              { label: 'Step 4: IT Biometrics', stat: stats.timing.stages.it, color: '#6D28D9', bg: '#F5F3FF' },
-              { label: 'Step 5: Camp Allocation', stat: stats.timing.stages.camp, color: '#047857', bg: '#ECFDF5' }
+              { label: 'Step 4: CWMS Data', stat: stats.timing.stages.cwms, color: '#0369A1', bg: '#F0F9FF' },
+              { label: 'Step 5: IT Biometrics', stat: stats.timing.stages.it, color: '#6D28D9', bg: '#F5F3FF' },
+              { label: 'Step 6: Camp Allocation', stat: stats.timing.stages.camp, color: '#047857', bg: '#ECFDF5' }
             ].map(item => (
               <div
                 key={item.label}

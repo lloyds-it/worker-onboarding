@@ -71,6 +71,14 @@ export const DEFAULT_USER_MASTER_CONFIG = {
       canExportReports: false,
       canManageMasters: false
     },
+    [ROLES.CWMS]: {
+      label: 'CWMS Data Team',
+      department: 'CWMS Data Operations',
+      defaultDesignation: 'CWMS Data Coordinator',
+      canViewAllStages: false,
+      canExportReports: false,
+      canManageMasters: false
+    },
     [ROLES.IT]: {
       label: 'IT Systems Specialist',
       department: 'Information Technology',
@@ -174,10 +182,26 @@ export const HARDCODED_CONTRACTOR = {
   createdAt: '2026-09-01T08:00:00Z'
 };
 
+export const HARDCODED_CWMS = {
+  id: 'USR-CWMS-01',
+  name: 'CWMS Data Operator',
+  designation: 'CWMS Data Coordinator',
+  email: 'cwms@lloyds.in',
+  alias: 'cwms',
+  aliases: ['cwms', 'cwms@lloyds.in', 'cwms.data'],
+  password: 'Lloyds@2026#',
+  role: ROLES.CWMS,
+  department: 'CWMS Data Operations',
+  status: 'ACTIVE',
+  receiveEmails: true,
+  createdAt: '2026-09-01T08:00:00Z'
+};
+
 export const INITIAL_SYSTEM_USERS = [
   HARDCODED_ADMIN,
   HARDCODED_LEADERSHIP,
-  HARDCODED_CONTRACTOR
+  HARDCODED_CONTRACTOR,
+  HARDCODED_CWMS
 ];
 
 export const AuthProvider = ({ children }) => {
@@ -227,6 +251,19 @@ export const AuthProvider = ({ children }) => {
         };
       } else {
         loadedUsers.push(HARDCODED_CONTRACTOR);
+      }
+
+      const cwmsIdx = loadedUsers.findIndex(u =>
+        u.id === 'USR-CWMS-01' ||
+        u.email === 'cwms@lloyds.in'
+      );
+      if (cwmsIdx >= 0) {
+        loadedUsers[cwmsIdx] = {
+          ...HARDCODED_CWMS,
+          ...loadedUsers[cwmsIdx]
+        };
+      } else {
+        loadedUsers.push(HARDCODED_CWMS);
       }
 
       localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(loadedUsers));
@@ -1060,8 +1097,9 @@ export const AuthProvider = ({ children }) => {
     if ((currentRole === ROLES.HR || currentRole === ROLES.CONTRACTOR) && stageNum === 1) return true;
     if (currentRole === ROLES.MEDICAL && stageNum === 2) return true;
     if (currentRole === ROLES.SAFETY && stageNum === 3) return true;
-    if (currentRole === ROLES.IT && stageNum === 4) return true;
-    if (currentRole === ROLES.CAMP && stageNum === 5) return true;
+    if (currentRole === ROLES.CWMS && stageNum === 4) return true;
+    if (currentRole === ROLES.IT && stageNum === 5) return true;
+    if (currentRole === ROLES.CAMP && stageNum === 6) return true;
     return false;
   };
 

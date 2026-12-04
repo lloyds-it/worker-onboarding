@@ -71,6 +71,8 @@ BEGIN
         functionCode VARCHAR(50) NULL,
         leaveGroup VARCHAR(50) NULL,
         emailId VARCHAR(200) NULL,
+        cwmsEnteredBy VARCHAR(200) NULL,
+        cwmsEnteredAt VARCHAR(50) NULL,
         registeredAt VARCHAR(50) NULL
     );
     ALTER TABLE dbo.WorkerHRData ADD CONSTRAINT PK_WorkerHRData PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED;

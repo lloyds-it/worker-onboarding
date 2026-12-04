@@ -11,7 +11,8 @@ import {
   Home,
   ChevronRight,
   UserPlus,
-  Phone
+  Phone,
+  Building2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
@@ -20,6 +21,7 @@ import { formatTimestamp, formatDuration } from '../../services/validationServic
 import { Step1HR } from './Step1HR';
 import { Step2Medical } from './Step2Medical';
 import { Step3Safety } from './Step3Safety';
+import { Step4CWMS } from './Step4CWMS';
 import { Step4IT } from './Step4IT';
 import { Step5Camp } from './Step5Camp';
 import { WorkerQrCode } from '../common/WorkerQrCode';
@@ -34,6 +36,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
     updateWorkerHR,
     updateWorkerMedical,
     updateWorkerSafety,
+    updateWorkerCWMS,
     updateWorkerIT,
     updateWorkerCamp
   } = useWorkers();
@@ -47,6 +50,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
     [ROLES.HR]: STAGES.HR,
     [ROLES.MEDICAL]: STAGES.MEDICAL,
     [ROLES.SAFETY]: STAGES.SAFETY,
+    [ROLES.CWMS]: STAGES.CWMS,
     [ROLES.IT]: STAGES.IT,
     [ROLES.CAMP]: STAGES.CAMP,
   }), []);
@@ -141,8 +145,9 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
     { stage: STAGES.HR, label: 'Step 1: HR Profile', icon: <User size={15} /> },
     { stage: STAGES.MEDICAL, label: 'Step 2: Medical Exam', icon: <Stethoscope size={15} /> },
     { stage: STAGES.SAFETY, label: 'Step 3: EHS Safety', icon: <HardHat size={15} /> },
-    { stage: STAGES.IT, label: 'Step 4: IT Biometrics', icon: <Fingerprint size={15} /> },
-    { stage: STAGES.CAMP, label: 'Step 5: Camp Housing', icon: <Home size={15} /> }
+    { stage: STAGES.CWMS, label: 'Step 4: CWMS Data', icon: <Building2 size={15} /> },
+    { stage: STAGES.IT, label: 'Step 5: IT Biometrics', icon: <Fingerprint size={15} /> },
+    { stage: STAGES.CAMP, label: 'Step 6: Camp Housing', icon: <Home size={15} /> }
   ];
 
   // For department logins (e.g. IT), ONLY their own department stage tab is shown.
@@ -485,7 +490,18 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
             />
           )}
 
-          {/* STEP 4: IT BIOMETRICS */}
+          {/* STEP 4: CWMS DATA ENTRY */}
+          {selectedStageTab === STAGES.CWMS && (
+            <Step4CWMS
+              key={worker.id}
+              initialData={worker.cwms}
+              worker={worker}
+              onSave={(data) => handleStageSave(updateWorkerCWMS(worker.id, data))}
+              isReadOnly={!canEditStage(STAGES.CWMS)}
+            />
+          )}
+
+          {/* STEP 5: IT BIOMETRICS */}
           {selectedStageTab === STAGES.IT && (
             <Step4IT
               key={worker.id}
@@ -496,7 +512,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
             />
           )}
 
-          {/* STEP 5: CAMP HOUSING & GATE PASS */}
+          {/* STEP 6: CAMP HOUSING & GATE PASS */}
           {selectedStageTab === STAGES.CAMP && (
             <Step5Camp
               key={worker.id}

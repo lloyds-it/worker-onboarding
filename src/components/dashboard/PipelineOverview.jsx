@@ -1,5 +1,5 @@
 import React from 'react';
-import { UserPlus, Stethoscope, HardHat, Fingerprint, Home, CheckCircle2, AlertOctagon } from 'lucide-react';
+import { UserPlus, Stethoscope, HardHat, Building2, Fingerprint, Home, CheckCircle2, AlertOctagon } from 'lucide-react';
 import { STAGES } from '../../types/constants';
 import { useWorkers } from '../../context/WorkerContext';
 
@@ -10,6 +10,7 @@ export const PipelineOverview = () => {
     hr: workers.filter(w => w.stage === STAGES.HR).length,
     medical: workers.filter(w => w.stage === STAGES.MEDICAL).length,
     safety: workers.filter(w => w.stage === STAGES.SAFETY).length,
+    cwms: workers.filter(w => w.stage === STAGES.CWMS).length,
     it: workers.filter(w => w.stage === STAGES.IT).length,
     camp: workers.filter(w => w.stage === STAGES.CAMP).length,
     completed: workers.filter(w => w.stage === STAGES.COMPLETED).length,
@@ -42,16 +43,24 @@ export const PipelineOverview = () => {
       color: '#8B5CF6'
     },
     {
+      id: STAGES.CWMS,
+      title: '4. CWMS Data',
+      sub: 'Site, Dept & Desig',
+      icon: <Building2 size={18} />,
+      count: counts.cwms,
+      color: '#0284C7'
+    },
+    {
       id: STAGES.IT,
-      title: '4. IT Biometrics',
-      sub: 'Face Punch & ID',
+      title: '5. IT Biometrics',
+      sub: 'Face Punch & Push',
       icon: <Fingerprint size={18} />,
       count: counts.it,
       color: '#0EA5E9'
     },
     {
       id: STAGES.CAMP,
-      title: '5. Camp Housing',
+      title: '6. Camp Housing',
       sub: 'Gondwana Bed Alloc',
       icon: <Home size={18} />,
       count: counts.camp,
@@ -76,7 +85,7 @@ export const PipelineOverview = () => {
         marginBottom: '0.75rem'
       }}>
         <h3 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <span>5-Stage Sequential Pipeline Tracker</span>
+          <span>6-Stage Sequential Pipeline Tracker</span>
           {isSyncing && workers.length === 0 && (
             <span className="badge badge-info" style={{ textTransform: 'none', fontSize: '0.72rem' }}>
               Loading live records...

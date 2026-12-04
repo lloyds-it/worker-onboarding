@@ -19,7 +19,8 @@ import {
   Users,
   Mail,
   CheckCircle2,
-  X
+  X,
+  Building2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -95,8 +96,20 @@ export const DEPARTMENT_PRESETS = [
     color: '#D97706'
   },
   {
-    role: 'IT',
+    role: 'CWMS',
     stageName: 'Step 4',
+    badge: 'CWMS Data',
+    icon: Building2,
+    name: 'CWMS Data Operator',
+    designation: 'CWMS Data Coordinator',
+    email: 'cwms@lloyds.in',
+    alias: 'cwms',
+    department: 'CWMS Data Operations',
+    color: '#0284C7'
+  },
+  {
+    role: 'IT',
+    stageName: 'Step 5',
     badge: 'IT Systems',
     icon: Fingerprint,
     name: 'IT Systems Specialist',
@@ -108,7 +121,7 @@ export const DEPARTMENT_PRESETS = [
   },
   {
     role: 'CAMP',
-    stageName: 'Step 5',
+    stageName: 'Step 6',
     badge: 'Camp Housing',
     icon: Home,
     name: 'Camp Housing Supervisor',
@@ -424,17 +437,34 @@ export const LoginPage = () => {
               borderRadius: '10px',
               border: '1px solid rgba(255, 255, 255, 0.1)'
             }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(37, 99, 235, 0.25)', color: '#60A5FA', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Fingerprint size={16} />
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(2, 132, 199, 0.25)', color: '#38BDF8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Building2 size={16} />
               </div>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#FFFFFF' }}>Step 4: IT Biometrics</div>
-                <div style={{ fontSize: '0.68rem', color: 'rgba(255, 255, 255, 0.6)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Biometrics and CWMS</div>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#FFFFFF' }}>Step 4: CWMS Data</div>
+                <div style={{ fontSize: '0.68rem', color: 'rgba(255, 255, 255, 0.6)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Site, Dept &amp; Designation</div>
               </div>
             </div>
 
             <div style={{
-              gridColumn: 'span 2',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              padding: '0.65rem 0.85rem',
+              background: 'rgba(255, 255, 255, 0.05)',
+              borderRadius: '10px',
+              border: '1px solid rgba(255, 255, 255, 0.1)'
+            }}>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(37, 99, 235, 0.25)', color: '#60A5FA', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Fingerprint size={16} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#FFFFFF' }}>Step 5: IT Biometrics</div>
+                <div style={{ fontSize: '0.68rem', color: 'rgba(255, 255, 255, 0.6)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Biometrics &amp; CWMS Push</div>
+              </div>
+            </div>
+
+            <div style={{
               display: 'flex',
               alignItems: 'center',
               gap: '0.75rem',
@@ -447,7 +477,7 @@ export const LoginPage = () => {
                 <Home size={16} />
               </div>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#FFFFFF' }}>Step 5: Camp Housing</div>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#FFFFFF' }}>Step 6: Camp Housing</div>
                 <div style={{ fontSize: '0.68rem', color: 'rgba(255, 255, 255, 0.6)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Living Quarters &amp; Bed Allocation</div>
               </div>
             </div>

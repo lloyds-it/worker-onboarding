@@ -119,7 +119,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
       <div className="form-section-header">
         <h3>
           <Fingerprint size={20} color="var(--info-solid)" />
-          <span>Step 4: IT Enrollment & Digital Master Registration</span>
+          <span>Step 5: IT Enrollment &amp; Digital Master Registration</span>
         </h3>
         {isReadOnly && (
           <span className="badge badge-info">Completed by IT Specialist</span>

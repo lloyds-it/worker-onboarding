@@ -74,21 +74,21 @@ const MASTER_DEFINITIONS = [
   },
   {
     key: 'camps',
-    stage: 'Step 5: Camp Housing',
+    stage: 'Step 6: Camp Housing',
     title: 'Camp Facility Names',
     mode: 'string',
     placeholder: 'e.g. Gondwana Phase 5'
   },
   {
     key: 'blocks',
-    stage: 'Step 5: Camp Housing',
+    stage: 'Step 6: Camp Housing',
     title: 'Block / Wing Options',
     mode: 'string',
     placeholder: 'e.g. Block E'
   },
   {
     key: 'beds',
-    stage: 'Step 5: Camp Housing',
+    stage: 'Step 6: Camp Housing',
     title: 'Bed Number Options',
     mode: 'valueLabel',
     valuePlaceholder: 'Value (e.g. Bed 5)',

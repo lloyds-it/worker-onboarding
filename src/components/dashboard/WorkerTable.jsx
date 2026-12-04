@@ -36,7 +36,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const { currentRole } = useAuth();
   const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers } = useWorkers();
   const getDefaultTab = (role) => (
-    role === ROLES.MEDICAL || role === ROLES.SAFETY || role === ROLES.IT || role === ROLES.CAMP
+    role === ROLES.MEDICAL || role === ROLES.SAFETY || role === ROLES.CWMS || role === ROLES.IT || role === ROLES.CAMP
       ? 'PENDING'
       : 'ALL'
   );
@@ -119,6 +119,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     if (role === ROLES.HR) return w.stage !== STAGES.HR;
     if (role === ROLES.MEDICAL) return Boolean(w.medical?.fitnessStatus);
     if (role === ROLES.SAFETY) return Boolean(w.safety?.briefingDone);
+    if (role === ROLES.CWMS) return Boolean(w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode));
     if (role === ROLES.IT) return Boolean(w.it?.faceBiometricRegistered || w.it?.itAdminSignature);
     if (role === ROLES.CAMP) return w.stage === STAGES.COMPLETED || Boolean(w.camp?.campName);
     return w.stage === STAGES.COMPLETED;
@@ -130,6 +131,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     if (currentRole === ROLES.HR) return worker.stage === STAGES.HR;
     if (currentRole === ROLES.MEDICAL) return worker.stage === STAGES.MEDICAL;
     if (currentRole === ROLES.SAFETY) return worker.stage === STAGES.SAFETY;
+    if (currentRole === ROLES.CWMS) return worker.stage === STAGES.CWMS;
     if (currentRole === ROLES.IT) return worker.stage === STAGES.IT;
     if (currentRole === ROLES.CAMP) return worker.stage === STAGES.CAMP;
     return false;
@@ -149,6 +151,9 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     if (currentRole === ROLES.SAFETY) {
       // Safety sees workers certified FIT by Medical and currently in Safety or briefed
       return w.stage === STAGES.SAFETY || Boolean(w.safety?.briefingDone);
+    }
+    if (currentRole === ROLES.CWMS) {
+      return w.stage === STAGES.CWMS || Boolean(w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || w.hr?.cwmsSite);
     }
     if (currentRole === ROLES.IT) {
       // IT sees workers who passed Safety and need IT biometrics or are enrolled
@@ -218,6 +223,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       else if (currentRole === ROLES.HR) hay = `${w.hr?.emergencyPerson || ''} ${w.hr?.emergencyMobile || ''}`;
       else if (currentRole === ROLES.MEDICAL) hay = `${w.medical?.bloodGroup || ''} ${w.medical?.bpSystolic || ''}/${w.medical?.bpDiastolic || ''} ${w.medical?.spo2 || ''}`;
       else if (currentRole === ROLES.SAFETY) hay = `${w.medical?.fitnessStatus || ''}`;
+      else if (currentRole === ROLES.CWMS) hay = `${w.hr?.cwmsSite || ''} ${w.hr?.categoryCode || ''}`;
       else if (currentRole === ROLES.IT) hay = `${w.assignedWorkerId || 'TO BE GENERATED'}`;
       else if (currentRole === ROLES.CAMP) hay = `${w.assignedWorkerId || ''}`;
       if (!hay.toLowerCase().includes(f)) return false;
@@ -229,6 +235,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       else if (currentRole === ROLES.HR) hay = `${STAGE_META[w.stage]?.label || ''} ${w.status || ''}`;
       else if (currentRole === ROLES.MEDICAL) hay = `${w.medical?.alcoholTest || ''}`;
       else if (currentRole === ROLES.SAFETY) hay = `${w.safety?.briefingDone ? 'BRIEFING COMPLETED' : 'PENDING BRIEFING'}`;
+      else if (currentRole === ROLES.CWMS) hay = `${w.hr?.deptCode || ''} ${w.hr?.divisionCode || ''} ${w.hr?.designationCode || ''}`;
       else if (currentRole === ROLES.IT) hay = `${w.it?.faceBiometricRegistered ? 'ENROLLED YES' : 'PENDING NO'}`;
       else if (currentRole === ROLES.CAMP) hay = `${w.camp?.campName || 'Awaiting Housing'} ${w.camp?.blockNumber || ''} ${w.camp?.roomNumber || ''} ${w.camp?.bedNumber || ''}`;
       if (!hay.toLowerCase().includes(f)) return false;
@@ -239,6 +246,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       if (currentRole === ROLES.ADMIN) hay = `${w.camp?.campName || 'Unallocated'} ${w.camp?.bedNumber || ''}`;
       else if (currentRole === ROLES.MEDICAL) hay = `${w.medical?.fitnessStatus || 'Exam Pending'}`;
       else if (currentRole === ROLES.SAFETY) hay = `${w.safety?.ppeIssued?.length || 0} items`;
+      else if (currentRole === ROLES.CWMS) hay = `${(w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode) ? 'CWMS DATA SAVED' : 'PENDING CWMS DATA'}`;
       else if (currentRole === ROLES.IT) hay = `${w.it?.cwmsRegistered ? 'CWMS SYNCED' : 'PENDING SYNC'}`;
       else if (currentRole === ROLES.CAMP) hay = `${w.camp?.gatePassActive ? 'GATE PASS ACTIVE' : 'INACTIVE'}`;
       if (!hay.toLowerCase().includes(f)) return false;
@@ -278,6 +286,12 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         return ((a.safety?.ppeIssued?.length || 0) - (b.safety?.ppeIssued?.length || 0)) * dir;
       case 'faceBiometric':
         return (Number(Boolean(a.it?.faceBiometricRegistered)) - Number(Boolean(b.it?.faceBiometricRegistered))) * dir;
+      case 'cwmsSite':
+        return cmp(a.hr?.cwmsSite || '', b.hr?.cwmsSite || '');
+      case 'cwmsDept':
+        return cmp(`${a.hr?.deptCode || ''} ${a.hr?.designationCode || ''}`, `${b.hr?.deptCode || ''} ${b.hr?.designationCode || ''}`);
+      case 'cwmsData':
+        return (Number(Boolean(a.hr?.cwmsSite && a.hr?.deptCode)) - Number(Boolean(b.hr?.cwmsSite && b.hr?.deptCode))) * dir;
       case 'cwms':
         return (Number(Boolean(a.it?.cwmsRegistered)) - Number(Boolean(b.it?.cwmsRegistered))) * dir;
       case 'camp':
@@ -322,6 +336,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const getActionLabel = () => {
     if (currentRole === ROLES.MEDICAL) return 'Perform Medical Exam';
     if (currentRole === ROLES.SAFETY) return 'Conduct EHS Briefing';
+    if (currentRole === ROLES.CWMS) return 'Enter CWMS Data';
     if (currentRole === ROLES.IT) return 'Enroll Face Biometrics';
     if (currentRole === ROLES.CAMP) return 'Allocate Camp Bed';
     return 'Process Stage';
@@ -526,6 +541,14 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                   <SortableTh sortKey="medicalStatus" label="Medical Clearance" />
                   <SortableTh sortKey="safetyBriefing" label="EHS Induction Briefing" />
                   <SortableTh sortKey="ppeCount" label="PPE Kit Issuance" />
+                </>
+              )}
+
+              {currentRole === ROLES.CWMS && (
+                <>
+                  <SortableTh sortKey="cwmsSite" label="Site & Category" />
+                  <SortableTh sortKey="cwmsDept" label="Dept, Div & Designation" />
+                  <SortableTh sortKey="cwmsData" label="CWMS Data Status" />
                 </>
               )}
 
@@ -891,6 +914,33 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           ) : (
                             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Not Dispatched</span>
                           )}
+                        </td>
+                      </>
+                    )}
+
+                    {/* CWMS DATA VIEW COLUMNS */}
+                    {currentRole === ROLES.CWMS && (
+                      <>
+                        <td>
+                          <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700, fontSize: '0.8rem' }}>
+                            Site: {worker.hr?.cwmsSite || '—'}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                            Cat: {worker.hr?.categoryCode || '—'}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.76rem', fontWeight: 600 }}>
+                            Dept: {worker.hr?.deptCode || '—'} • Div: {worker.hr?.divisionCode || '—'}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                            Desig: {worker.hr?.designationCode || '—'}
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`badge badge-${(worker.hr?.cwmsSite && worker.hr?.deptCode && worker.hr?.designationCode) ? 'success' : 'warning'}`}>
+                            {(worker.hr?.cwmsSite && worker.hr?.deptCode && worker.hr?.designationCode) ? 'CWMS DATA SAVED' : 'PENDING ENTRY'}
+                          </span>
                         </td>
                       </>
                     )}

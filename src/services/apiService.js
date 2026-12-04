@@ -548,7 +548,27 @@ export const apiUpdateSafety = async (workerId, safetyData, updatedWorker) => {
 };
 
 /**
- * Update IT Biometrics (Step 4 - Authorized)
+ * Update CWMS Data Entry (Step 4 - Authorized)
+ */
+export const apiUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
+  try {
+    const res = await fetch(`${API_BASE}/workers/${workerId}/cwms`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ cwms: cwmsData, worker: updatedWorker }),
+      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
+    });
+    return await parseWriteResponse(res, 'Failed to save CWMS data entry.');
+  } catch (err) {
+    if (err?.name === 'AbortError' || err instanceof TypeError) {
+      throw new Error('Server connection timed out or unreachable while saving CWMS data. Please retry.');
+    }
+    throw err;
+  }
+};
+
+/**
+ * Update IT Biometrics (Step 5 - Authorized)
  */
 export const apiUpdateIT = async (workerId, itData, updatedWorker) => {
   try {

@@ -36,6 +36,7 @@ import {
   dbUpdateWorkerPhoto,
   dbUpdateMedical,
   dbUpdateSafety,
+  dbUpdateCwmsData,
   dbUpdateIT,
   dbUpdateCamp,
   dbOverrideWorkerStage,
@@ -156,7 +157,8 @@ const loginAttempts = new Map();
 const DEFAULT_ACCOUNT_PASSWORDS = {
   'USR-ADMIN-01': process.env.ADMIN_PASSWORD || 'Lloyds@2026#',
   'USR-LEAD-01': process.env.LEADERSHIP_PASSWORD || 'Lloyds@2026#',
-  'USR-CONT-01': process.env.CONTRACTOR_PASSWORD || 'Lloyds@2026#'
+  'USR-CONT-01': process.env.CONTRACTOR_PASSWORD || 'Lloyds@2026#',
+  'USR-CWMS-01': process.env.CWMS_PASSWORD || 'Lloyds@2026#'
 };
 
 const SYSTEM_ACCOUNTS = [
@@ -191,6 +193,17 @@ const SYSTEM_ACCOUNTS = [
     role: 'CONTRACTOR',
     designation: 'Contractor Agency Representative',
     department: 'Contractor Agency Intake',
+    receiveEmails: true
+  },
+  {
+    id: 'USR-CWMS-01',
+    name: 'CWMS Data Operator',
+    email: (process.env.CWMS_EMAIL || 'cwms@lloyds.in').toLowerCase(),
+    aliases: ['cwms', 'cwms@lloyds.in', 'cwms.data'],
+    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-CWMS-01'], 10),
+    role: 'CWMS',
+    designation: 'CWMS Data Coordinator',
+    department: 'CWMS Data Operations',
     receiveEmails: true
   }
 ];
@@ -317,6 +330,14 @@ const DEFAULT_USER_MASTER_CONFIG = {
       label: 'EHS Safety Officer',
       department: 'Environment, Health & Safety',
       defaultDesignation: 'EHS Safety Inspector',
+      canViewAllStages: false,
+      canExportReports: false,
+      canManageMasters: false
+    },
+    CWMS: {
+      label: 'CWMS Data Team',
+      department: 'CWMS Data Operations',
+      defaultDesignation: 'CWMS Data Coordinator',
       canViewAllStages: false,
       canExportReports: false,
       canManageMasters: false
@@ -641,7 +662,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
       let inferredRole = 'IT';
       if (targetUserId) {
         const parts = targetUserId.split('-');
-        if (parts.length > 1 && ['ADMIN', 'LEADERSHIP', 'HR', 'MEDICAL', 'SAFETY', 'IT', 'CAMP'].includes(parts[1])) {
+        if (parts.length > 1 && ['ADMIN', 'LEADERSHIP', 'HR', 'MEDICAL', 'SAFETY', 'CWMS', 'IT', 'CAMP'].includes(parts[1])) {
           inferredRole = parts[1];
         }
       }
@@ -651,6 +672,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
         HR: 'Human Resources',
         MEDICAL: 'Occupational Health & Medical Services',
         SAFETY: 'Environment, Health & Safety',
+        CWMS: 'CWMS Data Operations',
         IT: 'Information Technology',
         CAMP: 'Camp Administration (Gondwana)'
       };
@@ -660,6 +682,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
         HR: 'HR Operations Lead',
         MEDICAL: 'Chief Medical Officer',
         SAFETY: 'Lead EHS Safety Engineer',
+        CWMS: 'CWMS Data Coordinator',
         IT: 'IT Systems Specialist',
         CAMP: 'Camp Accommodations Supervisor'
       };
@@ -1284,8 +1307,9 @@ app.post('/api/auth/sso', (req, res) => {
   const role = cleanEmail.includes('admin') ? 'ADMIN' :
     cleanEmail.includes('medical') ? 'MEDICAL' :
       cleanEmail.includes('safe') ? 'SAFETY' :
-        cleanEmail.includes('it') ? 'IT' :
-          cleanEmail.includes('camp') ? 'CAMP' : 'HR';
+        cleanEmail.includes('cwms') ? 'CWMS' :
+          cleanEmail.includes('it') ? 'IT' :
+            cleanEmail.includes('camp') ? 'CAMP' : 'HR';
 
   const jitUser = {
     id: `USR-SSO-${Date.now().toString().slice(-4)}`,
@@ -1550,14 +1574,8 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         };
       }
 
-      // 2. Strict Portrait Photo Mandatory Validation (allow preserving existing stored photo during metadata edits)
+      // 2. Portrait Photo (Optional at HR Registration; preserves existing photo if present)
       const effectivePhoto = String(newWorker.hr.photo || existingRecord?.hr?.photo || '').trim();
-      if (!effectivePhoto) {
-        return {
-          status: 400,
-          body: { success: false, error: 'Worker portrait photograph is mandatory before submitting HR registration.' }
-        };
-      }
       newWorker.hr.photo = effectivePhoto;
 
       // 3. Concurrency-Safe Server ID Allocation (prevents duplicate Worker / Employee IDs across parallel HR desks)
@@ -1703,8 +1721,8 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
     const updated = await dbUpdateSafety(id, safety, worker);
     syncAccountsWithStore();
     const emailNotification = await notifyNextStageUsers({
-      transitionKey: 'STEP_3_TO_IT',
-      nextRoles: ['IT'],
+      transitionKey: 'STEP_3_TO_CWMS',
+      nextRoles: ['CWMS'],
       worker: updated,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
@@ -1714,6 +1732,31 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/safety] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to record EHS safety briefing.' });
+  }
+});
+
+// PATCH Step 4: CWMS Data Entry (Restricted to ADMIN and CWMS)
+app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWMS']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { cwms, worker } = req.body || {};
+    if (!cwms || !worker) {
+      return res.status(400).json({ success: false, error: 'Invalid CWMS data payload.' });
+    }
+    const updated = await dbUpdateCwmsData(id, cwms, worker);
+    syncAccountsWithStore();
+    const emailNotification = await notifyNextStageUsers({
+      transitionKey: 'STEP_4_CWMS_TO_IT',
+      nextRoles: ['IT'],
+      worker: updated,
+      accounts: SYSTEM_ACCOUNTS,
+      actor: req.user,
+      extraDetails: `CWMS Site: ${cwms.cwmsSite || 'N/A'} | Dept: ${cwms.deptCode || 'N/A'} | Desig: ${cwms.designationCode || 'N/A'} | Entered By: ${cwms.enteredBy || req.user?.name || 'CWMS Team'}`
+    });
+    res.json({ success: true, data: updated, emailNotification });
+  } catch (err) {
+    console.error('[API PATCH /api/workers/:id/cwms] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to save CWMS data entry.' });
   }
 });
 

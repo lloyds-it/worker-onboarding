@@ -10,6 +10,7 @@ import {
   apiUpdateWorkerPhoto,
   apiUpdateMedical,
   apiUpdateSafety,
+  apiUpdateCwmsData,
   apiUpdateIT,
   apiPushWorkerToCwms,
   apiUpdateCamp,
@@ -635,7 +636,7 @@ export const WorkerProvider = ({ children }) => {
       const prevTimestamps = w.stageTimestamps || { hrAt: w.createdAt };
       return {
         ...w,
-        stage: w.stage > STAGES.SAFETY && w.stage <= STAGES.COMPLETED ? w.stage : STAGES.IT,
+        stage: w.stage > STAGES.SAFETY && w.stage <= STAGES.COMPLETED ? w.stage : STAGES.CWMS,
         updatedAt: now,
         stageTimestamps: {
           ...prevTimestamps,
@@ -660,12 +661,12 @@ export const WorkerProvider = ({ children }) => {
       action: 'SAFETY_INDUCTION_COMPLETED',
       workerId,
       workerName: updatedTarget?.hr?.fullName,
-      details: `EHS briefing completed (${safetyData.topicsCovered.length} topics) & PPE issued (${safetyData.ppeIssued.length} items). Routed to IT.`
+      details: `EHS briefing completed (${safetyData.topicsCovered.length} topics) & PPE issued (${safetyData.ppeIssued.length} items). Routed to CWMS Data Stage.`
     };
     logAuditEvent(auditEntry);
     apiLogAudit(auditEntry);
 
-    showToast('Safety briefing & PPE issuance logged. Worker routed to IT Enrollment.', 'success');
+    showToast('Safety briefing & PPE issuance logged. Worker routed to CWMS Data Stage.', 'success');
 
     if (updatedTarget) {
       return await persistStageMutation(apiUpdateSafety(workerId, updatedTarget.safety, updatedTarget), 'Safety');
@@ -673,7 +674,69 @@ export const WorkerProvider = ({ children }) => {
     return { ok: true };
   };
 
-  // Step 4: IT Biometrics & Undertaking
+  // Step 4: CWMS Data Entry
+  const updateWorkerCWMS = async (workerId, cwmsData) => {
+    if (currentRole !== ROLES.CWMS && currentRole !== ROLES.ADMIN) {
+      showToast('Unauthorized: Only CWMS Data Operators can submit CWMS data.', 'danger');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updated = workers.map(w => {
+      if (w.id !== workerId) return w;
+
+      const prevTimestamps = w.stageTimestamps || { hrAt: w.createdAt };
+      const nextTrade = cwmsData.trade || cwmsData.designationLabel || w.hr?.trade || '';
+      return {
+        ...w,
+        stage: w.stage > STAGES.CWMS && w.stage <= STAGES.COMPLETED ? w.stage : STAGES.IT,
+        updatedAt: now,
+        stageTimestamps: {
+          ...prevTimestamps,
+          cwmsAt: prevTimestamps.cwmsAt || now
+        },
+        hr: {
+          ...(w.hr || {}),
+          cwmsSite: cwmsData.cwmsSite || '',
+          categoryCode: cwmsData.categoryCode || '',
+          deptCode: cwmsData.deptCode || '',
+          divisionCode: cwmsData.divisionCode || '',
+          designationCode: cwmsData.designationCode || '',
+          areaCode: cwmsData.areaCode || w.hr?.areaCode || '601',
+          trade: nextTrade,
+          cwmsEnteredBy: cwmsData.enteredBy || '',
+          cwmsEnteredAt: now
+        },
+        cwms: {
+          ...cwmsData,
+          submittedAt: now
+        }
+      };
+    });
+
+    commitWorkers(updated);
+    const updatedTarget = updated.find(w => w.id === workerId);
+    setActiveWorker(updatedTarget);
+
+    const auditEntry = {
+      role: currentRole,
+      action: 'CWMS_DATA_COMPLETED',
+      workerId,
+      workerName: updatedTarget?.hr?.fullName,
+      details: `CWMS Data entered (Site ${cwmsData.cwmsSite}, Dept ${cwmsData.deptCode}, Desig ${cwmsData.designationCode}). Routed to IT Biometrics.`
+    };
+    logAuditEvent(auditEntry);
+    apiLogAudit(auditEntry);
+
+    showToast('CWMS Data saved. Worker routed to IT Biometrics.', 'success');
+
+    if (updatedTarget) {
+      return await persistStageMutation(apiUpdateCwmsData(workerId, updatedTarget.cwms, updatedTarget), 'CWMS Data');
+    }
+    return { ok: true };
+  };
+
+  // Step 5: IT Biometrics & Undertaking
   const updateWorkerIT = async (workerId, itData) => {
     if (currentRole !== ROLES.IT && currentRole !== ROLES.ADMIN) {
       showToast('Unauthorized: Only IT Specialists can record biometric registrations.', 'danger');
@@ -1039,6 +1102,7 @@ export const WorkerProvider = ({ children }) => {
     updateWorkerHR,
     updateWorkerMedical,
     updateWorkerSafety,
+    updateWorkerCWMS,
     updateWorkerIT,
     pushWorkerToCwms,
     updateWorkerCamp,

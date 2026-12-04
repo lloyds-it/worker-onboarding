@@ -310,6 +310,10 @@ const AppContent = () => {
       if (!window.location.hash) setActiveView('pipeline');
       setSelectedStageFilter(STAGES.SAFETY);
       setSelectedDeptTab('safety');
+    } else if (currentRole === ROLES.CWMS) {
+      if (!window.location.hash) setActiveView('pipeline');
+      setSelectedStageFilter(STAGES.CWMS);
+      setSelectedDeptTab('cwms');
     } else if (currentRole === ROLES.IT) {
       if (!window.location.hash) setActiveView('pipeline');
       setSelectedStageFilter(STAGES.IT);

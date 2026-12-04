@@ -1,15 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Building2, Wrench, RefreshCw, BadgeCheck } from 'lucide-react';
+import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Wrench, RefreshCw, BadgeCheck } from 'lucide-react';
 import { ID_TYPES } from '../../types/constants';
-import {
-  CWMS_SITES,
-  CWMS_AREA_CODES,
-  CWMS_CATEGORIES,
-  CWMS_DEPTS,
-  CWMS_DIVISIONS,
-  CWMS_DESIGNATIONS,
-  TRADE_TO_CWMS_DESIGNATION
-} from '../../types/cwmsMasters';
 import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
@@ -49,30 +40,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
     return activeLocs;
   }, [locations, initialData]);
 
-  const cwmsSiteOptions = useMemo(() => (
-    dropdownMasters?.cwmsSites?.length ? dropdownMasters.cwmsSites : CWMS_SITES
-  ), [dropdownMasters]);
-
-  const cwmsAreaOptions = useMemo(() => (
-    dropdownMasters?.cwmsAreaCodes?.length ? dropdownMasters.cwmsAreaCodes : CWMS_AREA_CODES
-  ), [dropdownMasters]);
-
-  const cwmsAllCategories = useMemo(() => (
-    dropdownMasters?.cwmsCategories?.length ? dropdownMasters.cwmsCategories : CWMS_CATEGORIES
-  ), [dropdownMasters]);
-
-  const cwmsAllDepts = useMemo(() => (
-    dropdownMasters?.cwmsDepts?.length ? dropdownMasters.cwmsDepts : CWMS_DEPTS
-  ), [dropdownMasters]);
-
-  const cwmsDivisionOptions = useMemo(() => (
-    dropdownMasters?.cwmsDivisions?.length ? dropdownMasters.cwmsDivisions : CWMS_DIVISIONS
-  ), [dropdownMasters]);
-
-  const cwmsDesignationOptions = useMemo(() => (
-    dropdownMasters?.cwmsDesignations?.length ? dropdownMasters.cwmsDesignations : CWMS_DESIGNATIONS
-  ), [dropdownMasters]);
-
   const resolveLocationName = (locCode, fallbackName = '') => {
     const matched = availableLocations.find(l => l.locationCode === locCode);
     return matched?.locationName || fallbackName || '';
@@ -100,8 +67,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
   }, [contractors, initialData]);
 
   const initialContractor = availableContractors[0];
-  const initialContractorCode = initialData?.contractorCode || initialContractor?.contractorCode || '';
-  const initialLocationCode = initialData?.locationCode || initialContractor?.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE;
 
   const [isIdManuallyEdited, setIsIdManuallyEdited] = useState(Boolean(initialData?.assignedWorkerId));
   const [isEmergencySynced, setIsEmergencySynced] = useState(() => {
@@ -111,29 +76,11 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
     return !em || em === mob;
   });
 
-  const resolveCwmsDesignationLabel = (code) => {
-    const clean = String(code || '').trim();
-    if (!clean) return '';
-    return cwmsDesignationOptions.find(d => String(d.value) === clean)?.label || '';
-  };
-
-  const resolveCwmsSiteLabel = (siteCode) => {
-    const clean = String(siteCode || '').trim();
-    if (!clean) return '';
-    return cwmsSiteOptions.find(s => String(s.value) === clean)?.label || '';
-  };
-
   const buildInitialForm = (data) => {
     const code = data?.contractorCode || initialContractor?.contractorCode || '';
     const loc = data?.locationCode || initialContractor?.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE;
     const locName = data?.locationName || resolveLocationName(loc, initialContractor?.locationName || '');
     const mob = data?.mobileNumber || '';
-    const defaultSite = data?.cwmsSite || (data ? '' : (cwmsSiteOptions[0]?.value || '5500'));
-    const siteCategories = cwmsAllCategories.filter(c => !c.site || String(c.site) === String(defaultSite));
-    const siteDepts = cwmsAllDepts.filter(d => !d.site || String(d.site) === String(defaultSite));
-    const defaultDesignation = data?.designationCode || (data ? '' : ((data?.trade && TRADE_TO_CWMS_DESIGNATION[data.trade]) || cwmsDesignationOptions[0]?.value || ''));
-    const resolvedTrade = data?.trade || resolveCwmsDesignationLabel(defaultDesignation) || 'HELPER';
-    const resolvedSiteLabel = resolveCwmsSiteLabel(defaultSite);
     return {
       assignedWorkerId: data?.assignedWorkerId || generateEmployeeId(workers, code, loc),
       tokenNumber: data?.tokenNumber || '',
@@ -148,23 +95,23 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
       contractorName: data?.contractorName || initialContractor?.companyName || '',
       contractorCode: code,
       locationCode: loc,
-      locationName: locName || resolvedSiteLabel,
+      locationName: locName,
       contractorLicense: data?.contractorLicense || initialContractor?.licenseNo || '',
-      trade: resolvedTrade,
+      trade: data?.trade || '',
       photo: data?.photo || '',
       address: data?.address || '',
-      workingLocation: data?.workingLocation || (resolvedSiteLabel ? `LLOYDS METALS AND ENERGY LIMITED - ${resolvedSiteLabel}` : locName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'),
-      activity: data?.activity || `${resolvedTrade} & Plant Operations`,
+      workingLocation: data?.workingLocation || locName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI',
+      activity: data?.activity || (data?.trade ? `${data.trade} & Plant Operations` : 'Plant Operations'),
       emergencyPerson: data?.emergencyPerson || '',
       emergencyRelationship: data?.emergencyRelationship || '',
       emergencyMobile: data?.emergencyMobile || mob,
       formLanguage: data?.formLanguage || 'EN_HI',
-      cwmsSite: defaultSite,
-      categoryCode: data?.categoryCode || (data ? '' : (siteCategories[0]?.value || '')),
-      deptCode: data?.deptCode || (data ? '' : (siteDepts[0]?.value || '')),
-      divisionCode: data?.divisionCode || (data ? '' : (cwmsDivisionOptions[0]?.value || '')),
-      designationCode: defaultDesignation,
-      areaCode: data?.areaCode || cwmsAreaOptions[0]?.value || '601',
+      cwmsSite: data?.cwmsSite || '',
+      categoryCode: data?.categoryCode || '',
+      deptCode: data?.deptCode || '',
+      divisionCode: data?.divisionCode || '',
+      designationCode: data?.designationCode || '',
+      areaCode: data?.areaCode || '601',
       esicNo: data?.esicNo || '',
       uanNo: data?.uanNo || '',
       functionCode: data?.functionCode || '',
@@ -283,52 +230,12 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
           next.assignedWorkerId = generateEmployeeId(workers, next.contractorCode, normalizedValue);
         }
       }
-      if (field === 'designationCode') {
-        const desigLabel = resolveCwmsDesignationLabel(normalizedValue);
-        if (desigLabel) {
-          next.trade = desigLabel;
-          if (!prev.activity || prev.activity === `${prev.trade} & Plant Operations` || prev.activity === 'Welding & Structural Fabrication') {
-            next.activity = `${desigLabel} & Plant Operations`;
-          }
-        }
-      }
-      if (field === 'cwmsSite') {
-        const nextCats = cwmsAllCategories.filter(c => !c.site || String(c.site) === String(normalizedValue));
-        const nextDepts = cwmsAllDepts.filter(d => !d.site || String(d.site) === String(normalizedValue));
-        next.categoryCode = nextCats.some(c => c.value === prev.categoryCode) ? prev.categoryCode : (nextCats[0]?.value || '');
-        next.deptCode = nextDepts.some(d => d.value === prev.deptCode) ? prev.deptCode : (nextDepts[0]?.value || '');
-        const siteLabel = resolveCwmsSiteLabel(normalizedValue);
-        if (siteLabel) {
-          next.locationName = siteLabel;
-          if (!prev.workingLocation || prev.workingLocation.startsWith('LLOYDS METALS AND ENERGY LIMITED')) {
-            next.workingLocation = `LLOYDS METALS AND ENERGY LIMITED - ${siteLabel}`;
-          }
-        }
-      }
       return next;
     });
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: null }));
     }
   };
-
-  const filteredCwmsCategories = useMemo(() => {
-    const site = String(formData.cwmsSite || '').trim();
-    const list = site ? cwmsAllCategories.filter(c => !c.site || String(c.site) === site) : cwmsAllCategories;
-    if (formData.categoryCode && !list.some(c => c.value === formData.categoryCode)) {
-      return [...list, { site, value: formData.categoryCode, label: formData.categoryCode }];
-    }
-    return list;
-  }, [cwmsAllCategories, formData.cwmsSite, formData.categoryCode]);
-
-  const filteredCwmsDepts = useMemo(() => {
-    const site = String(formData.cwmsSite || '').trim();
-    const list = site ? cwmsAllDepts.filter(d => !d.site || String(d.site) === site) : cwmsAllDepts;
-    if (formData.deptCode && !list.some(d => d.value === formData.deptCode)) {
-      return [...list, { site, value: formData.deptCode, label: formData.deptCode }];
-    }
-    return list;
-  }, [cwmsAllDepts, formData.cwmsSite, formData.deptCode]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -337,7 +244,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
     const validation = validateHRStep(formData, {
       existingWorkers: workers,
       currentWorkerId: initialData?.id || null,
-      requireCwms: !initialData || Boolean(formData.cwmsSite)
+      requireCwms: false
     });
     if (!validation.isValid) {
       setErrors(validation.errors);
@@ -402,7 +309,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
         isReadOnly={isReadOnly}
         workerId={formData.assignedWorkerId}
         workerName={formData.fullName}
-        label="Worker Portrait Photograph (Official Gate Pass ID Card) *"
+        label="Worker Portrait Photograph (Optional in HR — For Gate Pass ID Card)"
       />
       {errors.photo && (
         <div className="error-text" style={{ marginTop: '-0.75rem', marginBottom: '1rem', fontWeight: 600 }}>
@@ -794,121 +701,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
               disabled={isReadOnly}
             />
             {errors.emergencyMobile && <span className="error-text">{errors.emergencyMobile}</span>}
-          </div>
-        </div>
-      </div>
-
-      {/* CWMS Attendance Master Mapping Details */}
-      <div style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-light)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
-          <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <Building2 size={16} color="var(--brand-primary)" />
-            <span>CWMS Attendance Master Details (For IT Master Push)</span>
-          </h4>
-          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-            Establishment: 101 • Grade: 100 • Area Default: 601
-          </span>
-        </div>
-
-        <div className="form-grid">
-          <div className="form-group">
-            <label htmlFor="cwms-site">
-              CWMS Site Code <span className="required">*</span>
-            </label>
-            <SearchableSelect
-              id="cwms-site"
-              className={`form-select ${errors.cwmsSite ? 'error' : ''}`}
-              value={formData.cwmsSite || ''}
-              onChange={(e) => handleChange('cwmsSite', e.target.value)}
-              disabled={isReadOnly}
-              searchPlaceholder="Search CWMS site..."
-            >
-              <option value="">-- Select Site Code --</option>
-              {cwmsSiteOptions.map(s => (
-                <option key={s.value} value={s.value}>{s.value} — {s.label}</option>
-              ))}
-            </SearchableSelect>
-            {errors.cwmsSite && <span className="error-text">{errors.cwmsSite}</span>}
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="cwms-category">
-              Category Code <span className="required">*</span>
-            </label>
-            <SearchableSelect
-              id="cwms-category"
-              className={`form-select ${errors.categoryCode ? 'error' : ''}`}
-              value={formData.categoryCode || ''}
-              onChange={(e) => handleChange('categoryCode', e.target.value)}
-              disabled={isReadOnly}
-              searchPlaceholder="Search category..."
-            >
-              <option value="">-- Select Category --</option>
-              {filteredCwmsCategories.map(c => (
-                <option key={`${c.site || 'ALL'}-${c.value}`} value={c.value}>{c.value} — {c.label}</option>
-              ))}
-            </SearchableSelect>
-            {errors.categoryCode && <span className="error-text">{errors.categoryCode}</span>}
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="cwms-dept">
-              Department Code <span className="required">*</span>
-            </label>
-            <SearchableSelect
-              id="cwms-dept"
-              className={`form-select ${errors.deptCode ? 'error' : ''}`}
-              value={formData.deptCode || ''}
-              onChange={(e) => handleChange('deptCode', e.target.value)}
-              disabled={isReadOnly}
-              searchPlaceholder="Search department..."
-            >
-              <option value="">-- Select Department --</option>
-              {filteredCwmsDepts.map(d => (
-                <option key={`${d.site || 'ALL'}-${d.value}`} value={d.value}>{d.value} — {d.label}</option>
-              ))}
-            </SearchableSelect>
-            {errors.deptCode && <span className="error-text">{errors.deptCode}</span>}
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="cwms-division">
-              Division Code <span className="required">*</span>
-            </label>
-            <SearchableSelect
-              id="cwms-division"
-              className={`form-select ${errors.divisionCode ? 'error' : ''}`}
-              value={formData.divisionCode || ''}
-              onChange={(e) => handleChange('divisionCode', e.target.value)}
-              disabled={isReadOnly}
-              searchPlaceholder="Search division..."
-            >
-              <option value="">-- Select Division --</option>
-              {cwmsDivisionOptions.map(d => (
-                <option key={d.value} value={d.value}>{d.value} — {d.label}</option>
-              ))}
-            </SearchableSelect>
-            {errors.divisionCode && <span className="error-text">{errors.divisionCode}</span>}
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="cwms-designation">
-              Designation Code <span className="required">*</span>
-            </label>
-            <SearchableSelect
-              id="cwms-designation"
-              className={`form-select ${errors.designationCode ? 'error' : ''}`}
-              value={formData.designationCode || ''}
-              onChange={(e) => handleChange('designationCode', e.target.value)}
-              disabled={isReadOnly}
-              searchPlaceholder="Search designation code or name..."
-            >
-              <option value="">-- Select Designation --</option>
-              {cwmsDesignationOptions.map(d => (
-                <option key={d.value} value={d.value}>{d.value} — {d.label}</option>
-              ))}
-            </SearchableSelect>
-            {errors.designationCode && <span className="error-text">{errors.designationCode}</span>}
           </div>
         </div>
       </div>

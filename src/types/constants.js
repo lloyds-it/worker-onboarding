@@ -15,6 +15,7 @@ export const ROLES = {
   HR: 'HR',
   MEDICAL: 'MEDICAL',
   SAFETY: 'SAFETY',
+  CWMS: 'CWMS',
   IT: 'IT',
   CAMP: 'CAMP'
 };
@@ -26,6 +27,7 @@ export const ROLE_LABELS = {
   [ROLES.HR]: 'HR Operations Team',
   [ROLES.MEDICAL]: 'Medical & Health Officer',
   [ROLES.SAFETY]: 'EHS Safety Officer',
+  [ROLES.CWMS]: 'CWMS Data Team',
   [ROLES.IT]: 'IT Systems Specialist',
   [ROLES.CAMP]: 'Camp Accommodation Lead'
 };
@@ -34,9 +36,10 @@ export const STAGES = {
   HR: 1,
   MEDICAL: 2,
   SAFETY: 3,
-  IT: 4,
-  CAMP: 5,
-  COMPLETED: 6,
+  CWMS: 4,
+  IT: 5,
+  CAMP: 6,
+  COMPLETED: 7,
   FLAGGED: -1
 };
 
@@ -44,6 +47,7 @@ export const STAGE_META = {
   [STAGES.HR]: { label: 'HR Registration', dept: ROLES.HR, color: 'info' },
   [STAGES.MEDICAL]: { label: 'Medical Fitness', dept: ROLES.MEDICAL, color: 'warning' },
   [STAGES.SAFETY]: { label: 'EHS Safety Briefing', dept: ROLES.SAFETY, color: 'purple' },
+  [STAGES.CWMS]: { label: 'CWMS Data', dept: ROLES.CWMS, color: 'info' },
   [STAGES.IT]: { label: 'IT Biometric Master', dept: ROLES.IT, color: 'info' },
   [STAGES.CAMP]: { label: 'Camp Accommodation', dept: ROLES.CAMP, color: 'warning' },
   [STAGES.COMPLETED]: { label: 'Onboarded & Active', dept: 'SYSTEM', color: 'success' },

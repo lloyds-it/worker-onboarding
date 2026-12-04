@@ -55,6 +55,7 @@ export const Sidebar = ({
   const isHR = currentRole === ROLES.HR;
   const isMedical = currentRole === ROLES.MEDICAL;
   const isSafety = currentRole === ROLES.SAFETY;
+  const isCWMS = currentRole === ROLES.CWMS;
   const isIT = currentRole === ROLES.IT;
   const isCamp = currentRole === ROLES.CAMP;
 
@@ -134,11 +135,11 @@ export const Sidebar = ({
               id="nav-reports"
               className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
               onClick={() => setActiveView('reports')}
-              data-tooltip="Executive Reports & CSV"
-              title={isCollapsed ? "Executive Reports & CSV" : undefined}
+              data-tooltip="Executive Reports & Excel"
+              title={isCollapsed ? "Executive Reports & Excel" : undefined}
             >
               <FileText size={18} />
-              <span>Executive Reports &amp; CSV</span>
+              <span>Executive Reports &amp; Excel</span>
             </button>
 
             <button
@@ -247,11 +248,11 @@ export const Sidebar = ({
               id="nav-reports"
               className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
               onClick={() => setActiveView('reports')}
-              data-tooltip="Executive Reports & CSV"
-              title={isCollapsed ? "Executive Reports & CSV" : undefined}
+              data-tooltip="Executive Reports & Excel"
+              title={isCollapsed ? "Executive Reports & Excel" : undefined}
             >
               <BarChart3 size={18} />
-              <span>Executive Reports & CSV</span>
+              <span>Executive Reports & Excel</span>
             </button>
 
             <button
@@ -452,10 +453,55 @@ export const Sidebar = ({
           </>
         )}
 
+        {/* ================= CWMS DATA SPECIFIC NAVIGATION ================= */}
+        {isCWMS && (
+          <>
+            <div className="nav-section-title">CWMS Data Entry (Step 4)</div>
+
+            <button
+              id="nav-pipeline"
+              className={`nav-item ${activeView === 'pipeline' ? 'active' : ''}`}
+              onClick={() => setActiveView('pipeline')}
+              data-tooltip={isCollapsed ? `CWMS Data Queue (${workers.filter(w => w.stage === STAGES.CWMS).length})` : undefined}
+              title={isCollapsed ? `CWMS Data Queue (${workers.filter(w => w.stage === STAGES.CWMS).length})` : undefined}
+            >
+              <Building2 size={18} />
+              <span>CWMS Data Queue</span>
+              {!isCollapsed && (
+                <span className="nav-counter">
+                  {workers.filter(w => w.stage === STAGES.CWMS).length}
+                </span>
+              )}
+            </button>
+
+            <button
+              id="nav-dept-dashboards"
+              className={`nav-item ${activeView === 'dept_dashboards' ? 'active' : ''}`}
+              onClick={() => setActiveView('dept_dashboards')}
+              data-tooltip="CWMS Master Overview"
+              title={isCollapsed ? "CWMS Master Overview" : undefined}
+            >
+              <Activity size={18} />
+              <span>CWMS Master Overview</span>
+            </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="CWMS Reports & Excel"
+              title={isCollapsed ? "CWMS Reports & Excel" : undefined}
+            >
+              <FileText size={18} />
+              <span>CWMS Reports &amp; Excel</span>
+            </button>
+          </>
+        )}
+
         {/* ================= IT SPECIFIC NAVIGATION ================= */}
         {isIT && (
           <>
-            <div className="nav-section-title">IT Biometrics (Step 4)</div>
+            <div className="nav-section-title">IT Biometrics (Step 5)</div>
 
             <button
               id="nav-pipeline"
@@ -500,7 +546,7 @@ export const Sidebar = ({
         {/* ================= CAMP SPECIFIC NAVIGATION ================= */}
         {isCamp && (
           <>
-            <div className="nav-section-title">Camp Housing (Step 5)</div>
+            <div className="nav-section-title">Camp Housing (Step 6)</div>
 
             <button
               id="nav-pipeline"

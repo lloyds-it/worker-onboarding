@@ -213,6 +213,8 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'functionCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD functionCode VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'leaveGroup') BEGIN ALTER TABLE dbo.WorkerHRData ADD leaveGroup VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'emailId') BEGIN ALTER TABLE dbo.WorkerHRData ADD emailId VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'cwmsEnteredBy') BEGIN ALTER TABLE dbo.WorkerHRData ADD cwmsEnteredBy VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'cwmsEnteredAt') BEGIN ALTER TABLE dbo.WorkerHRData ADD cwmsEnteredAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsSyncStatus') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsSyncStatus VARCHAR(30) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsSyncedAt') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsSyncedAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsLastMessage') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsLastMessage VARCHAR(500) NULL; END;`,
@@ -265,13 +267,14 @@ export const resolveEffectiveStageAndStatus = (worker) => {
   const masterUpdatedAtMs = toTimeMs(worker.updatedAt);
   const medAtMs = toTimeMs(worker.medical?.examinedAt);
   const safAtMs = toTimeMs(worker.safety?.inductedAt);
+  const cwmsAtMs = toTimeMs(worker.cwms?.submittedAt || worker.hr?.cwmsEnteredAt);
   const itAtMs = toTimeMs(worker.it?.enrolledAt);
   const campAtMs = toTimeMs(worker.camp?.allocatedAt || worker.completedAt);
 
   if (worker.camp?.campName || worker.camp?.gatePassActive) {
-    if (rawStage === null || rawStage === undefined || (rawStage < 6 && (rawStage !== -1 || campAtMs >= masterUpdatedAtMs))) {
+    if (rawStage === null || rawStage === undefined || (rawStage < 7 && (rawStage !== -1 || campAtMs >= masterUpdatedAtMs))) {
       return {
-        stage: 6,
+        stage: 7,
         status: 'COMPLETED',
         completedAt: worker.completedAt || worker.camp.allocatedAt || worker.updatedAt || new Date().toISOString()
       };
@@ -279,7 +282,22 @@ export const resolveEffectiveStageAndStatus = (worker) => {
   }
 
   if (worker.it?.faceBiometricRegistered || worker.it?.itAdminSignature) {
-    if (rawStage === null || rawStage === undefined || (rawStage < 5 && (rawStage !== -1 || itAtMs >= masterUpdatedAtMs))) {
+    if (rawStage === null || rawStage === undefined || (rawStage < 6 && (rawStage !== -1 || itAtMs >= masterUpdatedAtMs))) {
+      return {
+        stage: 6,
+        status: 'IN_PROGRESS',
+        completedAt: null
+      };
+    }
+  }
+
+  const hasCwmsDataStage = Boolean(
+    worker.cwms?.submittedAt ||
+    worker.hr?.cwmsEnteredAt ||
+    (worker.hr?.cwmsSite && worker.hr?.deptCode && worker.hr?.designationCode)
+  );
+  if (hasCwmsDataStage && (worker.safety?.briefingDone || worker.safety?.safetyOfficerName || rawStage >= 5)) {
+    if (rawStage === null || rawStage === undefined || (rawStage < 5 && (rawStage !== -1 || cwmsAtMs >= masterUpdatedAtMs))) {
       return {
         stage: 5,
         status: 'IN_PROGRESS',
@@ -453,7 +471,7 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
       const resolved = resolveEffectiveStageAndStatus(candidate);
       const nextAssignedId = row.assignedWorkerId || row.itAssignedId || '';
       const needsStageFix = resolved.stage !== row.stage || resolved.status !== row.status;
-      const needsCompletedFix = resolved.stage === 6 && !row.completedAt && resolved.completedAt;
+      const needsCompletedFix = resolved.stage === 7 && !row.completedAt && resolved.completedAt;
       const needsIdFix = !row.assignedWorkerId && nextAssignedId;
 
       if (needsStageFix || needsCompletedFix || needsIdFix) {
@@ -1005,7 +1023,7 @@ export const dbGetAllWorkers = async () => {
     const query = `
       SELECT 
         w.id, w.assignedWorkerId, w.stage, w.status, w.fullName, w.contractorName, w.trade, w.mobileNumber, w.createdAt, w.updatedAt, w.completedAt,
-        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId,
+        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId, hr.cwmsEnteredBy, hr.cwmsEnteredAt,
         m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
         s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
         it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.enrolledAt,
@@ -1048,13 +1066,14 @@ export const dbGetAllWorkers = async () => {
           status: row.status,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
-          completedAt: row.completedAt || (row.stage === 6 ? (row.allocatedAt || row.updatedAt || null) : null),
+          completedAt: row.completedAt || (row.stage === 7 ? (row.allocatedAt || row.updatedAt || null) : null),
           stageTimestamps: {
             hrAt: row.hrReviewedAt || row.registeredAt || row.createdAt || null,
             submittedAt: row.submittedAt || null,
             hrReviewedAt: row.hrReviewedAt || null,
             medicalAt: row.examinedAt || null,
             safetyAt: row.inductedAt || null,
+            cwmsAt: row.cwmsEnteredAt || null,
             itAt: row.enrolledAt || null,
             campAt: row.allocatedAt || null
           },
@@ -1099,8 +1118,20 @@ export const dbGetAllWorkers = async () => {
             uanNo: row.uanNo || '',
             functionCode: row.functionCode || '',
             leaveGroup: row.leaveGroup || '',
-            emailId: row.emailId || ''
+            emailId: row.emailId || '',
+            cwmsEnteredBy: row.cwmsEnteredBy || '',
+            cwmsEnteredAt: row.cwmsEnteredAt || ''
           },
+          cwms: (row.cwmsEnteredAt || row.cwmsSite) ? {
+            cwmsSite: row.cwmsSite || '',
+            deptCode: row.deptCode || '',
+            designationCode: row.designationCode || '',
+            areaCode: row.areaCode || '601',
+            categoryCode: row.categoryCode || '',
+            divisionCode: row.divisionCode || '',
+            enteredBy: row.cwmsEnteredBy || '',
+            submittedAt: row.cwmsEnteredAt || null
+          } : null,
           medical: (row.bloodGroup || row.fitnessStatus || row.examinerName) ? {
             bloodGroup: row.bloodGroup,
             heightCm: row.heightCm,
@@ -1453,6 +1484,57 @@ export const dbUpdateSafety = async (workerId, safetyData, updatedWorker) => {
 };
 
 /**
+ * Update CWMS Data Entry (Step 4)
+ */
+export const dbUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
+  const now = new Date().toISOString();
+  const submittedAt = cwmsData?.submittedAt || updatedWorker?.cwms?.submittedAt || now;
+  const enteredBy = cwmsData?.enteredBy || updatedWorker?.hr?.cwmsEnteredBy || '';
+  const tradeVal = cwmsData?.trade || updatedWorker?.hr?.trade || '';
+  const fabricSaved = await runFabricWriteWithRetry(`Update CWMS Data ${workerId}`, async (targetPool) => {
+    const request = new sql.Request(targetPool);
+    await request
+      .input('workerId', sql.VarChar(50), clipStr(workerId, 50))
+      .input('stage', sql.Int, Number(updatedWorker.stage) || 5)
+      .input('status', sql.VarChar(50), clipStr(updatedWorker.status || 'IN_PROGRESS', 50))
+      .input('trade', sql.VarChar(100), clipStr(tradeVal, 100))
+      .input('cwmsSite', sql.VarChar(20), clipStr(cwmsData.cwmsSite, 20))
+      .input('deptCode', sql.VarChar(30), clipStr(cwmsData.deptCode, 30))
+      .input('designationCode', sql.VarChar(30), clipStr(cwmsData.designationCode, 30))
+      .input('areaCode', sql.VarChar(30), clipStr(cwmsData.areaCode || '601', 30))
+      .input('categoryCode', sql.VarChar(30), clipStr(cwmsData.categoryCode, 30))
+      .input('divisionCode', sql.VarChar(30), clipStr(cwmsData.divisionCode, 30))
+      .input('cwmsEnteredBy', sql.VarChar(200), clipStr(enteredBy, 200))
+      .input('cwmsEnteredAt', sql.VarChar(50), clipStr(submittedAt, 50))
+      .input('updatedAt', sql.VarChar(50), now)
+      .query(`
+        UPDATE dbo.WorkerHRData
+        SET cwmsSite = @cwmsSite,
+            deptCode = @deptCode,
+            designationCode = @designationCode,
+            areaCode = @areaCode,
+            categoryCode = @categoryCode,
+            divisionCode = @divisionCode,
+            cwmsEnteredBy = @cwmsEnteredBy,
+            cwmsEnteredAt = @cwmsEnteredAt
+        WHERE workerId = @workerId;
+
+        UPDATE dbo.WorkersMaster
+        SET stage = @stage,
+            status = @status,
+            trade = COALESCE(NULLIF(@trade, ''), trade),
+            updatedAt = @updatedAt
+        WHERE id = @workerId;
+      `);
+    console.log(`[Microsoft Fabric] CWMS Data saved for ${workerId}`);
+  });
+
+  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: now }, !fabricSaved);
+  syncToPyBridge('update_cwms', { workerId, cwms: cwmsData, worker: updatedWorker });
+  return updatedWorker;
+};
+
+/**
  * Update IT Biometrics (Step 4)
  */
 export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
@@ -1471,7 +1553,7 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
       .input('cwmsSyncStatus', sql.VarChar(30), clipStr(itData.cwmsSyncStatus || (itData.cwmsRegistered ? 'SYNCED' : ''), 30))
       .input('cwmsSyncedAt', sql.VarChar(50), clipStr(itData.cwmsSyncedAt, 50))
       .input('cwmsLastMessage', sql.VarChar(500), clipStr(itData.cwmsLastMessage, 500))
-      .input('stage', sql.Int, Number(updatedWorker.stage) || 5)
+      .input('stage', sql.Int, Number(updatedWorker.stage) || 6)
       .input('status', sql.VarChar(50), clipStr(updatedWorker.status || 'IN_PROGRESS', 50))
       .input('fullName', sql.VarChar(200), clipStr(updatedWorker.hr?.fullName || 'Unnamed Candidate', 200))
       .input('contractorName', sql.VarChar(200), clipStr(updatedWorker.hr?.contractorName, 200))
@@ -1576,8 +1658,8 @@ export const dbUpdateCamp = async (workerId, campData, updatedWorker) => {
  */
 export const dbOverrideWorkerStage = async (workerId, newStage, newStatus = null) => {
   const now = new Date().toISOString();
-  const resolvedStatus = newStatus || (newStage === -1 ? 'FLAGGED' : (newStage === 6 ? 'COMPLETED' : 'IN_PROGRESS'));
-  const completedAt = newStage === 6 ? now : null;
+  const resolvedStatus = newStatus || (newStage === -1 ? 'FLAGGED' : (newStage === 7 ? 'COMPLETED' : 'IN_PROGRESS'));
+  const completedAt = newStage === 7 ? now : null;
 
   const fabricSaved = await runFabricWriteWithRetry(`Stage Override ${workerId}`, async (targetPool) => {
     const request = new sql.Request(targetPool);

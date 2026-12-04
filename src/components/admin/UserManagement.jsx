@@ -224,6 +224,8 @@ export const UserManagement = () => {
         return <span className="badge badge-warning" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Stethoscope size={12} /> {ROLE_LABELS[role]}</span>;
       case ROLES.SAFETY:
         return <span className="badge badge-purple" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><HardHat size={12} /> {ROLE_LABELS[role]}</span>;
+      case ROLES.CWMS:
+        return <span className="badge badge-info" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Building2 size={12} /> {ROLE_LABELS[role]}</span>;
       case ROLES.IT:
         return <span className="badge badge-info" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Fingerprint size={12} /> {ROLE_LABELS[role]}</span>;
       case ROLES.CAMP:

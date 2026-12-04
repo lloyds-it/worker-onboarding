@@ -1,4 +1,5 @@
 // Reporting and Analytics Service for Administrator and Department Leads
+import * as XLSX from 'xlsx';
 import { STAGES, CAMPS, PPE_ITEMS } from '../types/constants';
 import { formatTimestamp, formatDuration, isMedicalFitForNextStage } from './validationService';
 
@@ -60,6 +61,7 @@ export const getDepartmentStats = (workers) => {
   const hrCount = workers.filter(w => w.stage === STAGES.HR).length;
   const medicalCount = workers.filter(w => w.stage === STAGES.MEDICAL).length;
   const safetyCount = workers.filter(w => w.stage === STAGES.SAFETY).length;
+  const cwmsCount = workers.filter(w => w.stage === STAGES.CWMS).length;
   const itCount = workers.filter(w => w.stage === STAGES.IT).length;
   const campCount = workers.filter(w => w.stage === STAGES.CAMP).length;
   const completedCount = workers.filter(w => w.stage === STAGES.COMPLETED).length;
@@ -176,8 +178,8 @@ export const getDepartmentStats = (workers) => {
   // Timing Analytics: full onboarding average + stage-wise average time stayed in each respective stage
   const nowMs = Date.now();
   const fullDurations = [];
-  const stageSubmitted = { hr: [], medical: [], safety: [], it: [], camp: [] };
-  const stageActive = { hr: [], medical: [], safety: [], it: [], camp: [] };
+  const stageSubmitted = { hr: [], medical: [], safety: [], cwms: [], it: [], camp: [] };
+  const stageActive = { hr: [], medical: [], safety: [], cwms: [], it: [], camp: [] };
 
   const toMs = (iso) => {
     if (!iso) return null;
@@ -191,6 +193,7 @@ export const getDepartmentStats = (workers) => {
     const startMs = hrDoneMs || toMs(w.createdAt);
     const medMs = toMs(w.stageTimestamps?.medicalAt || w.medical?.examinedAt);
     const safetyMs = toMs(w.stageTimestamps?.safetyAt || w.safety?.inductedAt);
+    const cwmsMs = toMs(w.stageTimestamps?.cwmsAt || w.hr?.cwmsEnteredAt || w.cwms?.submittedAt);
     const itMs = toMs(w.stageTimestamps?.itAt || w.it?.enrolledAt);
     const campMs = toMs(w.stageTimestamps?.campAt || w.camp?.allocatedAt || w.completedAt);
     const endMs = toMs(w.completedAt);
@@ -226,8 +229,18 @@ export const getDepartmentStats = (workers) => {
       }
     }
 
-    // Step 4 (IT Biometrics): stayed from Safety induction until IT submission (or now if still in Stage 4)
-    const itEntryMs = safetyMs ?? medMs ?? startMs;
+    // Step 4 (CWMS Data): stayed from Safety induction until CWMS Data submission (or now if still in Stage 4)
+    const cwmsEntryMs = safetyMs ?? medMs ?? startMs;
+    if (cwmsEntryMs !== null) {
+      if (cwmsMs !== null && cwmsMs >= cwmsEntryMs) {
+        stageSubmitted.cwms.push(cwmsMs - cwmsEntryMs);
+      } else if (w.stage === STAGES.CWMS && nowMs >= cwmsEntryMs) {
+        stageActive.cwms.push(nowMs - cwmsEntryMs);
+      }
+    }
+
+    // Step 5 (IT Biometrics): stayed from CWMS Data submission until IT submission (or now if still in Stage 5)
+    const itEntryMs = cwmsMs ?? safetyMs ?? medMs ?? startMs;
     if (itEntryMs !== null) {
       if (itMs !== null && itMs >= itEntryMs) {
         stageSubmitted.it.push(itMs - itEntryMs);
@@ -236,7 +249,7 @@ export const getDepartmentStats = (workers) => {
       }
     }
 
-    // Step 5 (Camp Allocation): stayed from IT enrollment until Camp completion (or now if still in Stage 5)
+    // Step 6 (Camp Allocation): stayed from IT enrollment until Camp completion (or now if still in Stage 6)
     const campEntryMs = itMs ?? safetyMs ?? medMs ?? startMs;
     if (campEntryMs !== null) {
       if (campMs !== null && campMs >= campEntryMs) {
@@ -259,6 +272,7 @@ export const getDepartmentStats = (workers) => {
       hr: buildStageTiming('hr'),
       medical: buildStageTiming('medical'),
       safety: buildStageTiming('safety'),
+      cwms: buildStageTiming('cwms'),
       it: buildStageTiming('it'),
       camp: buildStageTiming('camp')
     }
@@ -278,7 +292,8 @@ export const getDepartmentStats = (workers) => {
     }
   });
 
-  // IT Breakdown
+  // CWMS Data & IT Breakdown
+  const cwmsDataEntered = workers.filter(w => Boolean(w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode)).length;
   const biometricsDone = workers.filter(w => w.it?.faceBiometricRegistered).length;
   const cwmsSynced = workers.filter(w => w.it?.cwmsRegistered).length;
   const idsGenerated = workers.filter(w => w.assignedWorkerId).length;
@@ -303,15 +318,16 @@ export const getDepartmentStats = (workers) => {
   const totalCampCapacity = Object.values(campOccupancy).reduce((sum, c) => sum + c.capacity, 0);
   const campUtilizationPct = totalCampCapacity ? ((totalCampOccupied / totalCampCapacity) * 100).toFixed(1) : '0.0';
 
-  // Bottleneck identification across active stages 1..5
+  // Bottleneck identification across active stages 1..6
   const activeStageBacklog = [
     { stage: STAGES.HR, label: 'Step 1: HR Intake', count: hrCount },
     { stage: STAGES.MEDICAL, label: 'Step 2: Medical Exam', count: medicalCount },
     { stage: STAGES.SAFETY, label: 'Step 3: EHS Safety', count: safetyCount },
-    { stage: STAGES.IT, label: 'Step 4: IT Biometrics', count: itCount },
-    { stage: STAGES.CAMP, label: 'Step 5: Camp Housing', count: campCount }
+    { stage: STAGES.CWMS, label: 'Step 4: CWMS Data', count: cwmsCount },
+    { stage: STAGES.IT, label: 'Step 5: IT Biometrics', count: itCount },
+    { stage: STAGES.CAMP, label: 'Step 6: Camp Housing', count: campCount }
   ];
-  const inProgressTotal = hrCount + medicalCount + safetyCount + itCount + campCount;
+  const inProgressTotal = hrCount + medicalCount + safetyCount + cwmsCount + itCount + campCount;
   const topBottleneck = activeStageBacklog.reduce((max, cur) => (cur.count > max.count ? cur : max), activeStageBacklog[0]);
   const bottleneck = {
     ...topBottleneck,
@@ -329,6 +345,7 @@ export const getDepartmentStats = (workers) => {
       hrCount,
       medicalCount,
       safetyCount,
+      cwmsCount,
       itCount,
       campCount,
       completedCount,
@@ -367,6 +384,10 @@ export const getDepartmentStats = (workers) => {
       totalPpeDispatched,
       avgPpePerWorker: safetyBriefed ? (totalPpeDispatched / safetyBriefed).toFixed(1) : '0.0',
       ppeTotals
+    },
+    cwms: {
+      cwmsDataEntered,
+      cwmsDataRatePct: total ? ((cwmsDataEntered / total) * 100).toFixed(1) : '0.0'
     },
     it: {
       biometricsDone,
@@ -418,19 +439,41 @@ export const exportWorkersToCSV = (workers) => {
     'Created At'
   ];
 
-  const rows = workers.map(w => [
+  const exportAoaToExcel = (headers, dataRows, sheetName, fileName) => {
+    const cleanRows = (dataRows || []).map(r =>
+      r.map(v => {
+        if (v === null || v === undefined) return '';
+        return v;
+      })
+    );
+    const aoa = [headers, ...cleanRows];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = headers.map((h, idx) => {
+      let maxLen = String(h || '').length;
+      for (let i = 0; i < Math.min(cleanRows.length, 300); i++) {
+        const len = String(cleanRows[i][idx] ?? '').length;
+        if (len > maxLen) maxLen = len;
+      }
+      return { wch: Math.min(Math.max(maxLen + 2, 10), 42) };
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, String(sheetName || 'Report').slice(0, 31));
+    XLSX.writeFile(wb, fileName);
+  };
+
+  const rawRows = workers.map(w => [
     w.id,
     w.assignedWorkerId || 'PENDING',
-    `"${w.hr?.tokenNumber || ''}"`,
-    `"${w.hr?.fullName || ''}"`,
-    `"${w.hr?.fatherHusbandName || ''}"`,
+    w.hr?.tokenNumber || '',
+    w.hr?.fullName || '',
+    w.hr?.fatherHusbandName || '',
     w.hr?.age || '',
     w.hr?.gender || '',
     w.hr?.mobileNumber || '',
-    `"${w.hr?.trade || ''}"`,
-    `"${w.hr?.contractorName || ''}"`,
-    `"${w.hr?.contractorCode || ''}"`,
-    `"${w.hr?.contractorLicense || ''}"`,
+    w.hr?.trade || '',
+    w.hr?.contractorName || '',
+    w.hr?.contractorCode || '',
+    w.hr?.contractorLicense || '',
     w.stage,
     w.status,
     w.medical?.bloodGroup || 'N/A',
@@ -440,34 +483,44 @@ export const exportWorkersToCSV = (workers) => {
     w.medical?.rbs || 'N/A',
     w.safety?.briefingDone ? 'YES' : 'NO',
     w.it?.faceBiometricRegistered ? 'YES' : 'NO',
-    `"${w.camp?.campName || 'N/A'}"`,
+    w.camp?.campName || 'N/A',
     w.camp?.blockNumber || 'N/A',
     w.camp?.roomNumber || 'N/A',
     w.camp?.bedNumber || 'N/A',
     w.camp?.gatePassActive ? 'ACTIVE' : 'INACTIVE',
-    `"${formatTimestamp(w.createdAt)}"`,
-    `"${w.completedAt ? formatTimestamp(w.completedAt) : 'In Progress'}"`,
-    `"${w.completedAt ? (formatDuration(w.createdAt, w.completedAt) || '—') : 'In Progress'}"`,
+    formatTimestamp(w.createdAt),
+    w.completedAt ? formatTimestamp(w.completedAt) : 'In Progress',
+    w.completedAt ? (formatDuration(w.createdAt, w.completedAt) || '—') : 'In Progress',
     w.createdAt
   ]);
 
-  const triggerCsvBlobDownload = (csvLines, fileName) => {
-    const bom = '\uFEFF';
-    const blob = new Blob([bom + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  triggerCsvBlobDownload(
-    [headers.join(','), ...rows.map(e => e.join(','))],
-    `Lloyd_Worker_Onboarding_Report_${new Date().toISOString().slice(0, 10)}.csv`
+  exportAoaToExcel(
+    headers,
+    rawRows,
+    'Master_Onboarding_Report',
+    `Lloyd_Worker_Onboarding_Report_${new Date().toISOString().slice(0, 10)}.xlsx`
   );
+};
+
+export const exportWorkersToExcel = exportWorkersToCSV;
+
+const exportExcelSheet = (headers, dataRows, sheetName, fileName) => {
+  const cleanRows = (dataRows || []).map(r =>
+    r.map(v => (v === null || v === undefined ? '' : v))
+  );
+  const aoa = [headers, ...cleanRows];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = headers.map((h, idx) => {
+    let maxLen = String(h || '').length;
+    for (let i = 0; i < Math.min(cleanRows.length, 300); i++) {
+      const len = String(cleanRows[i][idx] ?? '').length;
+      if (len > maxLen) maxLen = len;
+    }
+    return { wch: Math.min(Math.max(maxLen + 2, 10), 42) };
+  });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, String(sheetName || 'Report').slice(0, 31));
+  XLSX.writeFile(wb, fileName);
 };
 
 const csvEscape = (value) => {
@@ -644,6 +697,8 @@ export const getStageActivityDate = (worker, reportStage = 'ALL') => {
       return worker.medical?.examinedAt || worker.stageTimestamps?.medicalAt || worker.updatedAt || '';
     case 'SAFETY':
       return worker.safety?.inductedAt || worker.safety?.safetyDate || worker.stageTimestamps?.safetyAt || worker.updatedAt || '';
+    case 'CWMS':
+      return worker.cwms?.submittedAt || worker.hr?.cwmsEnteredAt || worker.stageTimestamps?.cwmsAt || worker.updatedAt || '';
     case 'IT':
       return worker.it?.enrolledAt || worker.it?.itDate || worker.stageTimestamps?.itAt || worker.updatedAt || '';
     case 'CAMP':
@@ -668,6 +723,12 @@ export const hasStageRecord = (worker, reportStage = 'ALL') => {
       return Boolean(
         worker.safety &&
         (worker.safety.briefingDone || worker.safety.safetyOfficerName || (worker.safety.ppeIssued && worker.safety.ppeIssued.length > 0))
+      );
+    case 'CWMS':
+      return Boolean(
+        worker.cwms?.submittedAt ||
+        worker.hr?.cwmsEnteredAt ||
+        (worker.hr?.cwmsSite && worker.hr?.deptCode)
       );
     case 'IT':
       return Boolean(
@@ -780,6 +841,13 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
       if (cwmsStatus === 'PENDING' && w.it?.cwmsRegistered) return false;
     }
 
+    if (reportStage === 'CWMS') {
+      if (cwmsSite !== 'ALL' && String(w.hr?.cwmsSite || '') !== String(cwmsSite)) return false;
+      if (cwmsStatus === 'SYNCED' && w.it?.cwmsSyncStatus !== 'SYNCED' && !w.it?.cwmsRegistered) return false;
+      if (cwmsStatus === 'FAILED' && w.it?.cwmsSyncStatus !== 'FAILED') return false;
+      if (cwmsStatus === 'PENDING' && (w.it?.cwmsSyncStatus === 'SYNCED' || w.it?.cwmsRegistered || w.it?.cwmsSyncStatus === 'FAILED')) return false;
+    }
+
     if (reportStage === 'EMPLOYEE_MASTER') {
       if (cwmsSite !== 'ALL' && String(w.hr?.cwmsSite || '') !== String(cwmsSite)) return false;
       if (cwmsStatus === 'SYNCED' && w.it?.cwmsSyncStatus !== 'SYNCED' && !w.it?.cwmsRegistered) return false;
@@ -818,29 +886,29 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
     rows = workers.map(w => [
       w.id,
       w.assignedWorkerId || 'PENDING',
-      csvEscape(w.hr?.tokenNumber),
-      csvEscape(w.hr?.fullName),
-      csvEscape(w.hr?.fatherHusbandName),
+      w.hr?.tokenNumber || '',
+      w.hr?.fullName || '',
+      w.hr?.fatherHusbandName || '',
       w.hr?.dob || '',
       w.hr?.age || '',
       w.hr?.gender || '',
       w.hr?.mobileNumber || '',
-      csvEscape(w.hr?.idProofType),
-      csvEscape(w.hr?.idProofRef),
-      csvEscape(w.hr?.contractorName),
-      csvEscape(w.hr?.contractorCode),
-      csvEscape(w.hr?.contractorLicense),
-      csvEscape(w.hr?.locationCode),
-      csvEscape(w.hr?.workingLocation || w.hr?.locationName),
-      csvEscape(w.hr?.trade),
-      csvEscape(w.hr?.activity),
-      csvEscape(w.hr?.address),
-      csvEscape(w.hr?.emergencyPerson),
-      csvEscape(w.hr?.emergencyRelationship),
+      w.hr?.idProofType || '',
+      w.hr?.idProofRef || '',
+      w.hr?.contractorName || '',
+      w.hr?.contractorCode || '',
+      w.hr?.contractorLicense || '',
+      w.hr?.locationCode || '',
+      w.hr?.workingLocation || w.hr?.locationName || '',
+      w.hr?.trade || '',
+      w.hr?.activity || '',
+      w.hr?.address || '',
+      w.hr?.emergencyPerson || '',
+      w.hr?.emergencyRelationship || '',
       w.hr?.emergencyMobile || '',
       String(w.hr?.photo || w.photo || '').trim() ? 'YES' : 'NO',
       w.stage,
-      csvEscape(formatTimestamp(getStageActivityDate(w, 'HR')))
+      formatTimestamp(getStageActivityDate(w, 'HR'))
     ]);
   } else if (reportStage === 'MEDICAL') {
     headers = [
@@ -854,31 +922,31 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
     rows = workers.map(w => [
       w.id,
       w.assignedWorkerId || 'PENDING',
-      csvEscape(w.hr?.fullName),
-      csvEscape(w.hr?.contractorName),
-      csvEscape(w.hr?.trade),
-      csvEscape(w.medical?.bloodGroup),
+      w.hr?.fullName || '',
+      w.hr?.contractorName || '',
+      w.hr?.trade || '',
+      w.medical?.bloodGroup || '',
       w.medical?.heightCm || '',
       w.medical?.weightKg || '',
       w.medical?.bmi || '',
-      csvEscape(w.medical?.bmiCategory),
+      w.medical?.bmiCategory || '',
       w.medical?.bpSystolic ? `${w.medical.bpSystolic}/${w.medical.bpDiastolic}` : '',
       w.medical?.spo2 || '',
       w.medical?.pulseRate || '',
       w.medical?.respirationRate || '',
       w.medical?.rbs || '',
-      csvEscape(w.medical?.alcoholTest),
-      csvEscape(w.medical?.visionTest),
-      csvEscape(w.medical?.hearingTest),
-      csvEscape(w.medical?.vertigoTest),
-      csvEscape(w.medical?.existingIllness),
-      csvEscape(w.medical?.fitnessStatus),
+      w.medical?.alcoholTest || '',
+      w.medical?.visionTest || '',
+      w.medical?.hearingTest || '',
+      w.medical?.vertigoTest || '',
+      w.medical?.existingIllness || '',
+      w.medical?.fitnessStatus || '',
       w.medical?.followUpDays || '',
       w.medical?.followUpDate || '',
       Array.isArray(w.medical?.history) ? w.medical.history.length : 0,
-      csvEscape(w.medical?.examinerName),
-      csvEscape(w.medical?.remarks),
-      csvEscape(formatTimestamp(getStageActivityDate(w, 'MEDICAL')))
+      w.medical?.examinerName || '',
+      w.medical?.remarks || '',
+      formatTimestamp(getStageActivityDate(w, 'MEDICAL'))
     ]);
   } else if (reportStage === 'SAFETY') {
     headers = [
@@ -890,17 +958,39 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
     rows = workers.map(w => [
       w.id,
       w.assignedWorkerId || 'PENDING',
-      csvEscape(w.hr?.fullName),
-      csvEscape(w.hr?.contractorName),
-      csvEscape(w.hr?.trade),
+      w.hr?.fullName || '',
+      w.hr?.contractorName || '',
+      w.hr?.trade || '',
       w.safety?.briefingDone ? 'YES' : 'NO',
       Array.isArray(w.safety?.topicsCovered) ? w.safety.topicsCovered.length : 0,
-      csvEscape((w.safety?.topicsCovered || []).join('; ')),
+      (w.safety?.topicsCovered || []).join('; '),
       Array.isArray(w.safety?.ppeIssued) ? w.safety.ppeIssued.length : 0,
-      csvEscape((w.safety?.ppeIssued || []).join('; ')),
-      csvEscape(w.safety?.ppeNotes),
-      csvEscape(w.safety?.safetyOfficerName),
-      csvEscape(w.safety?.safetyDate || formatTimestamp(getStageActivityDate(w, 'SAFETY')))
+      (w.safety?.ppeIssued || []).join('; '),
+      w.safety?.ppeNotes || '',
+      w.safety?.safetyOfficerName || '',
+      w.safety?.safetyDate || formatTimestamp(getStageActivityDate(w, 'SAFETY'))
+    ]);
+  } else if (reportStage === 'CWMS') {
+    headers = [
+      'System ID', 'Employee ID', 'Token Number', 'Worker Full Name', 'Contractor Agency',
+      'CWMS Site Code', 'Category Code', 'Department Code', 'Division Code', 'Designation Code',
+      'Area Code', 'CWMS Operator', 'CWMS Push Status', 'CWMS Saved At'
+    ];
+    rows = workers.map(w => [
+      w.id,
+      w.assignedWorkerId || 'PENDING',
+      w.hr?.tokenNumber || '',
+      w.hr?.fullName || '',
+      w.hr?.contractorName || '',
+      w.hr?.cwmsSite || '',
+      w.hr?.categoryCode || '',
+      w.hr?.deptCode || '',
+      w.hr?.divisionCode || '',
+      w.hr?.designationCode || '',
+      w.hr?.areaCode || '601',
+      w.hr?.cwmsEnteredBy || w.cwms?.enteredBy || '',
+      w.it?.cwmsSyncStatus || (w.it?.cwmsRegistered ? 'SYNCED' : 'PENDING'),
+      formatTimestamp(getStageActivityDate(w, 'CWMS'))
     ]);
   } else if (reportStage === 'IT') {
     headers = [
@@ -911,25 +1001,27 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
     rows = workers.map(w => [
       w.id,
       w.assignedWorkerId || 'PENDING',
-      csvEscape(w.hr?.fullName),
-      csvEscape(w.hr?.contractorName),
-      csvEscape(w.hr?.trade),
+      w.hr?.fullName || '',
+      w.hr?.contractorName || '',
+      w.hr?.trade || '',
       w.it?.faceBiometricRegistered ? 'YES' : 'NO',
       w.it?.cwmsRegistered ? 'YES' : 'NO',
       w.it?.campusMasterUploaded ? 'YES' : 'NO',
       w.it?.undertakingAccepted ? 'ACCEPTED' : 'PENDING',
-      csvEscape(w.it?.itAdminSignature),
-      csvEscape(w.it?.itDate || formatTimestamp(getStageActivityDate(w, 'IT')))
+      w.it?.itAdminSignature || '',
+      w.it?.itDate || formatTimestamp(getStageActivityDate(w, 'IT'))
     ]);
   } else if (reportStage === 'EMPLOYEE_MASTER') {
     headers = CWMS_EMPLOYEE_API_COLUMNS;
     rows = workers.map(w => {
       const apiRow = buildCwmsEmployeeMasterRow(w);
-      return CWMS_EMPLOYEE_API_COLUMNS.map(col => csvEscape(apiRow[col]));
+      return CWMS_EMPLOYEE_API_COLUMNS.map(col => apiRow[col] ?? '');
     });
-    triggerCsvBlobDownload(
-      [headers.join(','), ...rows.map(e => e.join(','))],
-      `Lloyd_Employee_Master_CWMS_API_Report_${new Date().toISOString().slice(0, 10)}.csv`
+    exportExcelSheet(
+      headers,
+      rows,
+      'Employee_Master_CWMS_API',
+      `Lloyd_Employee_Master_CWMS_API_Report_${new Date().toISOString().slice(0, 10)}.xlsx`
     );
     return;
   } else if (reportStage === 'CAMP') {
@@ -942,23 +1034,27 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
     rows = workers.map(w => [
       w.id,
       w.assignedWorkerId || 'PENDING',
-      csvEscape(w.hr?.fullName),
-      csvEscape(w.hr?.contractorName),
-      csvEscape(w.hr?.trade),
-      csvEscape(w.camp?.campName),
-      csvEscape(w.camp?.blockNumber),
-      csvEscape(w.camp?.roomNumber),
-      csvEscape(w.camp?.bedNumber),
-      csvEscape(w.camp?.contractorSupervisor),
+      w.hr?.fullName || '',
+      w.hr?.contractorName || '',
+      w.hr?.trade || '',
+      w.camp?.campName || '',
+      w.camp?.blockNumber || '',
+      w.camp?.roomNumber || '',
+      w.camp?.bedNumber || '',
+      w.camp?.contractorSupervisor || '',
       w.camp?.supervisorMobile || '',
       w.camp?.gatePassActive ? 'ACTIVE' : 'INACTIVE',
-      csvEscape(w.camp?.allocatedBy),
-      csvEscape(w.camp?.allocationDate || formatTimestamp(getStageActivityDate(w, 'CAMP')))
+      w.camp?.allocatedBy || '',
+      w.camp?.allocationDate || formatTimestamp(getStageActivityDate(w, 'CAMP'))
     ]);
   }
 
-  triggerCsvBlobDownload(
-    [headers.join(','), ...rows.map(e => e.join(','))],
-    `Lloyd_${reportStage}_Stage_Report_${new Date().toISOString().slice(0, 10)}.csv`
+  exportExcelSheet(
+    headers,
+    rows,
+    `${reportStage}_Stage_Report`,
+    `Lloyd_${reportStage}_Stage_Report_${new Date().toISOString().slice(0, 10)}.xlsx`
   );
 };
+
+export const exportStageReportToExcel = exportStageReportToCSV;

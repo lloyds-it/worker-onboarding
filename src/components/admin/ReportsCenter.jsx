@@ -60,13 +60,18 @@ const STAGE_REPORT_META = {
     subtitle: 'Safety briefing topics covered, PPE items dispatched, notes, and certifying Safety Officer records.',
     tableTitle: 'EHS Induction & PPE Dispatch Register'
   },
+  CWMS: {
+    title: 'CWMS Data Mapping Report (Step 4)',
+    subtitle: 'Site, category, department, division, designation codes, and operator audit records entered in Step 4 CWMS Data stage.',
+    tableTitle: 'CWMS Data Mapping Register'
+  },
   IT: {
-    title: 'IT Biometrics & System Sync Report (Step 4)',
+    title: 'IT Biometrics & System Sync Report (Step 5)',
     subtitle: 'Face biometric enrollment, CWMS & Campus Master sync, worker undertaking, and IT Admin verification records.',
     tableTitle: 'IT Biometric & CWMS Enrollment Register'
   },
   CAMP: {
-    title: 'Camp Housing & Gate Pass Report (Step 5)',
+    title: 'Camp Housing & Gate Pass Report (Step 6)',
     subtitle: 'Facility, block, room, bed allocations, contractor supervisor details, and Gate Pass activation records.',
     tableTitle: 'Camp Accommodation & Gate Pass Register'
   }
@@ -76,6 +81,7 @@ const getRoleDefaultReportStage = (role) => {
   if (role === ROLES.HR) return 'HR';
   if (role === ROLES.MEDICAL) return 'MEDICAL';
   if (role === ROLES.SAFETY) return 'SAFETY';
+  if (role === ROLES.CWMS) return 'CWMS';
   if (role === ROLES.IT) return 'IT';
   if (role === ROLES.CAMP) return 'CAMP';
   return 'ALL';
@@ -103,6 +109,7 @@ export const ReportsCenter = () => {
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
   const isAdmin = currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP;
   const isHR = currentRole === ROLES.HR;
+  const isCWMS = currentRole === ROLES.CWMS;
 
   const [reportStage, setReportStage] = useState(() => getRoleDefaultReportStage(currentRole));
   useEffect(() => {
@@ -133,7 +140,9 @@ export const ReportsCenter = () => {
 
   const activeStage = isAdmin
     ? reportStage
-    : (isHR && reportStage === 'EMPLOYEE_MASTER' ? 'EMPLOYEE_MASTER' : getRoleDefaultReportStage(currentRole));
+    : (isHR && reportStage === 'EMPLOYEE_MASTER'
+      ? 'EMPLOYEE_MASTER'
+      : (isCWMS && (reportStage === 'CWMS' || reportStage === 'EMPLOYEE_MASTER') ? reportStage : getRoleDefaultReportStage(currentRole)));
   const meta = STAGE_REPORT_META[activeStage] || STAGE_REPORT_META.ALL;
 
   const resetAllFilters = () => {
@@ -295,7 +304,7 @@ export const ReportsCenter = () => {
           >
             <Download size={16} />
             <span>
-              Export {activeStage === 'ALL' ? 'Master' : (activeStage === 'EMPLOYEE_MASTER' ? 'Employee Master' : activeStage)} CSV ({filtered.length})
+              Export {activeStage === 'ALL' ? 'Master' : (activeStage === 'EMPLOYEE_MASTER' ? 'Employee Master' : activeStage)} Excel ({filtered.length})
             </span>
           </button>
           <button
@@ -308,8 +317,8 @@ export const ReportsCenter = () => {
         </div>
       </div>
 
-      {/* Report Switcher (Admin/Leadership: All Reports; HR: HR Stage + Employee Master CWMS API) */}
-      {(isAdmin || isHR) && (
+      {/* Report Switcher (Admin/Leadership: All Reports; HR & CWMS: Stage + Employee Master CWMS API) */}
+      {(isAdmin || isHR || isCWMS) && (
         <div className="no-print" style={{
           display: 'flex',
           gap: '0.5rem',
@@ -326,8 +335,12 @@ export const ReportsCenter = () => {
             { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' },
             { id: 'MEDICAL', label: 'Medical Stage Report' },
             { id: 'SAFETY', label: 'EHS Safety Report' },
+            { id: 'CWMS', label: 'CWMS Data Report' },
             { id: 'IT', label: 'IT Biometrics Report' },
             { id: 'CAMP', label: 'Camp Housing Report' }
+          ] : isCWMS ? [
+            { id: 'CWMS', label: 'CWMS Data Report' },
+            { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' }
           ] : [
             { id: 'HR', label: 'HR Stage Report' },
             { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' }
@@ -609,8 +622,8 @@ export const ReportsCenter = () => {
             </>
           )}
 
-          {/* Employee Master (CWMS API) Specific Filters */}
-          {activeStage === 'EMPLOYEE_MASTER' && (
+          {/* CWMS Data & Employee Master (CWMS API) Specific Filters */}
+          {(activeStage === 'EMPLOYEE_MASTER' || activeStage === 'CWMS') && (
             <>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', minWidth: '185px' }}>
                 <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>CWMS SITE</label>
@@ -783,6 +796,17 @@ export const ReportsCenter = () => {
                   <th>PPE Notes</th>
                   <th>Safety Officer</th>
                   <th>Induction Date</th>
+                </tr>
+              )}
+              {activeStage === 'CWMS' && (
+                <tr>
+                  <th>Employee / Ref ID</th>
+                  <th>Worker Details</th>
+                  <th>CWMS Site</th>
+                  <th>Category &amp; Dept</th>
+                  <th>Division &amp; Designation</th>
+                  <th>CWMS Operator</th>
+                  <th>CWMS Entered At</th>
                 </tr>
               )}
               {activeStage === 'IT' && (
@@ -1013,6 +1037,39 @@ export const ReportsCenter = () => {
                       </td>
                       <td style={{ fontSize: '0.74rem' }}>
                         {w.safety?.safetyDate || formatTimestamp(getStageActivityDate(w, 'SAFETY'))}
+                      </td>
+                    </tr>
+                  );
+                }
+
+                if (activeStage === 'CWMS') {
+                  return (
+                    <tr key={w.id}>
+                      <td>
+                        <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || 'PENDING'}</div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.id}</div>
+                        {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.hr?.contractorName}</div>
+                      </td>
+                      <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
+                        {w.hr?.cwmsSite || '—'}
+                      </td>
+                      <td style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.76rem' }}>
+                        <div>Cat: {w.hr?.categoryCode || '—'}</div>
+                        <div>Dept: {w.hr?.deptCode || '—'}</div>
+                      </td>
+                      <td style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.76rem' }}>
+                        <div>Div: {w.hr?.divisionCode || '—'}</div>
+                        <div>Desig: {w.hr?.designationCode || '—'}</div>
+                      </td>
+                      <td style={{ fontSize: '0.76rem', fontWeight: 600 }}>
+                        {w.hr?.cwmsEnteredBy || w.cwms?.enteredBy || '—'}
+                      </td>
+                      <td style={{ fontSize: '0.74rem' }}>
+                        {formatTimestamp(getStageActivityDate(w, 'CWMS'))}
                       </td>
                     </tr>
                   );

@@ -72,8 +72,9 @@ export const AdminOverrideModal = ({ worker, onClose }) => {
                 <option value={STAGES.HR}>Step 1: HR Profile Registration</option>
                 <option value={STAGES.MEDICAL}>Step 2: Medical Examination</option>
                 <option value={STAGES.SAFETY}>Step 3: EHS Safety Induction</option>
-                <option value={STAGES.IT}>Step 4: IT Biometrics & ID</option>
-                <option value={STAGES.CAMP}>Step 5: Camp Accommodation</option>
+                <option value={STAGES.CWMS}>Step 4: CWMS Data Entry</option>
+                <option value={STAGES.IT}>Step 5: IT Biometrics &amp; ID</option>
+                <option value={STAGES.CAMP}>Step 6: Camp Accommodation</option>
                 <option value={STAGES.COMPLETED}>Stage Completed & Gate Pass Active</option>
                 <option value={STAGES.FLAGGED}>Medical Flagged / Unfit (Halt)</option>
               </SearchableSelect>

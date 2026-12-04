@@ -77,6 +77,29 @@ export const formatDuration = (startIso, endIso) => {
 export const normalizeGovId = (value) =>
   String(value || '').replace(/[\s-]+/g, '').trim().toUpperCase();
 
+export const validateCwmsDataStep = (data) => {
+  const errors = {};
+  if (!String(data?.cwmsSite || '').trim()) {
+    errors.cwmsSite = 'CWMS Site Code is mandatory.';
+  }
+  if (!String(data?.categoryCode || '').trim()) {
+    errors.categoryCode = 'CWMS Category Code is mandatory.';
+  }
+  if (!String(data?.deptCode || '').trim()) {
+    errors.deptCode = 'CWMS Department Code is mandatory.';
+  }
+  if (!String(data?.divisionCode || '').trim()) {
+    errors.divisionCode = 'CWMS Division Code is mandatory.';
+  }
+  if (!String(data?.designationCode || '').trim()) {
+    errors.designationCode = 'CWMS Designation Code is mandatory.';
+  }
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors
+  };
+};
+
 export const validateHRStep = (data, { existingWorkers = [], currentWorkerId = null, requireCwms = false } = {}) => {
   const errors = {};
 
@@ -106,11 +129,6 @@ export const validateHRStep = (data, { existingWorkers = [], currentWorkerId = n
     if (duplicateGov) {
       errors.idProofRef = `Duplicate ID: ${duplicateGov.hr?.idProofType || 'Govt ID'} already registered to ${duplicateGov.hr?.fullName || 'another worker'} (${duplicateGov.assignedWorkerId || duplicateGov.id}).`;
     }
-  }
-
-  // Mandatory Portrait Photo validation (prevents blank photo boxes on Gate Pass / Induction Report)
-  if (!String(data?.photo || '').trim()) {
-    errors.photo = 'Worker portrait photograph is mandatory for induction certificate & Gate Pass ID Card.';
   }
 
   if (requireCwms) {
@@ -278,10 +296,8 @@ export const getWorkerMissingDetails = (worker) => {
   const hrMissing = [];
   if (!worker.hr?.fullName?.trim()) hrMissing.push('Full candidate name');
   if (!worker.hr?.idProofRef?.trim()) hrMissing.push('Valid Aadhaar / Govt ID reference');
-  if (!String(worker.hr?.photo || worker.photo || '').trim()) hrMissing.push('Worker portrait photograph');
   if (!worker.hr?.mobileNumber?.trim()) hrMissing.push('Contact mobile number');
   if (!worker.hr?.contractorName?.trim()) hrMissing.push('Contractor agency name');
-  if (!worker.hr?.trade && !worker.hr?.designationCode) hrMissing.push('CWMS Designation / Trade');
 
   if (hrMissing.length > 0) {
     missingSteps.push({
@@ -347,7 +363,31 @@ export const getWorkerMissingDetails = (worker) => {
     });
   }
 
-  // Step 4: IT Biometrics
+  // Step 4: CWMS Data Entry
+  const cwmsMissing = [];
+  if (!worker.hr?.cwmsSite) cwmsMissing.push('CWMS Site Code');
+  if (!worker.hr?.categoryCode) cwmsMissing.push('Category Code');
+  if (!worker.hr?.deptCode) cwmsMissing.push('Department Code');
+  if (!worker.hr?.divisionCode) cwmsMissing.push('Division Code');
+  if (!worker.hr?.designationCode) cwmsMissing.push('Designation Code');
+
+  if (cwmsMissing.length > 0) {
+    missingSteps.push({
+      step: 4,
+      title: 'Step 4: CWMS Data Entry',
+      dept: 'CWMS Data Operations',
+      items: cwmsMissing
+    });
+  } else {
+    completedSteps.push({
+      step: 4,
+      title: 'Step 4: CWMS Data Entry',
+      dept: 'CWMS Data Operations',
+      completedBy: worker.hr?.cwmsEnteredBy || worker.cwms?.enteredBy || 'CWMS Data Team'
+    });
+  }
+
+  // Step 5: IT Biometrics
   const itMissing = [];
   if (!worker.assignedWorkerId && !worker.it?.workerIdGenerated && !worker.it?.faceBiometricRegistered) {
     itMissing.push('IT biometric registration and ID issuance');
@@ -355,21 +395,21 @@ export const getWorkerMissingDetails = (worker) => {
 
   if (itMissing.length > 0) {
     missingSteps.push({
-      step: 4,
-      title: 'Step 4: IT Biometric Master Enrollment',
+      step: 5,
+      title: 'Step 5: IT Biometric Master Enrollment',
       dept: 'Information Technology',
       items: itMissing
     });
   } else {
     completedSteps.push({
-      step: 4,
-      title: 'Step 4: IT Biometric Master Enrollment',
+      step: 5,
+      title: 'Step 5: IT Biometric Master Enrollment',
       dept: 'Information Technology',
       completedBy: worker.it?.itAdminSignature || worker.it?.itOfficer || 'IT Specialist'
     });
   }
 
-  // Step 5: Camp Housing
+  // Step 6: Camp Housing
   const campMissing = [];
   if (!worker.camp?.campName?.trim() && !worker.camp?.roomNumber?.trim()) {
     campMissing.push('Camp accommodation allocation');
@@ -377,15 +417,15 @@ export const getWorkerMissingDetails = (worker) => {
 
   if (campMissing.length > 0) {
     missingSteps.push({
-      step: 5,
-      title: 'Step 5: Camp Living Quarters & Gate Pass Activation',
+      step: 6,
+      title: 'Step 6: Camp Living Quarters & Gate Pass Activation',
       dept: 'Camp Administration',
       items: campMissing
     });
   } else {
     completedSteps.push({
-      step: 5,
-      title: 'Step 5: Camp Living Quarters & Gate Pass Activation',
+      step: 6,
+      title: 'Step 6: Camp Living Quarters & Gate Pass Activation',
       dept: 'Camp Administration',
       completedBy: worker.camp?.allocatedBy || worker.camp?.contractorSupervisor || 'Camp Supervisor'
     });
