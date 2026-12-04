@@ -582,22 +582,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
           />
         </div>
 
-        {/* Specific Activity (Printed on Gate Pass ID Card) */}
-        <div className="form-group">
-          <label htmlFor="worker-activity">
-            Activity / Task Nature
-          </label>
-          <input
-            id="worker-activity"
-            type="text"
-            className="form-input"
-            placeholder="e.g. Welding & Structural Fabrication"
-            value={formData.activity}
-            onChange={(e) => handleChange('activity', e.target.value)}
-            disabled={isReadOnly}
-          />
-        </div>
-
         {/* Worker Residential Address (Printed on Back of Gate Pass ID Card) */}
         <div className="form-group" style={{ gridColumn: '1 / -1' }}>
           <label htmlFor="worker-address">
