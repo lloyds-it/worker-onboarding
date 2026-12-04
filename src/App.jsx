@@ -19,6 +19,8 @@ const AuditLogViewer = lazy(() => import('./components/admin/AuditLogViewer').th
 const PrintableInductionDoc = lazy(() => import('./components/induction/PrintableInductionDoc').then(m => ({ default: m.PrintableInductionDoc })));
 const DedicatedStageProcessPage = lazy(() => import('./components/stages/DedicatedStageProcessPage').then(m => ({ default: m.DedicatedStageProcessPage })));
 const DedicatedRegistrationPage = lazy(() => import('./components/stages/DedicatedRegistrationPage').then(m => ({ default: m.DedicatedRegistrationPage })));
+const ContractorPortalPage = lazy(() => import('./components/stages/ContractorPortalPage').then(m => ({ default: m.ContractorPortalPage })));
+const ContractorReviewPage = lazy(() => import('./components/stages/ContractorReviewPage').then(m => ({ default: m.ContractorReviewPage })));
 const AdminOverrideModal = lazy(() => import('./components/admin/AdminOverrideModal').then(m => ({ default: m.AdminOverrideModal })));
 const UserManagement = lazy(() => import('./components/admin/UserManagement').then(m => ({ default: m.UserManagement })));
 const TemporaryGatePassIdCard = lazy(() => import('./components/induction/TemporaryGatePassIdCard').then(m => ({ default: m.default || m.TemporaryGatePassIdCard })));
@@ -107,6 +109,8 @@ const ViewSuspenseFallback = () => (
 const VIEW_TO_HASH = {
   admin_dashboard: 'admin',
   leadership_kpi: 'leadership',
+  contractor_portal: 'contractor',
+  hr_review: 'hr-review',
   pipeline: 'pipeline',
   register_worker: 'register',
   process_worker: 'process',
@@ -122,6 +126,8 @@ const VIEW_TO_HASH = {
 const HASH_TO_VIEW = {
   admin: 'admin_dashboard',
   leadership: 'leadership_kpi',
+  contractor: 'contractor_portal',
+  'hr-review': 'hr_review',
   pipeline: 'pipeline',
   register: 'register_worker',
   process: 'process_worker',
@@ -187,24 +193,47 @@ const AppContent = () => {
       if (!rawHash) {
         const defaultView = currentRole === ROLES.ADMIN
           ? 'admin_dashboard'
-          : (currentRole === ROLES.LEADERSHIP ? 'leadership_kpi' : 'pipeline');
+          : (currentRole === ROLES.LEADERSHIP
+            ? 'leadership_kpi'
+            : (currentRole === ROLES.CONTRACTOR ? 'contractor_portal' : 'pipeline'));
         setActiveView(defaultView);
         return;
       }
 
       const [route, param] = rawHash.split('/');
 
-      // Strict KPI-Only Guard for Executive Leadership (Directors / Presidents)
-      if (currentRole === ROLES.LEADERSHIP) {
-        if (route !== 'leadership') {
-          window.location.hash = '#leadership';
+      // Contractor Portal Guard
+      if (currentRole === ROLES.CONTRACTOR) {
+        if (route !== 'contractor') {
+          window.location.hash = '#contractor';
         }
-        setActiveView('leadership_kpi');
+        setActiveView('contractor_portal');
+        return;
+      }
+
+      // Executive Leadership Guard (KPI Overview, Reports & Audit Log)
+      if (currentRole === ROLES.LEADERSHIP) {
+        if (!['leadership', 'reports', 'audit'].includes(route)) {
+          window.location.hash = '#leadership';
+          setActiveView('leadership_kpi');
+          return;
+        }
+        setActiveView(HASH_TO_VIEW[route] || 'leadership_kpi');
         return;
       }
 
       // Role-Based Access Control Route Guards
-      if (['admin', 'audit', 'users', 'contractors'].includes(route) && currentRole !== ROLES.ADMIN) {
+      if (['admin', 'users', 'contractors'].includes(route) && currentRole !== ROLES.ADMIN) {
+        window.location.hash = '#pipeline';
+        setActiveView('pipeline');
+        return;
+      }
+      if (route === 'audit' && currentRole !== ROLES.ADMIN && currentRole !== ROLES.LEADERSHIP) {
+        window.location.hash = '#pipeline';
+        setActiveView('pipeline');
+        return;
+      }
+      if (route === 'hr-review' && currentRole !== ROLES.ADMIN && currentRole !== ROLES.HR) {
         window.location.hash = '#pipeline';
         setActiveView('pipeline');
         return;
@@ -257,10 +286,17 @@ const AppContent = () => {
       if (!window.location.hash) setActiveView('admin_dashboard');
       setSelectedStageFilter('ALL');
     } else if (currentRole === ROLES.LEADERSHIP) {
-      if (!window.location.hash || window.location.hash !== '#leadership') {
+      const currentHash = window.location.hash.replace(/^#\/?/, '');
+      if (!['leadership', 'reports', 'audit'].includes(currentHash)) {
         window.location.hash = '#leadership';
+        setActiveView('leadership_kpi');
       }
-      setActiveView('leadership_kpi');
+      setSelectedStageFilter('ALL');
+    } else if (currentRole === ROLES.CONTRACTOR) {
+      if (!window.location.hash || window.location.hash !== '#contractor') {
+        window.location.hash = '#contractor';
+      }
+      setActiveView('contractor_portal');
       setSelectedStageFilter('ALL');
     } else if (currentRole === ROLES.HR) {
       if (!window.location.hash) setActiveView('pipeline');
@@ -341,6 +377,7 @@ const AppContent = () => {
   const getPageTitle = () => {
     if (currentRole === ROLES.ADMIN) return 'Executive Workforce Pipeline & Control Center';
     if (currentRole === ROLES.LEADERSHIP) return 'Leadership KPI Overview';
+    if (currentRole === ROLES.CONTRACTOR) return 'Contractor Worker Submission Portal';
     if (currentRole === ROLES.HR) return 'HR Candidate Registration & Intake (Step 1)';
     if (currentRole === ROLES.MEDICAL) return 'Medical Screening & Fitness Verification Queue (Step 2)';
     if (currentRole === ROLES.SAFETY) return 'EHS Safety Briefing & PPE Kit Issuance (Step 3)';
@@ -405,6 +442,16 @@ const AppContent = () => {
                 <DedicatedRegistrationPage
                   onBack={() => navigate('pipeline')}
                 />
+              )}
+
+              {/* VIEW 2A: CONTRACTOR SUBMISSION PORTAL */}
+              {activeView === 'contractor_portal' && (currentRole === ROLES.CONTRACTOR || currentRole === ROLES.ADMIN) && (
+                <ContractorPortalPage />
+              )}
+
+              {/* VIEW 2B: HR REVIEW OF CONTRACTOR SUBMISSIONS */}
+              {activeView === 'hr_review' && (currentRole === ROLES.HR || currentRole === ROLES.ADMIN) && (
+                <ContractorReviewPage onBack={() => navigate('pipeline')} />
               )}
 
               {/* VIEW 3: MAIN WORKER PIPELINE TABLE */}
@@ -485,8 +532,8 @@ const AppContent = () => {
                 <ReportsCenter />
               )}
 
-              {/* VIEW 7: AUDIT LOG VIEWER (Admin Only) */}
-              {activeView === 'audit_log' && currentRole === ROLES.ADMIN && (
+              {/* VIEW 7: AUDIT LOG VIEWER (Admin & Leadership) */}
+              {activeView === 'audit_log' && (currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP) && (
                 <AuditLogViewer />
               )}
 

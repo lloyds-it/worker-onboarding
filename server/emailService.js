@@ -74,6 +74,11 @@ const createTransporter = () => {
 };
 
 const STAGE_EMAIL_META = {
+  CONTRACTOR_TO_HR_REVIEW: {
+    completedLabel: 'Contractor Candidate Submission',
+    nextLabel: 'HR Review & Verification Required (Step 1)',
+    actionSummary: 'A contractor agency has submitted candidate details for HR review. Please review, edit if required, and accept to route to Medical Screening.'
+  },
   STEP_1_TO_MEDICAL: {
     completedLabel: 'Step 1: HR Registration',
     nextLabel: 'Step 2: Medical Fitness Examination',
@@ -254,7 +259,7 @@ export const notifyNextStageUsers = async ({
 }) => {
   const roles = Array.isArray(nextRoles) ? nextRoles : [nextRoles];
   const recipients = accounts
-    .filter(acc => acc && acc.status !== 'INACTIVE' && roles.includes(acc.role) && acc.email)
+    .filter(acc => acc && acc.status !== 'INACTIVE' && acc.receiveEmails !== false && roles.includes(acc.role) && acc.email)
     .map(acc => acc.email.toLowerCase());
 
   const { subject, text, html } = buildEmailContent({

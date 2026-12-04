@@ -1,12 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Fingerprint, CheckCircle2, ShieldCheck, UserCheck } from 'lucide-react';
+import { Fingerprint, CheckCircle2, ShieldCheck, UserCheck, UploadCloud, RefreshCw, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
+import { ROLES } from '../../types/constants';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 
 export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
-  const { currentUser } = useAuth();
-  const { updateWorkerPhoto } = useWorkers();
+  const { currentUser, currentRole } = useAuth();
+  const { updateWorkerPhoto, pushWorkerToCwms } = useWorkers();
+  const isITRole = currentRole === ROLES.IT;
   const loggedInIT = currentUser?.name
     ? `${currentUser.name}${currentUser.designation ? ` (${currentUser.designation})` : ''}`
     : '';
@@ -27,6 +29,8 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   );
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isPushingCwms, setIsPushingCwms] = useState(false);
+  const [cwmsFeedback, setCwmsFeedback] = useState(null);
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
 
@@ -35,7 +39,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
     if (serialized === lastInitialJsonRef.current) return;
     lastInitialJsonRef.current = serialized;
     if (isDirtyRef.current) return;
-    if (initialData && (initialData.itAdminSignature || initialData.itDate)) {
+    if (initialData && (initialData.itAdminSignature || initialData.itDate || initialData.cwmsSyncStatus)) {
       setFaceBiometricRegistered(Boolean(initialData.faceBiometricRegistered));
       setCwmsRegistered(Boolean(initialData.cwmsRegistered));
       setCampusMasterUploaded(Boolean(initialData.campusMasterUploaded));
@@ -49,6 +53,37 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
       setItAdminSignature(prev => prev || loggedInIT);
     }
   }, [loggedInIT, initialData]);
+
+  const handlePushCwms = async () => {
+    if (!worker?.id || isPushingCwms || !isITRole) return;
+    setIsPushingCwms(true);
+    setCwmsFeedback(null);
+    try {
+      const res = await pushWorkerToCwms(worker.id);
+      if (res?.ok) {
+        setCwmsRegistered(true);
+        const empCode = res.cwmsResult?.result?.emp_code || res.cwmsResult?.emp_code || worker.assignedWorkerId || '';
+        setCwmsFeedback({
+          type: 'success',
+          status: res.apiStatus || 200,
+          text: res.message || 'Employee Record Saved.',
+          empCode,
+          rawJson: res.cwmsResult || { status: res.apiStatus || 200, message: res.message || 'Employee Record Saved.' },
+          timestamp: new Date().toLocaleTimeString('en-IN')
+        });
+      } else {
+        setCwmsFeedback({
+          type: 'error',
+          status: res?.apiStatus || 500,
+          text: res?.error || 'CWMS API push failed.',
+          rawJson: res?.cwmsResult || { status: res?.apiStatus || 500, error: res?.error || 'CWMS API push failed.' },
+          timestamp: new Date().toLocaleTimeString('en-IN')
+        });
+      }
+    } finally {
+      setIsPushingCwms(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -193,19 +228,101 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
             </div>
           </div>
 
-          {/* CWMS Registration */}
+          {/* CWMS Registration & IT-Only Master API Push */}
           <div style={{
             backgroundColor: 'var(--bg-surface)',
             border: '1px solid var(--border-medium)',
             borderRadius: 'var(--radius-sm)',
             padding: '1rem'
           }}>
-            <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-              CWMS Master Sync
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                CWMS Master Sync
+              </div>
+              {(worker?.it?.cwmsSyncStatus === 'SYNCED' || cwmsRegistered) ? (
+                <span className="badge badge-success" style={{ fontSize: '0.68rem' }}>CWMS Synced</span>
+              ) : worker?.it?.cwmsSyncStatus === 'FAILED' ? (
+                <span className="badge badge-danger" style={{ fontSize: '0.68rem' }}>Push Failed</span>
+              ) : (
+                <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>Pending Push</span>
+              )}
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-              Contract Worker Management System central DB sync.
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginBottom: '0.65rem' }}>
+              Site: <strong>{worker?.hr?.cwmsSite || '—'}</strong> • Dept: <strong>{worker?.hr?.deptCode || '—'}</strong> • Cat: <strong>{worker?.hr?.categoryCode || '—'}</strong> • Div: <strong>{worker?.hr?.divisionCode || '—'}</strong> • Desig: <strong>{worker?.hr?.designationCode || '—'}</strong> • Area: <strong>{worker?.hr?.areaCode || '601'}</strong>
             </div>
+
+            {isITRole && (
+              <div style={{ marginBottom: '0.75rem' }}>
+                <button
+                  id="btn-push-cwms-step4"
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '0.45rem 1.1rem', fontSize: '0.8rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                  disabled={isPushingCwms}
+                  onClick={handlePushCwms}
+                >
+                  {isPushingCwms ? <RefreshCw size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={14} />}
+                  <span>
+                    {isPushingCwms ? 'Pushing...' : 'Push'}
+                  </span>
+                </button>
+                {(cwmsFeedback || worker?.it?.cwmsLastMessage) && (() => {
+                  const isErr = cwmsFeedback
+                    ? cwmsFeedback.type === 'error'
+                    : worker?.it?.cwmsSyncStatus === 'FAILED';
+                  const displayMsg = cwmsFeedback?.text || worker?.it?.cwmsLastMessage;
+                  const statusLabel = cwmsFeedback?.status ? `API Status ${cwmsFeedback.status}` : (isErr ? 'Error' : 'Success');
+                  const syncedEmpCode = cwmsFeedback?.empCode || (isErr ? '' : worker?.assignedWorkerId);
+                  return (
+                    <div
+                      id="cwms-api-response-banner"
+                      style={{
+                        marginTop: '0.65rem',
+                        padding: '0.65rem 0.8rem',
+                        borderRadius: 'var(--radius-sm)',
+                        border: `1px solid ${isErr ? 'var(--danger-border)' : 'var(--success-border)'}`,
+                        backgroundColor: isErr ? 'var(--danger-bg)' : 'var(--success-bg)',
+                        color: isErr ? 'var(--danger-text)' : 'var(--success-text)',
+                        fontSize: '0.76rem',
+                        lineHeight: 1.4
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', fontWeight: 800, marginBottom: '0.2rem' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                          {isErr ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
+                          <span>{isErr ? `API Error (${statusLabel})` : `API Success (${statusLabel})`}</span>
+                        </span>
+                        {cwmsFeedback?.timestamp && (
+                          <span style={{ fontSize: '0.68rem', opacity: 0.8 }}>{cwmsFeedback.timestamp}</span>
+                        )}
+                      </div>
+                      <div style={{ fontWeight: 600 }}>{displayMsg}</div>
+                      {!isErr && syncedEmpCode && (
+                        <div style={{ fontSize: '0.7rem', marginTop: '0.15rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
+                          Emp Code: {syncedEmpCode}
+                        </div>
+                      )}
+                      {cwmsFeedback?.rawJson && (
+                        <pre style={{
+                          marginTop: '0.45rem',
+                          marginBottom: 0,
+                          padding: '0.45rem 0.6rem',
+                          borderRadius: '4px',
+                          backgroundColor: 'rgba(15, 23, 42, 0.06)',
+                          fontSize: '0.7rem',
+                          fontFamily: 'var(--font-family-mono)',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word'
+                        }}>
+                          {JSON.stringify(cwmsFeedback.rawJson, null, 2)}
+                        </pre>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
               <input
                 type="checkbox"
@@ -216,7 +333,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
                 }}
                 disabled={isReadOnly}
               />
-              <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>Synchronized with CWMS Database</span>
+              <span style={{ fontWeight: 600, fontSize: '0.82rem' }}>Synchronized with CWMS Database</span>
             </label>
           </div>
         </div>

@@ -256,6 +256,22 @@ export const apiToggleUserStatus = async (userId, status) => {
 };
 
 /**
+ * Toggle email receiving status for a staff user (Authorized Admin)
+ */
+export const apiToggleReceiveEmails = async (userId, receiveEmails) => {
+  try {
+    const res = await fetch(`${API_BASE}/auth/users/${encodeURIComponent(userId)}/receive-emails`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ receiveEmails })
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: 'Unable to connect to server to update email notification preference.' };
+  }
+};
+
+/**
  * Admin: Send password reset link to a staff user's email
  */
 export const apiSendAdminResetLink = async (userId) => {
@@ -546,6 +562,33 @@ export const apiUpdateIT = async (workerId, itData, updatedWorker) => {
   } catch (err) {
     if (err?.name === 'AbortError' || err instanceof TypeError) {
       throw new Error('Server connection timed out or unreachable while saving IT biometrics. Please retry.');
+    }
+    throw err;
+  }
+};
+
+/**
+ * Push Worker Employee Master to CWMS AtTrackPlusAPI (Strictly IT Login)
+ */
+export const apiPushWorkerToCwms = async (workerId) => {
+  try {
+    const res = await fetch(`${API_BASE}/workers/${encodeURIComponent(workerId)}/push-cwms`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      signal: AbortSignal.timeout(25000)
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success === false) {
+      const err = new Error(json.error || `CWMS push failed (HTTP ${res.status})`);
+      err.workerData = json.data || null;
+      err.apiStatus = json.apiStatus || res.status;
+      err.cwmsResult = json.cwmsResult || null;
+      throw err;
+    }
+    return json;
+  } catch (err) {
+    if (err?.name === 'AbortError' || err instanceof TypeError) {
+      throw new Error('Request to local/CWMS API server timed out or failed to connect.');
     }
     throw err;
   }

@@ -61,6 +61,7 @@ import {
   getSmtpStatus,
   sendTestEmail
 } from './emailService.js';
+import { pushWorkerToCwms } from './cwmsService.js';
 
 dotenv.config();
 
@@ -154,7 +155,8 @@ const loginAttempts = new Map();
 // Default Account Seed Configurations (Passwords hashed with bcrypt)
 const DEFAULT_ACCOUNT_PASSWORDS = {
   'USR-ADMIN-01': process.env.ADMIN_PASSWORD || 'Lloyds@2026#',
-  'USR-LEAD-01': process.env.LEADERSHIP_PASSWORD || 'Lloyds@2026#'
+  'USR-LEAD-01': process.env.LEADERSHIP_PASSWORD || 'Lloyds@2026#',
+  'USR-CONT-01': process.env.CONTRACTOR_PASSWORD || 'Lloyds@2026#'
 };
 
 const SYSTEM_ACCOUNTS = [
@@ -166,7 +168,8 @@ const SYSTEM_ACCOUNTS = [
     passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-ADMIN-01'], 10),
     role: 'ADMIN',
     designation: 'Site Administrator & Chief Director',
-    department: 'Site Administration & Master Control'
+    department: 'Site Administration & Master Control',
+    receiveEmails: true
   },
   {
     id: 'USR-LEAD-01',
@@ -176,7 +179,19 @@ const SYSTEM_ACCOUNTS = [
     passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-LEAD-01'], 10),
     role: 'LEADERSHIP',
     designation: 'Leadership',
-    department: 'Leadership'
+    department: 'Leadership',
+    receiveEmails: true
+  },
+  {
+    id: 'USR-CONT-01',
+    name: 'Contractor Portal',
+    email: (process.env.CONTRACTOR_EMAIL || 'contractor@lloyds.in').toLowerCase(),
+    aliases: ['contractor', 'contractor@lloyds.in', 'agency', 'vendor'],
+    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-CONT-01'], 10),
+    role: 'CONTRACTOR',
+    designation: 'Contractor Agency Representative',
+    department: 'Contractor Agency Intake',
+    receiveEmails: true
   }
 ];
 
@@ -329,6 +344,14 @@ const DEFAULT_USER_MASTER_CONFIG = {
       canViewAllStages: false,
       canExportReports: false,
       canManageMasters: false
+    },
+    CONTRACTOR: {
+      label: 'Contractor Agency Portal',
+      department: 'Contractor Agency Intake',
+      defaultDesignation: 'Contractor Agency Representative',
+      canViewAllStages: false,
+      canExportReports: false,
+      canManageMasters: false
     }
   }
 };
@@ -377,6 +400,7 @@ const syncAccountsWithStore = () => {
       if (store[acc.id].department) acc.department = store[acc.id].department;
       if (store[acc.id].locationCode !== undefined) acc.locationCode = store[acc.id].locationCode;
       if (store[acc.id].permissions !== undefined) acc.permissions = store[acc.id].permissions;
+      if (store[acc.id].receiveEmails !== undefined) acc.receiveEmails = store[acc.id].receiveEmails !== false;
     }
   });
 
@@ -397,6 +421,7 @@ const syncAccountsWithStore = () => {
           locationCode: customUser.locationCode || 'ALL',
           permissions: customUser.permissions || null,
           signature: customUser.signature || (store[customUser.id]?.signature || null),
+          receiveEmails: customUser.receiveEmails !== false && store[customUser.id]?.receiveEmails !== false,
           status: customUser.status || 'ACTIVE'
         });
       } else {
@@ -409,6 +434,8 @@ const syncAccountsWithStore = () => {
         SYSTEM_ACCOUNTS[idx].permissions = customUser.permissions || null;
         if (customUser.aliases) SYSTEM_ACCOUNTS[idx].aliases = customUser.aliases;
         SYSTEM_ACCOUNTS[idx].status = customUser.status || 'ACTIVE';
+        if (customUser.receiveEmails !== undefined) SYSTEM_ACCOUNTS[idx].receiveEmails = customUser.receiveEmails !== false;
+        if (store[customUser.id]?.receiveEmails !== undefined) SYSTEM_ACCOUNTS[idx].receiveEmails = store[customUser.id].receiveEmails !== false;
         if (customUser.passwordHash) SYSTEM_ACCOUNTS[idx].passwordHash = customUser.passwordHash;
       }
     });
@@ -530,6 +557,7 @@ app.post('/api/auth/login', (req, res) => {
         department: matched.department,
         locationCode: matched.locationCode || 'ALL',
         permissions: matched.permissions || null,
+        receiveEmails: matched.receiveEmails !== false,
         signature: matched.signature || null
       },
       token
@@ -565,6 +593,7 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
       department: matched.department,
       locationCode: matched.locationCode || 'ALL',
       permissions: matched.permissions || null,
+      receiveEmails: matched.receiveEmails !== false,
       signature: matched.signature || null
     }
   });
@@ -759,6 +788,7 @@ app.get('/api/auth/users', authenticateToken, (req, res) => {
     department: acc.department,
     locationCode: acc.locationCode || 'ALL',
     permissions: acc.permissions || null,
+    receiveEmails: acc.receiveEmails !== false,
     signature: acc.signature || null,
     status: acc.status || 'ACTIVE'
   }));
@@ -787,7 +817,7 @@ app.post('/api/auth/users', authenticateToken, async (req, res) => {
   }
 
   const masterCfg = getUserMasterConfig();
-  const { name, email, role, designation, department, password, locationCode, permissions } = req.body || {};
+  const { name, email, role, designation, department, password, locationCode, permissions, receiveEmails } = req.body || {};
   const cleanEmail = (email || '').trim().toLowerCase();
   const cleanName = (name || '').trim();
 
@@ -818,6 +848,7 @@ app.post('/api/auth/users', authenticateToken, async (req, res) => {
     department: department || roleCfg.department || 'Operations',
     locationCode: locationCode || 'ALL',
     permissions: permissions || null,
+    receiveEmails: receiveEmails !== false,
     status: 'ACTIVE',
     createdAt: new Date().toISOString()
   };
@@ -854,6 +885,7 @@ app.post('/api/auth/users', authenticateToken, async (req, res) => {
       department: newUser.department,
       locationCode: newUser.locationCode,
       permissions: newUser.permissions,
+      receiveEmails: newUser.receiveEmails !== false,
       status: newUser.status,
       signature: null
     }
@@ -873,7 +905,7 @@ app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
     return res.status(404).json({ success: false, error: 'User account not found.' });
   }
 
-  const { name, email, role, designation, department, locationCode, permissions, status } = req.body || {};
+  const { name, email, role, designation, department, locationCode, permissions, receiveEmails, status } = req.body || {};
   const nextEmail = email ? String(email).trim().toLowerCase() : matched.email.toLowerCase();
   if (!nextEmail || !nextEmail.includes('@')) {
     return res.status(400).json({ success: false, error: 'A valid work email address is required.' });
@@ -902,6 +934,7 @@ app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
   matched.department = department !== undefined ? String(department).trim() : matched.department;
   matched.locationCode = locationCode !== undefined ? String(locationCode || 'ALL').trim().toUpperCase() : (matched.locationCode || 'ALL');
   matched.permissions = permissions !== undefined ? permissions : (matched.permissions || null);
+  if (receiveEmails !== undefined) matched.receiveEmails = receiveEmails !== false;
   matched.status = nextStatus;
   matched.aliases = nextAliases;
 
@@ -912,6 +945,7 @@ app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
   store[id].department = matched.department;
   store[id].locationCode = matched.locationCode;
   store[id].permissions = matched.permissions;
+  store[id].receiveEmails = matched.receiveEmails !== false;
   store[id].status = matched.status;
 
   if (Array.isArray(store.customUsers)) {
@@ -926,6 +960,7 @@ app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
         department: matched.department,
         locationCode: matched.locationCode,
         permissions: matched.permissions,
+        receiveEmails: matched.receiveEmails !== false,
         status: matched.status,
         aliases: matched.aliases
       };
@@ -945,6 +980,7 @@ app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
       department: matched.department,
       locationCode: matched.locationCode,
       permissions: matched.permissions,
+      receiveEmails: matched.receiveEmails !== false,
       status: matched.status,
       signature: matched.signature || null
     }
@@ -1141,6 +1177,38 @@ app.post('/api/auth/users/:id/status', authenticateToken, (req, res) => {
   saveUserStore(store);
 
   return res.json({ success: true, status: matched.status });
+});
+
+// Admin Toggle Email Receiving Status for a Staff User
+app.post('/api/auth/users/:id/receive-emails', authenticateToken, (req, res) => {
+  syncAccountsWithStore();
+  if (req.user.role !== 'ADMIN') {
+    return res.status(403).json({ success: false, error: 'Unauthorized: Only Chief Administrators can modify email notification preferences.' });
+  }
+
+  const { id } = req.params;
+  const { receiveEmails } = req.body || {};
+
+  const matched = SYSTEM_ACCOUNTS.find(acc => acc.id === id);
+  if (!matched) {
+    return res.status(404).json({ success: false, error: 'User account not found.' });
+  }
+
+  const nextVal = receiveEmails !== undefined ? Boolean(receiveEmails) : (matched.receiveEmails === false);
+  matched.receiveEmails = nextVal;
+
+  const store = loadUserStore();
+  if (!store[id]) store[id] = {};
+  store[id].receiveEmails = nextVal;
+
+  if (Array.isArray(store.customUsers)) {
+    const cUser = store.customUsers.find(u => u.id === id);
+    if (cUser) cUser.receiveEmails = nextVal;
+  }
+  saveUserStore(store);
+
+  console.log(`[Auth] Email notifications ${nextVal ? 'ACTIVATED' : 'DEACTIVATED'} for ${matched.email} by Admin ${req.user.name}`);
+  return res.json({ success: true, receiveEmails: nextVal });
 });
 
 // Enterprise SSO Authentication Endpoint (Exclusive to Google Workspace @lloyds.in)
@@ -1421,10 +1489,10 @@ const allocateUniqueWorkerIds = (existingWorkers, requestedWorker, { isUpdate = 
   return { id: refId, assignedWorkerId: empId };
 };
 
-// POST Register New Worker (Step 1: HR -> Medical Queue)
-app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR']), async (req, res) => {
+// POST Register New Worker (Step 1: HR -> Medical Queue, or Contractor -> HR Review Queue)
+app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRACTOR']), async (req, res) => {
   try {
-    const { _isUpdate, ...newWorker } = req.body || {};
+    const { _isUpdate, _acceptReview, ...newWorker } = req.body || {};
     if (!newWorker || !newWorker.id || !newWorker.hr) {
       return res.status(400).json({ success: false, error: 'Invalid worker registration payload: Missing worker ID or HR object.' });
     }
@@ -1432,10 +1500,20 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR']), async 
       newWorker.hr.fullName = newWorker.assignedWorkerId ? `Candidate (${newWorker.assignedWorkerId})` : 'Unnamed Candidate';
     }
 
+    const isContractorUser = req.user.role === 'CONTRACTOR';
+    const nowIso = new Date().toISOString();
+
     const txResult = await withWorkerRegistrationLock(async () => {
       const existing = await dbGetAllWorkers();
       const targetIdForMatch = _isUpdate ? newWorker.id : null;
       const existingRecord = _isUpdate ? existing.find(w => w.id === newWorker.id) : null;
+
+      if (isContractorUser && _isUpdate && existingRecord && existingRecord.stage !== 1) {
+        return {
+          status: 403,
+          body: { success: false, error: 'This candidate has already been accepted by HR and can no longer be modified from Contractor login.' }
+        };
+      }
 
       // 1. Strict Backend Govt ID / Aadhaar Mandatory & Uniqueness Validation
       const idType = String(newWorker.hr.idProofType || 'Aadhaar').trim();
@@ -1487,7 +1565,38 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR']), async 
       newWorker.id = allocated.id;
       newWorker.assignedWorkerId = allocated.assignedWorkerId;
 
-      if (!_isUpdate) {
+      if (isContractorUser) {
+        newWorker.stage = 1;
+        newWorker.status = 'PENDING_HR_REVIEW';
+        newWorker.hr.submittedByRole = 'CONTRACTOR';
+        newWorker.hr.submittedBy = existingRecord?.hr?.submittedBy || req.user.name || 'Contractor';
+        newWorker.hr.submittedByEmail = existingRecord?.hr?.submittedByEmail || req.user.email || '';
+        newWorker.hr.submittedAt = existingRecord?.hr?.submittedAt || nowIso;
+        newWorker.stageTimestamps = {
+          ...(existingRecord?.stageTimestamps || {}),
+          submittedAt: newWorker.hr.submittedAt
+        };
+      } else if (_acceptReview || (!_isUpdate && Number(newWorker.stage || 2) >= 2)) {
+        newWorker.stage = existingRecord && existingRecord.stage > 1 && !_acceptReview ? existingRecord.stage : (Number(newWorker.stage) || 2);
+        newWorker.status = existingRecord && existingRecord.stage > 1 && !_acceptReview ? (existingRecord.status || 'IN_PROGRESS') : 'IN_PROGRESS';
+        if (_acceptReview) {
+          newWorker.stage = 2;
+          newWorker.status = 'IN_PROGRESS';
+          newWorker.hr.hrReviewedBy = req.user.name || req.user.email || 'HR Officer';
+          newWorker.hr.hrReviewedAt = nowIso;
+          newWorker.hr.submittedByRole = existingRecord?.hr?.submittedByRole || newWorker.hr.submittedByRole || 'CONTRACTOR';
+          newWorker.hr.submittedBy = existingRecord?.hr?.submittedBy || newWorker.hr.submittedBy || '';
+          newWorker.hr.submittedByEmail = existingRecord?.hr?.submittedByEmail || newWorker.hr.submittedByEmail || '';
+          newWorker.hr.submittedAt = existingRecord?.hr?.submittedAt || newWorker.hr.submittedAt || existingRecord?.createdAt || nowIso;
+          newWorker.stageTimestamps = {
+            ...(existingRecord?.stageTimestamps || {}),
+            ...(newWorker.stageTimestamps || {}),
+            submittedAt: newWorker.hr.submittedAt,
+            hrReviewedAt: nowIso,
+            hrAt: nowIso
+          };
+        }
+      } else if (!_isUpdate) {
         newWorker.stage = Number(newWorker.stage) || 2;
         newWorker.status = newWorker.status || 'IN_PROGRESS';
       }
@@ -1495,8 +1604,17 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR']), async 
       const saved = await dbRegisterWorkerHR(newWorker);
 
       let emailNotification = null;
-      if (!_isUpdate && saved.stage === 2) {
-        syncAccountsWithStore();
+      syncAccountsWithStore();
+      if (isContractorUser && !_isUpdate) {
+        emailNotification = await notifyNextStageUsers({
+          transitionKey: 'CONTRACTOR_TO_HR_REVIEW',
+          nextRoles: ['HR'],
+          worker: saved,
+          accounts: SYSTEM_ACCOUNTS,
+          actor: req.user,
+          extraDetails: `Submitted by Contractor (${req.user.name}) | Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
+        });
+      } else if ((!_isUpdate || _acceptReview) && saved.stage === 2) {
         emailNotification = await notifyNextStageUsers({
           transitionKey: 'STEP_1_TO_MEDICAL',
           nextRoles: ['MEDICAL'],
@@ -1599,6 +1717,74 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
   }
 });
 
+// POST Push Worker Employee Master to CWMS (Strictly Restricted to IT Login)
+app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const workers = await dbGetAllWorkers();
+    const worker = workers.find(w => w.id === id);
+    if (!worker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+
+    const pushResult = await pushWorkerToCwms(worker);
+    const now = new Date().toISOString();
+
+    const updatedIt = {
+      ...(worker.it || {}),
+      assignedWorkerId: worker.assignedWorkerId,
+      cwmsRegistered: pushResult.success ? true : Boolean(worker.it?.cwmsRegistered),
+      cwmsSyncStatus: pushResult.success ? 'SYNCED' : 'FAILED',
+      cwmsSyncedAt: pushResult.success ? now : (worker.it?.cwmsSyncedAt || null),
+      cwmsLastMessage: pushResult.success ? pushResult.message : pushResult.error,
+      itDate: worker.it?.itDate || now.slice(0, 10),
+      enrolledAt: worker.it?.enrolledAt || now
+    };
+
+    const updatedWorker = {
+      ...worker,
+      updatedAt: now,
+      it: updatedIt
+    };
+
+    await dbUpdateIT(id, updatedIt, updatedWorker);
+
+    await dbLogAudit({
+      role: req.user.role,
+      action: pushResult.success ? 'IT_CWMS_EMPLOYEE_PUSHED' : 'IT_CWMS_PUSH_FAILED',
+      workerId: id,
+      workerName: worker.hr?.fullName || worker.assignedWorkerId,
+      details: pushResult.success
+        ? `Pushed Employee Master (${worker.assignedWorkerId}) to CWMS Site ${worker.hr?.cwmsSite}: ${pushResult.message}`
+        : `CWMS push failed for ${worker.assignedWorkerId}: ${pushResult.error}`,
+      userId: req.user.id,
+      userEmail: req.user.email,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
+    });
+
+    if (!pushResult.success) {
+      return res.status(pushResult.status >= 400 && pushResult.status < 600 ? pushResult.status : 400).json({
+        success: false,
+        apiStatus: pushResult.apiStatus || pushResult.status || 400,
+        error: pushResult.error,
+        cwmsResult: pushResult.rawResponse || { status: pushResult.apiStatus || pushResult.status || 400, error: pushResult.error },
+        data: updatedWorker
+      });
+    }
+
+    return res.json({
+      success: true,
+      apiStatus: pushResult.apiStatus || 200,
+      message: pushResult.message,
+      cwmsResult: pushResult.rawResponse || pushResult.result || { status: 200, message: pushResult.message },
+      data: updatedWorker
+    });
+  } catch (err) {
+    console.error('[API POST /api/workers/:id/push-cwms] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message || 'Failed to push worker master to CWMS.' });
+  }
+});
+
 // PATCH Step 4: IT Biometrics (Restricted to ADMIN and IT)
 app.patch('/api/workers/:id/it', authenticateToken, requireRole(['ADMIN', 'IT']), async (req, res) => {
   try {
@@ -1678,8 +1864,8 @@ app.patch('/api/workers/:id/override', authenticateToken, requireRole(['ADMIN'])
 // AUDIT LOGGING ENDPOINTS (IMMUTABLE AUDIT TRAIL)
 // ============================================================================
 
-// GET Audit Trail (Restricted to ADMIN)
-app.get('/api/audit-logs', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+// GET Audit Trail (Restricted to ADMIN and LEADERSHIP)
+app.get('/api/audit-logs', authenticateToken, requireRole(['ADMIN', 'LEADERSHIP']), async (req, res) => {
   try {
     const logs = await dbGetAuditLogs();
     res.json({ success: true, count: logs.length, data: logs });

@@ -22,6 +22,7 @@ import {
   Moon,
   CreditCard,
   Briefcase,
+  ClipboardCheck,
   X
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -43,12 +44,14 @@ export const Sidebar = ({
   const { workers, refreshWorkers, isSyncing } = useWorkers();
 
   const activeCount = workers.length;
+  const pendingHrReviewCount = workers.filter(w => w.stage === STAGES.HR || w.status === 'PENDING_HR_REVIEW').length;
   const completedCount = workers.filter(w => w.stage === STAGES.COMPLETED).length;
   const inProgressCount = workers.filter(w => w.stage > 0 && w.stage < STAGES.COMPLETED).length;
   const flaggedCount = workers.filter(w => w.stage === STAGES.FLAGGED).length;
 
   const isAdmin = currentRole === ROLES.ADMIN;
   const isLeadership = currentRole === ROLES.LEADERSHIP;
+  const isContractor = currentRole === ROLES.CONTRACTOR;
   const isHR = currentRole === ROLES.HR;
   const isMedical = currentRole === ROLES.MEDICAL;
   const isSafety = currentRole === ROLES.SAFETY;
@@ -111,7 +114,7 @@ export const Sidebar = ({
       </div>
 
       <nav className="sidebar-nav">
-        {/* ================= LEADERSHIP SPECIFIC NAVIGATION (KPI VIEW ONLY) ================= */}
+        {/* ================= LEADERSHIP SPECIFIC NAVIGATION (KPI + REPORTS + AUDIT LOG) ================= */}
         {isLeadership && (
           <>
             <div className="nav-section-title">Executive Boardroom</div>
@@ -125,6 +128,49 @@ export const Sidebar = ({
             >
               <BarChart3 size={18} />
               <span>Executive KPI Overview</span>
+            </button>
+
+            <button
+              id="nav-reports"
+              className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('reports')}
+              data-tooltip="Executive Reports & CSV"
+              title={isCollapsed ? "Executive Reports & CSV" : undefined}
+            >
+              <FileText size={18} />
+              <span>Executive Reports &amp; CSV</span>
+            </button>
+
+            <button
+              id="nav-audit-trail"
+              className={`nav-item ${activeView === 'audit_log' ? 'active' : ''}`}
+              onClick={() => setActiveView('audit_log')}
+              data-tooltip="System Compliance Audit"
+              title={isCollapsed ? "System Compliance Audit" : undefined}
+            >
+              <History size={18} />
+              <span>System Compliance Audit</span>
+            </button>
+          </>
+        )}
+
+        {/* ================= CONTRACTOR SPECIFIC NAVIGATION ================= */}
+        {isContractor && (
+          <>
+            <div className="nav-section-title">Contractor Intake Portal</div>
+
+            <button
+              id="nav-contractor-portal"
+              className={`nav-item ${activeView === 'contractor_portal' ? 'active' : ''}`}
+              onClick={() => setActiveView('contractor_portal')}
+              data-tooltip="Submit & Track Candidates"
+              title={isCollapsed ? "Submit & Track Candidates" : undefined}
+            >
+              <Briefcase size={18} />
+              <span>Contractor Worker Intake</span>
+              {!isCollapsed && pendingHrReviewCount > 0 && (
+                <span className="nav-counter">{pendingHrReviewCount}</span>
+              )}
             </button>
           </>
         )}
@@ -155,6 +201,22 @@ export const Sidebar = ({
               <Users size={18} />
               <span>Master Pipeline Roster</span>
               {!isCollapsed && <span className="nav-counter">{activeCount}</span>}
+            </button>
+
+            <button
+              id="nav-hr-review"
+              className={`nav-item ${activeView === 'hr_review' ? 'active' : ''}`}
+              onClick={() => setActiveView('hr_review')}
+              data-tooltip={isCollapsed ? `Contractor Review (${pendingHrReviewCount})` : undefined}
+              title={isCollapsed ? `Contractor Review (${pendingHrReviewCount})` : undefined}
+            >
+              <ClipboardCheck size={18} />
+              <span>Contractor Review</span>
+              {!isCollapsed && (
+                <span className="nav-counter" style={{ backgroundColor: pendingHrReviewCount > 0 ? '#D97706' : undefined, color: pendingHrReviewCount > 0 ? '#FFF' : undefined }}>
+                  {pendingHrReviewCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -258,6 +320,22 @@ export const Sidebar = ({
             >
               <UserPlus size={18} />
               <span>+ Register Worker (Step 1)</span>
+            </button>
+
+            <button
+              id="nav-hr-review"
+              className={`nav-item ${activeView === 'hr_review' ? 'active' : ''}`}
+              onClick={() => setActiveView('hr_review')}
+              data-tooltip={isCollapsed ? `Contractor Review (${pendingHrReviewCount})` : undefined}
+              title={isCollapsed ? `Contractor Review (${pendingHrReviewCount})` : undefined}
+            >
+              <ClipboardCheck size={18} />
+              <span>Contractor Review</span>
+              {!isCollapsed && (
+                <span className="nav-counter" style={{ backgroundColor: pendingHrReviewCount > 0 ? '#D97706' : undefined, color: pendingHrReviewCount > 0 ? '#FFF' : undefined }}>
+                  {pendingHrReviewCount}
+                </span>
+              )}
             </button>
 
             <button

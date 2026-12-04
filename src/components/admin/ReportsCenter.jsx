@@ -93,7 +93,7 @@ const getDaysAgoStr = (days) => {
 export const ReportsCenter = () => {
   const { currentRole } = useAuth();
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
-  const isAdmin = currentRole === ROLES.ADMIN;
+  const isAdmin = currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP;
 
   const [reportStage, setReportStage] = useState(() => getRoleDefaultReportStage(currentRole));
   useEffect(() => {
@@ -776,6 +776,7 @@ export const ReportsCenter = () => {
                       <td>
                         <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || 'PENDING'}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.id}</div>
+                        {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -830,6 +831,7 @@ export const ReportsCenter = () => {
                       <td>
                         <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || 'PENDING'}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.id}</div>
+                        {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -887,6 +889,7 @@ export const ReportsCenter = () => {
                       <td>
                         <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || 'PENDING'}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.id}</div>
+                        {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -923,6 +926,7 @@ export const ReportsCenter = () => {
                       <td>
                         <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || 'PENDING'}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.id}</div>
+                        {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -964,6 +968,7 @@ export const ReportsCenter = () => {
                       <td>
                         <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || 'PENDING'}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{w.id}</div>
+                        {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -999,7 +1004,8 @@ export const ReportsCenter = () => {
                 return (
                   <tr key={w.id}>
                     <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
-                      {w.assignedWorkerId || w.id}
+                      <div>{w.assignedWorkerId || w.id}</div>
+                      {w.hr?.tokenNumber && <div style={{ fontSize: '0.7rem', color: '#0369A1', fontWeight: 700 }}>Token: {w.hr.tokenNumber}</div>}
                     </td>
                     <td>
                       <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>

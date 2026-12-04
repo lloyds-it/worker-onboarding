@@ -11,6 +11,7 @@ import {
   apiUpdateMedical,
   apiUpdateSafety,
   apiUpdateIT,
+  apiPushWorkerToCwms,
   apiUpdateCamp,
   apiOverrideWorker,
   apiLogAudit,
@@ -370,18 +371,26 @@ export const WorkerProvider = ({ children }) => {
     }
   };
 
-  // Step 1: HR Registration
+  // Step 1: HR Registration (or Contractor Pre-HR Submission)
   const registerWorkerHR = async (hrData) => {
-    if (currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN) {
-      showToast('Unauthorized: Only HR Operations can register new candidates.', 'danger');
+    if (currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN && currentRole !== ROLES.CONTRACTOR) {
+      showToast('Unauthorized: Only HR Operations or Contractors can submit candidates.', 'danger');
       return null;
     }
 
+    const isContractor = currentRole === ROLES.CONTRACTOR;
     const { assignedWorkerId: inputEmployeeId, ...rawHrData } = hrData || {};
     const employeeId = (inputEmployeeId || '').trim().toUpperCase() || generateEmployeeId(workers, rawHrData.contractorCode, rawHrData.locationCode);
+    const now = new Date().toISOString();
     const cleanHrData = {
       ...rawHrData,
-      fullName: (rawHrData.fullName || '').trim() || `Candidate (${employeeId})`
+      fullName: (rawHrData.fullName || '').trim() || `Candidate (${employeeId})`,
+      ...(isContractor ? {
+        submittedByRole: 'CONTRACTOR',
+        submittedBy: currentUser?.name || 'Contractor',
+        submittedByEmail: currentUser?.email || '',
+        submittedAt: now
+      } : {})
     };
     const year = new Date().getFullYear();
     let maxRef = 0;
@@ -392,19 +401,18 @@ export const WorkerProvider = ({ children }) => {
         if (n > maxRef) maxRef = n;
       }
     });
-    const now = new Date().toISOString();
     const newId = `WRK-${year}-${String(maxRef + 1).padStart(3, '0')}`;
     const newWorker = {
       id: newId,
       assignedWorkerId: employeeId,
-      stage: STAGES.MEDICAL, // Automatically routes to Medical Team per BRD
-      status: 'IN_PROGRESS',
+      stage: isContractor ? STAGES.HR : STAGES.MEDICAL,
+      status: isContractor ? 'PENDING_HR_REVIEW' : 'IN_PROGRESS',
       createdAt: now,
       updatedAt: now,
       completedAt: null,
-      stageTimestamps: {
-        hrAt: now
-      },
+      stageTimestamps: isContractor
+        ? { submittedAt: now }
+        : { hrAt: now },
       hr: cleanHrData,
       medical: null,
       safety: null,
@@ -418,41 +426,60 @@ export const WorkerProvider = ({ children }) => {
 
     const auditEntry = {
       role: currentRole,
-      action: 'HR_WORKER_REGISTERED',
+      action: isContractor ? 'CONTRACTOR_WORKER_SUBMITTED' : 'HR_WORKER_REGISTERED',
       workerId: newId,
       workerName: cleanHrData.fullName,
-      details: `Registered profile (${employeeId}) under contractor ${cleanHrData.contractorName}. Auto-routed to Medical Team.`
+      details: isContractor
+        ? `Contractor submitted candidate (${employeeId}) under ${cleanHrData.contractorName} for HR review.`
+        : `Registered profile (${employeeId}) under contractor ${cleanHrData.contractorName}. Auto-routed to Medical Team.`
     };
     logAuditEvent(auditEntry);
     apiLogAudit(auditEntry);
 
-    showToast(`Worker ${cleanHrData.fullName} (${employeeId}) registered and routed to Medical Team.`, 'success');
+    showToast(
+      isContractor
+        ? `Candidate ${cleanHrData.fullName} (${employeeId}) submitted for HR Review.`
+        : `Worker ${cleanHrData.fullName} (${employeeId}) registered and routed to Medical Team.`,
+      'success'
+    );
 
-    // Sync to Microsoft Fabric, show Medical email feedback, and refresh live list
+    // Sync to Microsoft Fabric, show notification feedback, and refresh live list
     const saveRes = await persistStageMutation(apiRegisterWorker(newWorker), 'Registration', newWorker.id);
     return saveRes?.ok === false ? null : (saveRes?.data || newWorker);
   };
 
-  // Step 1: Update Existing Worker HR Profile
-  const updateWorkerHR = async (workerId, hrData) => {
-    if (currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN) {
+  // Step 1: Update Existing Worker HR Profile (or Accept Contractor Submission in HR Review)
+  const updateWorkerHR = async (workerId, hrData, { acceptToMedical = false } = {}) => {
+    if (currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN && currentRole !== ROLES.CONTRACTOR) {
       showToast('Unauthorized: Only HR Operations can update HR candidate profiles.', 'danger');
       return { ok: false };
     }
 
     const { assignedWorkerId: inputEmployeeId, id: _ignoredWorkerId, ...cleanHrData } = hrData || {};
+    const now = new Date().toISOString();
 
     const updated = workers.map(w => {
       if (w.id !== workerId) return w;
-      const nextStage = w.stage === STAGES.HR ? STAGES.MEDICAL : w.stage;
+      const shouldAdvance = acceptToMedical || (currentRole !== ROLES.CONTRACTOR && w.stage === STAGES.HR);
+      const nextStage = shouldAdvance ? STAGES.MEDICAL : w.stage;
+      const nextStatus = shouldAdvance ? 'IN_PROGRESS' : w.status;
       return {
         ...w,
         assignedWorkerId: (inputEmployeeId || '').trim().toUpperCase() || w.assignedWorkerId,
         stage: nextStage,
-        updatedAt: new Date().toISOString(),
+        status: nextStatus,
+        updatedAt: now,
+        stageTimestamps: {
+          ...(w.stageTimestamps || {}),
+          ...(shouldAdvance ? { hrReviewedAt: now, hrAt: now } : {})
+        },
         hr: {
           ...w.hr,
-          ...cleanHrData
+          ...cleanHrData,
+          ...(shouldAdvance ? {
+            hrReviewedBy: currentUser?.name || currentUser?.email || 'HR Officer',
+            hrReviewedAt: now
+          } : {})
         }
       };
     });
@@ -461,20 +488,32 @@ export const WorkerProvider = ({ children }) => {
     const updatedTarget = updated.find(w => w.id === workerId);
     setActiveWorker(updatedTarget);
 
+    const isAccepting = acceptToMedical || (currentRole !== ROLES.CONTRACTOR && updatedTarget?.hr?.hrReviewedAt === now);
     const auditEntry = {
       role: currentRole,
-      action: 'HR_WORKER_UPDATED',
+      action: isAccepting ? 'HR_CONTRACTOR_SUBMISSION_ACCEPTED' : 'HR_WORKER_UPDATED',
       workerId,
       workerName: cleanHrData.fullName || updatedTarget?.hr?.fullName,
-      details: `Updated candidate personal and trade information.`
+      details: isAccepting
+        ? `HR reviewed and accepted contractor submission (${updatedTarget?.assignedWorkerId}). Routed to Medical Team.`
+        : `Updated candidate personal and trade information.`
     };
     logAuditEvent(auditEntry);
     apiLogAudit(auditEntry);
 
-    showToast(`Worker ${cleanHrData.fullName || 'profile'} updated successfully.`, 'success');
+    showToast(
+      isAccepting
+        ? `Candidate ${cleanHrData.fullName || updatedTarget?.hr?.fullName} accepted & routed to Medical Team.`
+        : `Worker ${cleanHrData.fullName || 'profile'} updated successfully.`,
+      'success'
+    );
 
     if (updatedTarget) {
-      return await persistStageMutation(apiRegisterWorker({ ...updatedTarget, _isUpdate: true }), 'HR update', workerId);
+      return await persistStageMutation(
+        apiRegisterWorker({ ...updatedTarget, _isUpdate: true, _acceptReview: Boolean(isAccepting) }),
+        'HR update',
+        workerId
+      );
     }
     return { ok: true };
   };
@@ -687,6 +726,61 @@ export const WorkerProvider = ({ children }) => {
       return await persistStageMutation(apiUpdateIT(workerId, updatedTarget.it, updatedTarget), 'IT');
     }
     return { ok: true };
+  };
+
+  // Step 4 (IT Only): Push Employee Master to CWMS AtTrackPlusAPI
+  const pushWorkerToCwms = async (workerId) => {
+    if (currentRole !== ROLES.IT) {
+      showToast('Access Restricted: Only IT login is authorized to push Employee Master to CWMS.', 'danger');
+      return { ok: false, error: 'Unauthorized: IT login required.' };
+    }
+
+    try {
+      const res = await apiPushWorkerToCwms(workerId);
+      const savedWorker = res?.data;
+      lastMutationAtRef.current = Date.now();
+      if (savedWorker && savedWorker.id) {
+        setWorkers(prev => {
+          const next = prev.map(w => (w.id === savedWorker.id ? savedWorker : w));
+          saveWorkers(next);
+          return next;
+        });
+        setActiveWorker(prev => (prev?.id === savedWorker.id ? savedWorker : prev));
+      }
+      logAuditEvent({
+        role: currentRole,
+        action: 'IT_CWMS_EMPLOYEE_PUSHED',
+        workerId,
+        workerName: savedWorker?.hr?.fullName || workerId,
+        details: `CWMS API Push Success: ${res?.message || 'Employee Record Saved.'}`
+      });
+      showToast(`CWMS Push Success: ${res?.message || 'Employee Record Saved.'}`, 'success');
+      await syncFabricData(true, true);
+      return {
+        ok: true,
+        apiStatus: res?.apiStatus || 200,
+        message: res?.message || 'Employee Record Saved.',
+        cwmsResult: res?.cwmsResult || null,
+        data: savedWorker
+      };
+    } catch (err) {
+      if (err?.workerData && err.workerData.id) {
+        setWorkers(prev => {
+          const next = prev.map(w => (w.id === err.workerData.id ? err.workerData : w));
+          saveWorkers(next);
+          return next;
+        });
+        setActiveWorker(prev => (prev?.id === err.workerData.id ? err.workerData : prev));
+      }
+      showToast(err?.message || 'CWMS push failed.', 'danger');
+      return {
+        ok: false,
+        apiStatus: err?.apiStatus || 500,
+        error: err?.message || 'CWMS push failed.',
+        cwmsResult: err?.cwmsResult || null,
+        data: err?.workerData || null
+      };
+    }
   };
 
   // Step 5: Camp Housing & Final Onboarding
@@ -946,6 +1040,7 @@ export const WorkerProvider = ({ children }) => {
     updateWorkerMedical,
     updateWorkerSafety,
     updateWorkerIT,
+    pushWorkerToCwms,
     updateWorkerCamp,
     adminOverrideWorker,
     updateWorkerPhoto,

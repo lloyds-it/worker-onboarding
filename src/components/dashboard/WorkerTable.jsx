@@ -20,7 +20,11 @@ import {
   RotateCcw,
   QrCode,
   Pencil,
-  X
+  X,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  UploadCloud
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
@@ -31,7 +35,9 @@ import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers } = useWorkers();
+  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms } = useWorkers();
+  const [pushingCwmsId, setPushingCwmsId] = useState(null);
+  const [cwmsApiBanner, setCwmsApiBanner] = useState(null);
   const getDefaultTab = (role) => (
     role === ROLES.MEDICAL || role === ROLES.SAFETY || role === ROLES.IT || role === ROLES.CAMP
       ? 'PENDING'
@@ -43,10 +49,68 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const [lightboxWorker, setLightboxWorker] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [sortConfig, setSortConfig] = useState({ key: 'createdAt', direction: 'desc' });
+  const [colFilters, setColFilters] = useState({
+    workerId: '',
+    tokenNumber: '',
+    candidate: '',
+    tradeContractor: '',
+    col1: '',
+    col2: '',
+    col3: '',
+    timeline: ''
+  });
+
+  const updateColFilter = (field, value) => {
+    setColFilters(prev => ({ ...prev, [field]: value }));
+  };
+
+  const hasColFilters = Object.values(colFilters).some(v => String(v || '').trim() !== '');
+  const clearColFilters = () => {
+    setColFilters({
+      workerId: '',
+      tokenNumber: '',
+      candidate: '',
+      tradeContractor: '',
+      col1: '',
+      col2: '',
+      col3: '',
+      timeline: ''
+    });
+  };
+
+  const toggleSort = (key) => {
+    setSortConfig(prev =>
+      prev.key === key
+        ? { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: 'asc' }
+    );
+  };
+
+  const renderSortIcon = (key) => {
+    if (sortConfig.key !== key) return <ArrowUpDown size={12} style={{ opacity: 0.45, flexShrink: 0 }} />;
+    return sortConfig.direction === 'asc'
+      ? <ArrowUp size={12} style={{ color: 'var(--brand-primary)', flexShrink: 0 }} />
+      : <ArrowDown size={12} style={{ color: 'var(--brand-primary)', flexShrink: 0 }} />;
+  };
+
+  const SortableTh = ({ sortKey, label, align = 'left' }) => (
+    <th
+      onClick={() => toggleSort(sortKey)}
+      style={{ cursor: 'pointer', userSelect: 'none', textAlign: align }}
+      title={`Sort by ${label}`}
+    >
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+        <span>{label}</span>
+        {renderSortIcon(sortKey)}
+      </span>
+    </th>
+  );
 
   useEffect(() => {
     setStageQueueTab(getDefaultTab(currentRole));
     setCurrentPage(1);
+    clearColFilters();
   }, [currentRole]);
 
   useEffect(() => {
@@ -103,7 +167,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const pendingCount = scopedWorkers.filter(w => canProcessWorker(w)).length;
   const completedByStageCount = scopedWorkers.filter(w => isStageCompletedForRole(w, currentRole)).length;
 
-  // 2. Filter by queue tab / Admin stage filter and search query (Name, Emp ID, Aadhaar, Contractor, Trade, Mobile)
+  // 2. Filter by queue tab / Admin stage filter, global search, and column bar filters
   const filteredWorkers = scopedWorkers.filter(w => {
     if (currentRole === ROLES.ADMIN) {
       if (selectedStageFilter !== 'ALL' && w.stage !== selectedStageFilter) return false;
@@ -118,27 +182,128 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       const qCompact = q.replace(/\s+/g, '');
       const matchName = w.hr?.fullName?.toLowerCase().includes(q);
       const matchId = w.assignedWorkerId?.toLowerCase().includes(q) || w.id?.toLowerCase().includes(q);
+      const matchToken = String(w.hr?.tokenNumber || '').toLowerCase().includes(q);
       const matchAadhaar = qCompact
         ? String(w.hr?.idProofRef || '').toLowerCase().replace(/\s+/g, '').includes(qCompact)
         : false;
       const matchContractor = w.hr?.contractorName?.toLowerCase().includes(q);
       const matchTrade = w.hr?.trade?.toLowerCase().includes(q);
       const matchMobile = w.hr?.mobileNumber?.includes(q);
-      return matchName || matchId || matchAadhaar || matchContractor || matchTrade || matchMobile;
+      if (!(matchName || matchId || matchToken || matchAadhaar || matchContractor || matchTrade || matchMobile)) {
+        return false;
+      }
+    }
+
+    if (colFilters.workerId.trim()) {
+      const f = colFilters.workerId.trim().toLowerCase();
+      const hay = `${w.assignedWorkerId || ''} ${w.id || ''}`.toLowerCase();
+      if (!hay.includes(f)) return false;
+    }
+    if (colFilters.tokenNumber.trim()) {
+      const f = colFilters.tokenNumber.trim().toLowerCase();
+      const hay = String(w.hr?.tokenNumber || '').toLowerCase();
+      if (!hay.includes(f)) return false;
+    }
+    if (colFilters.candidate.trim()) {
+      const f = colFilters.candidate.trim().toLowerCase();
+      const hay = `${w.hr?.fullName || ''} ${w.hr?.fatherHusbandName || ''} ${w.hr?.mobileNumber || ''} ${w.hr?.idProofRef || ''}`.toLowerCase();
+      if (!hay.includes(f)) return false;
+    }
+    if (colFilters.tradeContractor.trim()) {
+      const f = colFilters.tradeContractor.trim().toLowerCase();
+      const hay = `${w.hr?.trade || ''} ${w.hr?.contractorCode || ''} ${w.hr?.contractorName || ''}`.toLowerCase();
+      if (!hay.includes(f)) return false;
+    }
+    if (colFilters.col1.trim()) {
+      const f = colFilters.col1.trim().toLowerCase();
+      let hay = '';
+      if (currentRole === ROLES.ADMIN) hay = `${STAGE_META[w.stage]?.label || ''} stage ${w.stage}`;
+      else if (currentRole === ROLES.HR) hay = `${w.hr?.emergencyPerson || ''} ${w.hr?.emergencyMobile || ''}`;
+      else if (currentRole === ROLES.MEDICAL) hay = `${w.medical?.bloodGroup || ''} ${w.medical?.bpSystolic || ''}/${w.medical?.bpDiastolic || ''} ${w.medical?.spo2 || ''}`;
+      else if (currentRole === ROLES.SAFETY) hay = `${w.medical?.fitnessStatus || ''}`;
+      else if (currentRole === ROLES.IT) hay = `${w.assignedWorkerId || 'TO BE GENERATED'}`;
+      else if (currentRole === ROLES.CAMP) hay = `${w.assignedWorkerId || ''}`;
+      if (!hay.toLowerCase().includes(f)) return false;
+    }
+    if (colFilters.col2.trim()) {
+      const f = colFilters.col2.trim().toLowerCase();
+      let hay = '';
+      if (currentRole === ROLES.ADMIN) hay = `${w.medical?.fitnessStatus || 'Pending'}`;
+      else if (currentRole === ROLES.HR) hay = `${STAGE_META[w.stage]?.label || ''} ${w.status || ''}`;
+      else if (currentRole === ROLES.MEDICAL) hay = `${w.medical?.alcoholTest || ''}`;
+      else if (currentRole === ROLES.SAFETY) hay = `${w.safety?.briefingDone ? 'BRIEFING COMPLETED' : 'PENDING BRIEFING'}`;
+      else if (currentRole === ROLES.IT) hay = `${w.it?.faceBiometricRegistered ? 'ENROLLED YES' : 'PENDING NO'}`;
+      else if (currentRole === ROLES.CAMP) hay = `${w.camp?.campName || 'Awaiting Housing'} ${w.camp?.blockNumber || ''} ${w.camp?.roomNumber || ''} ${w.camp?.bedNumber || ''}`;
+      if (!hay.toLowerCase().includes(f)) return false;
+    }
+    if (colFilters.col3.trim()) {
+      const f = colFilters.col3.trim().toLowerCase();
+      let hay = '';
+      if (currentRole === ROLES.ADMIN) hay = `${w.camp?.campName || 'Unallocated'} ${w.camp?.bedNumber || ''}`;
+      else if (currentRole === ROLES.MEDICAL) hay = `${w.medical?.fitnessStatus || 'Exam Pending'}`;
+      else if (currentRole === ROLES.SAFETY) hay = `${w.safety?.ppeIssued?.length || 0} items`;
+      else if (currentRole === ROLES.IT) hay = `${w.it?.cwmsRegistered ? 'CWMS SYNCED' : 'PENDING SYNC'}`;
+      else if (currentRole === ROLES.CAMP) hay = `${w.camp?.gatePassActive ? 'GATE PASS ACTIVE' : 'INACTIVE'}`;
+      if (!hay.toLowerCase().includes(f)) return false;
+    }
+    if (colFilters.timeline.trim()) {
+      const f = colFilters.timeline.trim().toLowerCase();
+      const hay = `${formatTimestamp(w.createdAt)} ${w.completedAt ? formatTimestamp(w.completedAt) : 'In Progress'}`.toLowerCase();
+      if (!hay.includes(f)) return false;
     }
 
     return true;
   });
 
-  const totalPages = pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(filteredWorkers.length / pageSize));
+  const sortedWorkers = [...filteredWorkers].sort((a, b) => {
+    const dir = sortConfig.direction === 'asc' ? 1 : -1;
+    const cmp = (va, vb) => String(va || '').localeCompare(String(vb || ''), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    switch (sortConfig.key) {
+      case 'workerId':
+        return cmp(a.assignedWorkerId || a.id, b.assignedWorkerId || b.id);
+      case 'tokenNumber':
+        return cmp(a.hr?.tokenNumber || '', b.hr?.tokenNumber || '');
+      case 'fullName':
+        return cmp(a.hr?.fullName || '', b.hr?.fullName || '');
+      case 'tradeContractor':
+        return cmp(`${a.hr?.trade || ''} ${a.hr?.contractorName || ''}`, `${b.hr?.trade || ''} ${b.hr?.contractorName || ''}`);
+      case 'stage':
+        return (Number(a.stage || 0) - Number(b.stage || 0)) * dir;
+      case 'medicalStatus':
+        return cmp(a.medical?.fitnessStatus || '', b.medical?.fitnessStatus || '');
+      case 'bloodGroup':
+        return cmp(a.medical?.bloodGroup || '', b.medical?.bloodGroup || '');
+      case 'alcoholTest':
+        return cmp(a.medical?.alcoholTest || '', b.medical?.alcoholTest || '');
+      case 'safetyBriefing':
+        return (Number(Boolean(a.safety?.briefingDone)) - Number(Boolean(b.safety?.briefingDone))) * dir;
+      case 'ppeCount':
+        return ((a.safety?.ppeIssued?.length || 0) - (b.safety?.ppeIssued?.length || 0)) * dir;
+      case 'faceBiometric':
+        return (Number(Boolean(a.it?.faceBiometricRegistered)) - Number(Boolean(b.it?.faceBiometricRegistered))) * dir;
+      case 'cwms':
+        return (Number(Boolean(a.it?.cwmsRegistered)) - Number(Boolean(b.it?.cwmsRegistered))) * dir;
+      case 'camp':
+        return cmp(a.camp?.campName || '', b.camp?.campName || '');
+      case 'gatePass':
+        return (Number(Boolean(a.camp?.gatePassActive)) - Number(Boolean(b.camp?.gatePassActive))) * dir;
+      case 'emergency':
+        return cmp(a.hr?.emergencyPerson || '', b.hr?.emergencyPerson || '');
+      case 'createdAt':
+      default:
+        return (new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()) * dir;
+    }
+  });
+
+  const totalPages = pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(sortedWorkers.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedWorkers = pageSize === 'ALL'
-    ? filteredWorkers
-    : filteredWorkers.slice((safePage - 1) * pageSize, safePage * pageSize);
+    ? sortedWorkers
+    : sortedWorkers.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [stageQueueTab, selectedStageFilter, searchQuery, searchInput, pageSize]);
+  }, [stageQueueTab, selectedStageFilter, searchQuery, searchInput, pageSize, colFilters, sortConfig]);
 
   const handleStageSearchSubmit = (e) => {
     e.preventDefault();
@@ -192,7 +357,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               type="text"
               className="form-control"
               style={{ paddingLeft: '2.1rem', paddingRight: '0.75rem', width: '275px', fontSize: '0.82rem' }}
-              placeholder="Name, Employee ID, or Aadhaar..."
+              placeholder="Name, Token No., Emp ID, or Aadhaar..."
               value={searchInput}
               onChange={(e) => {
                 setSearchInput(e.target.value);
@@ -224,6 +389,46 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           )}
         </form>
       </div>
+
+      {/* IT CWMS API Push Response Banner */}
+      {currentRole === ROLES.IT && cwmsApiBanner && (
+        <div
+          id="it-cwms-push-result-banner"
+          style={{
+            margin: '0.85rem 1.25rem 0',
+            padding: '0.8rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            border: `1px solid ${cwmsApiBanner.ok ? 'var(--success-border)' : 'var(--danger-border)'}`,
+            backgroundColor: cwmsApiBanner.ok ? 'var(--success-bg)' : 'var(--danger-bg)',
+            color: cwmsApiBanner.ok ? 'var(--success-text)' : 'var(--danger-text)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            fontSize: '0.82rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem' }}>
+            {cwmsApiBanner.ok
+              ? <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+              : <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '0.1rem' }} />}
+            <div>
+              <div style={{ fontWeight: 800, marginBottom: '0.15rem' }}>
+                CWMS API {cwmsApiBanner.ok ? 'Success' : 'Error'} (Status {cwmsApiBanner.apiStatus || (cwmsApiBanner.ok ? 200 : 500)}) — {cwmsApiBanner.workerName} ({cwmsApiBanner.empCode})
+              </div>
+              <div style={{ fontWeight: 600 }}>{cwmsApiBanner.message}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCwmsApiBanner(null)}
+            aria-label="Dismiss CWMS API result"
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit', padding: '0.15rem' }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {/* Stage Queue Tabs: Pending vs Completed Lists */}
       {currentRole !== ROLES.ADMIN && (
@@ -330,66 +535,168 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         <table className="data-table">
           <thead>
             <tr>
-              <th>Worker ID / Ref</th>
-              <th>Candidate Identity</th>
-              <th>Trade & Contractor</th>
+              <SortableTh sortKey="workerId" label="Worker ID / Ref" />
+              <SortableTh sortKey="tokenNumber" label="Token No." />
+              <SortableTh sortKey="fullName" label="Candidate Identity" />
+              <SortableTh sortKey="tradeContractor" label="Trade & Contractor" />
 
               {/* Conditional columns per department */}
               {currentRole === ROLES.ADMIN && (
                 <>
-                  <th>Current Stage</th>
-                  <th>Medical Vitals</th>
-                  <th>Living Quarters</th>
+                  <SortableTh sortKey="stage" label="Current Stage" />
+                  <SortableTh sortKey="medicalStatus" label="Medical Vitals" />
+                  <SortableTh sortKey="camp" label="Living Quarters" />
                 </>
               )}
 
               {currentRole === ROLES.HR && (
                 <>
-                  <th>Emergency Contact</th>
-                  <th>Current Status</th>
+                  <SortableTh sortKey="emergency" label="Emergency Contact" />
+                  <SortableTh sortKey="stage" label="Current Status" />
                 </>
               )}
 
               {currentRole === ROLES.MEDICAL && (
                 <>
-                  <th>Blood Group & Vitals</th>
-                  <th>Alcohol Screening</th>
-                  <th>Fitness Verdict</th>
+                  <SortableTh sortKey="bloodGroup" label="Blood Group & Vitals" />
+                  <SortableTh sortKey="alcoholTest" label="Alcohol Screening" />
+                  <SortableTh sortKey="medicalStatus" label="Fitness Verdict" />
                 </>
               )}
 
               {currentRole === ROLES.SAFETY && (
                 <>
-                  <th>Medical Clearance</th>
-                  <th>EHS Induction Briefing</th>
-                  <th>PPE Kit Issuance</th>
+                  <SortableTh sortKey="medicalStatus" label="Medical Clearance" />
+                  <SortableTh sortKey="safetyBriefing" label="EHS Induction Briefing" />
+                  <SortableTh sortKey="ppeCount" label="PPE Kit Issuance" />
                 </>
               )}
 
               {currentRole === ROLES.IT && (
                 <>
-                  <th>Assigned ID</th>
-                  <th>Face Biometrics</th>
-                  <th>CWMS Integration</th>
+                  <SortableTh sortKey="workerId" label="Assigned ID" />
+                  <SortableTh sortKey="faceBiometric" label="Face Biometrics" />
+                  <SortableTh sortKey="cwms" label="CWMS Integration" />
                 </>
               )}
 
               {currentRole === ROLES.CAMP && (
                 <>
-                  <th>Assigned ID</th>
-                  <th>Living Quarters</th>
-                  <th>Gate Pass Status</th>
+                  <SortableTh sortKey="workerId" label="Assigned ID" />
+                  <SortableTh sortKey="camp" label="Living Quarters" />
+                  <SortableTh sortKey="gatePass" label="Gate Pass Status" />
                 </>
               )}
 
-              <th>Process Timeline</th>
+              <SortableTh sortKey="createdAt" label="Process Timeline" />
               <th style={{ textAlign: 'right' }}>Department Action</th>
+            </tr>
+
+            {/* Searchable Column Filter Bar */}
+            <tr style={{ backgroundColor: 'var(--bg-surface-subtle, #F8FAFC)' }}>
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '95px' }}
+                  placeholder="Search ID..."
+                  value={colFilters.workerId}
+                  onChange={e => updateColFilter('workerId', e.target.value)}
+                />
+              </th>
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  id="col-search-token"
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
+                  placeholder="Token..."
+                  value={colFilters.tokenNumber}
+                  onChange={e => updateColFilter('tokenNumber', e.target.value)}
+                />
+              </th>
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '125px' }}
+                  placeholder="Name / Mobile..."
+                  value={colFilters.candidate}
+                  onChange={e => updateColFilter('candidate', e.target.value)}
+                />
+              </th>
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '125px' }}
+                  placeholder="Trade / Agency..."
+                  value={colFilters.tradeContractor}
+                  onChange={e => updateColFilter('tradeContractor', e.target.value)}
+                />
+              </th>
+
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
+                  placeholder="Filter..."
+                  value={colFilters.col1}
+                  onChange={e => updateColFilter('col1', e.target.value)}
+                />
+              </th>
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
+                  placeholder="Filter..."
+                  value={colFilters.col2}
+                  onChange={e => updateColFilter('col2', e.target.value)}
+                />
+              </th>
+              {currentRole !== ROLES.HR && (
+                <th style={{ padding: '0.35rem 0.5rem' }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
+                    placeholder="Filter..."
+                    value={colFilters.col3}
+                    onChange={e => updateColFilter('col3', e.target.value)}
+                  />
+                </th>
+              )}
+
+              <th style={{ padding: '0.35rem 0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '95px' }}
+                  placeholder="Date / Status..."
+                  value={colFilters.timeline}
+                  onChange={e => updateColFilter('timeline', e.target.value)}
+                />
+              </th>
+              <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>
+                {hasColFilters && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
+                    onClick={clearColFilters}
+                  >
+                    Clear
+                  </button>
+                )}
+              </th>
             </tr>
           </thead>
           <tbody>
             {paginatedWorkers.length === 0 ? (
               <tr>
-                <td colSpan="8" style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
+                <td colSpan="9" style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
                   {isSyncing && workers.length === 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
                       <div style={{
@@ -454,6 +761,16 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                       <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)' }}>
                         Ref: {worker.id}
                       </div>
+                    </td>
+
+                    <td>
+                      {worker.hr?.tokenNumber ? (
+                        <span className="badge badge-info" style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 800 }}>
+                          {worker.hr.tokenNumber}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>—</span>
+                      )}
                     </td>
 
                     <td>
@@ -635,9 +952,28 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           </span>
                         </td>
                         <td>
-                          <span className="badge badge-info">
-                            {worker.it?.cwmsRegistered ? 'CWMS SYNCED' : 'PENDING SYNC'}
-                          </span>
+                          {worker.it?.cwmsSyncStatus === 'SYNCED' || worker.it?.cwmsRegistered ? (
+                            <span className="badge badge-success">CWMS SYNCED</span>
+                          ) : worker.it?.cwmsSyncStatus === 'FAILED' ? (
+                            <span className="badge badge-danger">PUSH FAILED</span>
+                          ) : (
+                            <span className="badge badge-info">PENDING SYNC</span>
+                          )}
+                          {worker.it?.cwmsLastMessage && (
+                            <div
+                              style={{
+                                fontSize: '0.7rem',
+                                marginTop: '0.2rem',
+                                maxWidth: '210px',
+                                color: worker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-text)' : 'var(--success-text)',
+                                fontWeight: 600,
+                                lineHeight: 1.3
+                              }}
+                              title={worker.it.cwmsLastMessage}
+                            >
+                              {worker.it.cwmsLastMessage}
+                            </div>
+                          )}
                         </td>
                       </>
                     )}
@@ -772,6 +1108,42 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           >
                             <CheckCircle2 size={13} color="var(--success-solid)" />
                             <span>View Record</span>
+                          </button>
+                        )}
+
+                        {/* IT Role Only: Push Employee Master directly to CWMS API */}
+                        {currentRole === ROLES.IT && (
+                          <button
+                            id={`btn-push-cwms-${worker.id}`}
+                            type="button"
+                            className={`btn ${worker.it?.cwmsSyncStatus === 'SYNCED' ? 'btn-secondary' : 'btn-primary'}`}
+                            style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            disabled={pushingCwmsId === worker.id}
+                            onClick={async () => {
+                              setPushingCwmsId(worker.id);
+                              try {
+                                const res = await pushWorkerToCwms(worker.id);
+                                setCwmsApiBanner({
+                                  ok: Boolean(res?.ok),
+                                  apiStatus: res?.apiStatus || (res?.ok ? 200 : 500),
+                                  workerName: worker.hr?.fullName || worker.id,
+                                  empCode: res?.cwmsResult?.result?.emp_code || res?.cwmsResult?.emp_code || worker.assignedWorkerId || worker.id,
+                                  message: res?.ok
+                                    ? (res.message || 'Employee Record Saved.')
+                                    : (res?.error || 'CWMS API push failed.')
+                                });
+                              } finally {
+                                setPushingCwmsId(null);
+                              }
+                            }}
+                            title="Push worker Employee Master data to CWMS AtTrackPlusAPI"
+                          >
+                            <UploadCloud size={13} />
+                            <span>
+                              {pushingCwmsId === worker.id
+                                ? 'Pushing...'
+                                : (worker.it?.cwmsSyncStatus === 'SYNCED' ? 'Re-Push CWMS' : 'Push CWMS')}
+                            </span>
                           </button>
                         )}
 

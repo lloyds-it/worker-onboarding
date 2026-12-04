@@ -51,6 +51,26 @@ BEGIN
         emergencyRelationship VARCHAR(100) NULL,
         emergencyMobile VARCHAR(20) NULL,
         photo VARCHAR(MAX) NULL,
+        tokenNumber VARCHAR(50) NULL,
+        formLanguage VARCHAR(30) NULL,
+        declarationAccepted BIT NULL,
+        submittedByRole VARCHAR(30) NULL,
+        submittedBy VARCHAR(200) NULL,
+        submittedByEmail VARCHAR(200) NULL,
+        submittedAt VARCHAR(50) NULL,
+        hrReviewedBy VARCHAR(200) NULL,
+        hrReviewedAt VARCHAR(50) NULL,
+        cwmsSite VARCHAR(20) NULL,
+        deptCode VARCHAR(30) NULL,
+        designationCode VARCHAR(30) NULL,
+        areaCode VARCHAR(30) NULL,
+        categoryCode VARCHAR(30) NULL,
+        divisionCode VARCHAR(30) NULL,
+        esicNo VARCHAR(50) NULL,
+        uanNo VARCHAR(50) NULL,
+        functionCode VARCHAR(50) NULL,
+        leaveGroup VARCHAR(50) NULL,
+        emailId VARCHAR(200) NULL,
         registeredAt VARCHAR(50) NULL
     );
     ALTER TABLE dbo.WorkerHRData ADD CONSTRAINT PK_WorkerHRData PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED;
@@ -117,6 +137,9 @@ BEGIN
         undertakingAccepted BIT NULL,
         itAdminSignature VARCHAR(200) NULL,
         itDate VARCHAR(50) NULL,
+        cwmsSyncStatus VARCHAR(30) NULL,
+        cwmsSyncedAt VARCHAR(50) NULL,
+        cwmsLastMessage VARCHAR(500) NULL,
         enrolledAt VARCHAR(50) NULL
     );
     ALTER TABLE dbo.WorkerITBiometrics ADD CONSTRAINT PK_WorkerITBiometrics PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED;

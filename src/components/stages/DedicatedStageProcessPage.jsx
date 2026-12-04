@@ -232,6 +232,18 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
           }}>
             {worker.assignedWorkerId || worker.id}
           </span>
+          <span style={{
+            fontFamily: 'var(--font-family-mono)',
+            fontSize: '0.8rem',
+            fontWeight: 700,
+            padding: '0.35rem 0.65rem',
+            backgroundColor: 'rgba(2, 132, 199, 0.1)',
+            color: '#0369A1',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid rgba(2, 132, 199, 0.25)'
+          }}>
+            Token: {worker.hr?.tokenNumber || '—'}
+          </span>
         </div>
       </div>
 
@@ -291,6 +303,12 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', fontSize: '0.8rem', borderTop: '1px solid var(--border-light)', paddingTop: '1rem' }}>
+            <div>
+              <span style={{ color: 'var(--text-muted)' }}>Token Number (Fixed):</span>
+              <div style={{ fontWeight: 800, fontFamily: 'var(--font-family-mono)', color: worker.hr?.tokenNumber ? '#0369A1' : 'var(--text-muted)' }}>
+                {worker.hr?.tokenNumber || '—'}
+              </div>
+            </div>
             <div>
               <span style={{ color: 'var(--text-muted)' }}>Father/Husband:</span>
               <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{worker.hr?.fatherHusbandName || '—'}</div>

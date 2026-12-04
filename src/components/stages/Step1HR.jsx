@@ -1,22 +1,26 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Building2, Wrench, RefreshCw, BadgeCheck } from 'lucide-react';
-import { TRADES, ID_TYPES } from '../../types/constants';
+import { ID_TYPES } from '../../types/constants';
+import {
+  CWMS_SITES,
+  CWMS_AREA_CODES,
+  CWMS_CATEGORIES,
+  CWMS_DEPTS,
+  CWMS_DIVISIONS,
+  CWMS_DESIGNATIONS,
+  TRADE_TO_CWMS_DESIGNATION
+} from '../../types/cwmsMasters';
 import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { SearchableSelect } from '../common/SearchableSelect';
 
-export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
+export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null }) => {
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
 
   const idTypeOptions = useMemo(() => {
     const base = Array.isArray(dropdownMasters?.idTypes) && dropdownMasters.idTypes.length > 0 ? dropdownMasters.idTypes : ID_TYPES;
     return initialData?.idProofType && !base.includes(initialData.idProofType) ? [...base, initialData.idProofType] : base;
-  }, [dropdownMasters, initialData]);
-
-  const tradeOptions = useMemo(() => {
-    const base = Array.isArray(dropdownMasters?.trades) && dropdownMasters.trades.length > 0 ? dropdownMasters.trades : TRADES;
-    return initialData?.trade && !base.includes(initialData.trade) ? [...base, initialData.trade] : base;
   }, [dropdownMasters, initialData]);
 
   const genderOptions = useMemo(() => {
@@ -44,6 +48,30 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
     }
     return activeLocs;
   }, [locations, initialData]);
+
+  const cwmsSiteOptions = useMemo(() => (
+    dropdownMasters?.cwmsSites?.length ? dropdownMasters.cwmsSites : CWMS_SITES
+  ), [dropdownMasters]);
+
+  const cwmsAreaOptions = useMemo(() => (
+    dropdownMasters?.cwmsAreaCodes?.length ? dropdownMasters.cwmsAreaCodes : CWMS_AREA_CODES
+  ), [dropdownMasters]);
+
+  const cwmsAllCategories = useMemo(() => (
+    dropdownMasters?.cwmsCategories?.length ? dropdownMasters.cwmsCategories : CWMS_CATEGORIES
+  ), [dropdownMasters]);
+
+  const cwmsAllDepts = useMemo(() => (
+    dropdownMasters?.cwmsDepts?.length ? dropdownMasters.cwmsDepts : CWMS_DEPTS
+  ), [dropdownMasters]);
+
+  const cwmsDivisionOptions = useMemo(() => (
+    dropdownMasters?.cwmsDivisions?.length ? dropdownMasters.cwmsDivisions : CWMS_DIVISIONS
+  ), [dropdownMasters]);
+
+  const cwmsDesignationOptions = useMemo(() => (
+    dropdownMasters?.cwmsDesignations?.length ? dropdownMasters.cwmsDesignations : CWMS_DESIGNATIONS
+  ), [dropdownMasters]);
 
   const resolveLocationName = (locCode, fallbackName = '') => {
     const matched = availableLocations.find(l => l.locationCode === locCode);
@@ -83,13 +111,32 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
     return !em || em === mob;
   });
 
+  const resolveCwmsDesignationLabel = (code) => {
+    const clean = String(code || '').trim();
+    if (!clean) return '';
+    return cwmsDesignationOptions.find(d => String(d.value) === clean)?.label || '';
+  };
+
+  const resolveCwmsSiteLabel = (siteCode) => {
+    const clean = String(siteCode || '').trim();
+    if (!clean) return '';
+    return cwmsSiteOptions.find(s => String(s.value) === clean)?.label || '';
+  };
+
   const buildInitialForm = (data) => {
     const code = data?.contractorCode || initialContractor?.contractorCode || '';
     const loc = data?.locationCode || initialContractor?.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE;
     const locName = data?.locationName || resolveLocationName(loc, initialContractor?.locationName || '');
     const mob = data?.mobileNumber || '';
+    const defaultSite = data?.cwmsSite || (data ? '' : (cwmsSiteOptions[0]?.value || '5500'));
+    const siteCategories = cwmsAllCategories.filter(c => !c.site || String(c.site) === String(defaultSite));
+    const siteDepts = cwmsAllDepts.filter(d => !d.site || String(d.site) === String(defaultSite));
+    const defaultDesignation = data?.designationCode || (data ? '' : ((data?.trade && TRADE_TO_CWMS_DESIGNATION[data.trade]) || cwmsDesignationOptions[0]?.value || ''));
+    const resolvedTrade = data?.trade || resolveCwmsDesignationLabel(defaultDesignation) || 'HELPER';
+    const resolvedSiteLabel = resolveCwmsSiteLabel(defaultSite);
     return {
       assignedWorkerId: data?.assignedWorkerId || generateEmployeeId(workers, code, loc),
+      tokenNumber: data?.tokenNumber || '',
       fullName: data?.fullName || '',
       fatherHusbandName: data?.fatherHusbandName || '',
       dob: data?.dob || '',
@@ -101,18 +148,29 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
       contractorName: data?.contractorName || initialContractor?.companyName || '',
       contractorCode: code,
       locationCode: loc,
-      locationName: locName,
+      locationName: locName || resolvedSiteLabel,
       contractorLicense: data?.contractorLicense || initialContractor?.licenseNo || '',
-      trade: data?.trade || tradeOptions[0] || TRADES[0],
+      trade: resolvedTrade,
       photo: data?.photo || '',
       address: data?.address || '',
-      workingLocation: data?.workingLocation || locName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI',
-      activity: data?.activity || (data?.trade ? `${data.trade} & Structural Work` : 'Welding & Structural Fabrication'),
+      workingLocation: data?.workingLocation || (resolvedSiteLabel ? `LLOYDS METALS AND ENERGY LIMITED - ${resolvedSiteLabel}` : locName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'),
+      activity: data?.activity || `${resolvedTrade} & Plant Operations`,
       emergencyPerson: data?.emergencyPerson || '',
       emergencyRelationship: data?.emergencyRelationship || '',
       emergencyMobile: data?.emergencyMobile || mob,
       formLanguage: data?.formLanguage || 'EN_HI',
-      declarationAccepted: data ? (data.declarationAccepted ?? true) : false
+      cwmsSite: defaultSite,
+      categoryCode: data?.categoryCode || (data ? '' : (siteCategories[0]?.value || '')),
+      deptCode: data?.deptCode || (data ? '' : (siteDepts[0]?.value || '')),
+      divisionCode: data?.divisionCode || (data ? '' : (cwmsDivisionOptions[0]?.value || '')),
+      designationCode: defaultDesignation,
+      areaCode: data?.areaCode || cwmsAreaOptions[0]?.value || '601',
+      esicNo: data?.esicNo || '',
+      uanNo: data?.uanNo || '',
+      functionCode: data?.functionCode || '',
+      leaveGroup: data?.leaveGroup || '',
+      emailId: data?.emailId || '',
+      declarationAccepted: true
     };
   };
 
@@ -225,8 +283,27 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
           next.assignedWorkerId = generateEmployeeId(workers, next.contractorCode, normalizedValue);
         }
       }
-      if (field === 'trade' && !prev.activity) {
-        next.activity = `${value} & Plant Operations`;
+      if (field === 'designationCode') {
+        const desigLabel = resolveCwmsDesignationLabel(normalizedValue);
+        if (desigLabel) {
+          next.trade = desigLabel;
+          if (!prev.activity || prev.activity === `${prev.trade} & Plant Operations` || prev.activity === 'Welding & Structural Fabrication') {
+            next.activity = `${desigLabel} & Plant Operations`;
+          }
+        }
+      }
+      if (field === 'cwmsSite') {
+        const nextCats = cwmsAllCategories.filter(c => !c.site || String(c.site) === String(normalizedValue));
+        const nextDepts = cwmsAllDepts.filter(d => !d.site || String(d.site) === String(normalizedValue));
+        next.categoryCode = nextCats.some(c => c.value === prev.categoryCode) ? prev.categoryCode : (nextCats[0]?.value || '');
+        next.deptCode = nextDepts.some(d => d.value === prev.deptCode) ? prev.deptCode : (nextDepts[0]?.value || '');
+        const siteLabel = resolveCwmsSiteLabel(normalizedValue);
+        if (siteLabel) {
+          next.locationName = siteLabel;
+          if (!prev.workingLocation || prev.workingLocation.startsWith('LLOYDS METALS AND ENERGY LIMITED')) {
+            next.workingLocation = `LLOYDS METALS AND ENERGY LIMITED - ${siteLabel}`;
+          }
+        }
       }
       return next;
     });
@@ -235,18 +312,33 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
     }
   };
 
+  const filteredCwmsCategories = useMemo(() => {
+    const site = String(formData.cwmsSite || '').trim();
+    const list = site ? cwmsAllCategories.filter(c => !c.site || String(c.site) === site) : cwmsAllCategories;
+    if (formData.categoryCode && !list.some(c => c.value === formData.categoryCode)) {
+      return [...list, { site, value: formData.categoryCode, label: formData.categoryCode }];
+    }
+    return list;
+  }, [cwmsAllCategories, formData.cwmsSite, formData.categoryCode]);
+
+  const filteredCwmsDepts = useMemo(() => {
+    const site = String(formData.cwmsSite || '').trim();
+    const list = site ? cwmsAllDepts.filter(d => !d.site || String(d.site) === site) : cwmsAllDepts;
+    if (formData.deptCode && !list.some(d => d.value === formData.deptCode)) {
+      return [...list, { site, value: formData.deptCode, label: formData.deptCode }];
+    }
+    return list;
+  }, [cwmsAllDepts, formData.cwmsSite, formData.deptCode]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isReadOnly || isSubmitting) return;
 
     const validation = validateHRStep(formData, {
       existingWorkers: workers,
-      currentWorkerId: initialData?.id || null
+      currentWorkerId: initialData?.id || null,
+      requireCwms: !initialData || Boolean(formData.cwmsSite)
     });
-    if (!formData.declarationAccepted) {
-      validation.errors.declarationAccepted = 'Worker consent declaration (personal details, Aadhaar & mobile usage) must be confirmed.';
-      validation.isValid = false;
-    }
     if (!validation.isValid) {
       setErrors(validation.errors);
       const firstErrorEl = document.querySelector('.form-input.error');
@@ -319,8 +411,8 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
       )}
 
       <div className="form-grid">
-        {/* Employee ID (Created at HR Start Page) */}
-        <div className="form-group" style={{ gridColumn: '1 / -1' }}>
+        {/* Employee ID & Optional Token Number */}
+        <div className="form-group">
           <label htmlFor="worker-employee-id" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <BadgeCheck size={15} color="var(--brand-primary)" />
             <span>Employee ID (Assigned at HR Intake) <span className="required">*</span></span>
@@ -359,6 +451,26 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
             )}
           </div>
           {errors.assignedWorkerId && <span className="error-text">{errors.assignedWorkerId}</span>}
+        </div>
+
+        {/* Token Number (Optional, shown fixed across all stages) */}
+        <div className="form-group">
+          <label htmlFor="worker-token-number">
+            Token Number <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 500 }}>(Optional)</span>
+          </label>
+          <input
+            id="worker-token-number"
+            type="text"
+            className="form-input"
+            placeholder="e.g. TKN-104 (Optional)"
+            value={formData.tokenNumber || ''}
+            onChange={(e) => handleChange('tokenNumber', e.target.value.toUpperCase())}
+            disabled={isReadOnly}
+            style={{
+              fontFamily: 'var(--font-family-mono)',
+              fontWeight: 700
+            }}
+          />
         </div>
 
         {/* Worker Full Name */}
@@ -550,28 +662,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
           />
         </div>
 
-        {/* Location Code & Location Name Dropdown */}
-        <div className="form-group">
-          <label htmlFor="worker-location-code">
-            Location Code &amp; Name <span className="required">*</span>
-          </label>
-          <SearchableSelect
-            id="worker-location-code"
-            className="form-select"
-            value={formData.locationCode || DEFAULT_LOCATION_CODE}
-            onChange={(e) => handleChange('locationCode', e.target.value)}
-            disabled={isReadOnly}
-            style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}
-            searchPlaceholder="Search location code or name..."
-          >
-            {availableLocations.map(loc => (
-              <option key={loc.id || loc.locationCode} value={loc.locationCode}>
-                {loc.locationCode} — {loc.locationName}
-              </option>
-            ))}
-          </SearchableSelect>
-        </div>
-
         {/* Contractor License */}
         <div className="form-group">
           <label htmlFor="contractor-license">Contractor License No.</label>
@@ -582,41 +672,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
             value={formData.contractorLicense}
             readOnly
             style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
-          />
-        </div>
-
-        {/* Trade Category */}
-        <div className="form-group">
-          <label htmlFor="worker-trade">
-            Trade / Skill Category <span className="required">*</span>
-          </label>
-          <SearchableSelect
-            id="worker-trade"
-            className="form-select"
-            value={formData.trade}
-            onChange={(e) => handleChange('trade', e.target.value)}
-            disabled={isReadOnly}
-            searchPlaceholder="Search trade..."
-          >
-            {tradeOptions.map(trade => (
-              <option key={trade} value={trade}>{trade}</option>
-            ))}
-          </SearchableSelect>
-        </div>
-
-        {/* Working Location (Printed on Gate Pass ID Card) */}
-        <div className="form-group">
-          <label htmlFor="worker-location">
-            Working Location (Plant Area)
-          </label>
-          <input
-            id="worker-location"
-            type="text"
-            className="form-input"
-            placeholder="e.g. LLOYDS METALS AND ENERGY LIMITED HEDRI"
-            value={formData.workingLocation}
-            onChange={(e) => handleChange('workingLocation', e.target.value)}
-            disabled={isReadOnly}
           />
         </div>
 
@@ -743,49 +798,133 @@ export const Step1HR = ({ initialData, onSave, isReadOnly }) => {
         </div>
       </div>
 
-      {/* Worker Consent & Personal Data Declaration */}
-      <div style={{
-        marginTop: '1.5rem',
-        padding: '1rem 1.15rem',
-        backgroundColor: 'var(--bg-surface-subtle, #F8FAFC)',
-        border: errors.declarationAccepted ? '1.5px solid var(--danger-solid, #EF4444)' : '1px solid var(--border-medium, #CBD5E1)',
-        borderRadius: 'var(--radius-md, 8px)'
-      }}>
-        <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.45rem' }}>
-          Worker Consent &amp; Data Declaration (श्रमिक सहमति घोषणा / कामगार संमती घोषणापत्र) <span className="required">*</span>
-        </div>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', cursor: isReadOnly ? 'default' : 'pointer', fontSize: '0.82rem', lineHeight: 1.5, color: 'var(--text-secondary)' }}>
-          <input
-            id="worker-declaration-consent"
-            type="checkbox"
-            checked={Boolean(formData.declarationAccepted)}
-            onChange={(e) => handleChange('declarationAccepted', e.target.checked)}
-            disabled={isReadOnly}
-            style={{ marginTop: '0.25rem', width: '16px', height: '16px', flexShrink: 0 }}
-          />
-          <span>
-            <strong>I agree to use my personal details, Aadhaar card, and phone number for employee confirmation and to use this information in other worker-related software platforms.</strong>
-            <br />
-            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              मैं कर्मचारी पुष्टि के लिए अपने व्यक्तिगत विवरण, आधार कार्ड और फोन नंबर के उपयोग तथा इस जानकारी को अन्य श्रमिक-संबंधी सॉफ्टवेयर में उपयोग करने के लिए सहमत हूँ।
-            </span>
+      {/* CWMS Attendance Master Mapping Details */}
+      <div style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-light)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+          <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <Building2 size={16} color="var(--brand-primary)" />
+            <span>CWMS Attendance Master Details (For IT Master Push)</span>
+          </h4>
+          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            Establishment: 101 • Grade: 100 • Area Default: 601
           </span>
-        </label>
-        {errors.declarationAccepted && <span className="error-text" style={{ display: 'block', marginTop: '0.35rem' }}>{errors.declarationAccepted}</span>}
+        </div>
+
+        <div className="form-grid">
+          <div className="form-group">
+            <label htmlFor="cwms-site">
+              CWMS Site Code <span className="required">*</span>
+            </label>
+            <SearchableSelect
+              id="cwms-site"
+              className={`form-select ${errors.cwmsSite ? 'error' : ''}`}
+              value={formData.cwmsSite || ''}
+              onChange={(e) => handleChange('cwmsSite', e.target.value)}
+              disabled={isReadOnly}
+              searchPlaceholder="Search CWMS site..."
+            >
+              <option value="">-- Select Site Code --</option>
+              {cwmsSiteOptions.map(s => (
+                <option key={s.value} value={s.value}>{s.value} — {s.label}</option>
+              ))}
+            </SearchableSelect>
+            {errors.cwmsSite && <span className="error-text">{errors.cwmsSite}</span>}
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="cwms-category">
+              Category Code <span className="required">*</span>
+            </label>
+            <SearchableSelect
+              id="cwms-category"
+              className={`form-select ${errors.categoryCode ? 'error' : ''}`}
+              value={formData.categoryCode || ''}
+              onChange={(e) => handleChange('categoryCode', e.target.value)}
+              disabled={isReadOnly}
+              searchPlaceholder="Search category..."
+            >
+              <option value="">-- Select Category --</option>
+              {filteredCwmsCategories.map(c => (
+                <option key={`${c.site || 'ALL'}-${c.value}`} value={c.value}>{c.value} — {c.label}</option>
+              ))}
+            </SearchableSelect>
+            {errors.categoryCode && <span className="error-text">{errors.categoryCode}</span>}
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="cwms-dept">
+              Department Code <span className="required">*</span>
+            </label>
+            <SearchableSelect
+              id="cwms-dept"
+              className={`form-select ${errors.deptCode ? 'error' : ''}`}
+              value={formData.deptCode || ''}
+              onChange={(e) => handleChange('deptCode', e.target.value)}
+              disabled={isReadOnly}
+              searchPlaceholder="Search department..."
+            >
+              <option value="">-- Select Department --</option>
+              {filteredCwmsDepts.map(d => (
+                <option key={`${d.site || 'ALL'}-${d.value}`} value={d.value}>{d.value} — {d.label}</option>
+              ))}
+            </SearchableSelect>
+            {errors.deptCode && <span className="error-text">{errors.deptCode}</span>}
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="cwms-division">
+              Division Code <span className="required">*</span>
+            </label>
+            <SearchableSelect
+              id="cwms-division"
+              className={`form-select ${errors.divisionCode ? 'error' : ''}`}
+              value={formData.divisionCode || ''}
+              onChange={(e) => handleChange('divisionCode', e.target.value)}
+              disabled={isReadOnly}
+              searchPlaceholder="Search division..."
+            >
+              <option value="">-- Select Division --</option>
+              {cwmsDivisionOptions.map(d => (
+                <option key={d.value} value={d.value}>{d.value} — {d.label}</option>
+              ))}
+            </SearchableSelect>
+            {errors.divisionCode && <span className="error-text">{errors.divisionCode}</span>}
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="cwms-designation">
+              Designation Code <span className="required">*</span>
+            </label>
+            <SearchableSelect
+              id="cwms-designation"
+              className={`form-select ${errors.designationCode ? 'error' : ''}`}
+              value={formData.designationCode || ''}
+              onChange={(e) => handleChange('designationCode', e.target.value)}
+              disabled={isReadOnly}
+              searchPlaceholder="Search designation code or name..."
+            >
+              <option value="">-- Select Designation --</option>
+              {cwmsDesignationOptions.map(d => (
+                <option key={d.value} value={d.value}>{d.value} — {d.label}</option>
+              ))}
+            </SearchableSelect>
+            {errors.designationCode && <span className="error-text">{errors.designationCode}</span>}
+          </div>
+        </div>
       </div>
 
       {!isReadOnly && (
         <div style={{ marginTop: '2rem', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
           {Object.keys(errors).length > 0 && (
             <div style={{ color: 'var(--danger-solid, #EF4444)', fontSize: '0.82rem', fontWeight: 600 }}>
-              * Please resolve the required fields above before routing to Medical Team.
+              * Please resolve the required fields above before submitting.
             </div>
           )}
           <button id="btn-save-step1" type="submit" disabled={isSubmitting} className="btn btn-primary">
             <span>
               {isSubmitting
-                ? (initialData ? 'Saving Changes...' : 'Routing Candidate...')
-                : (initialData ? 'Update HR Details' : 'Save & Route to Medical Team')}
+                ? (initialData ? 'Saving Changes...' : 'Submitting Candidate...')
+                : (submitLabel || (initialData ? 'Update HR Details' : 'Save & Route to Medical Team'))}
             </span>
             <CheckCircle2 size={16} />
           </button>

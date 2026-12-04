@@ -1859,56 +1859,60 @@ a {
 .id-fields-list {
   display: flex;
   flex-direction: column;
-  gap: 6.5px;
+  gap: 5px;
   margin-bottom: 6px;
   flex: 1;
 }
 
 .id-field-row {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   width: 100%;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
+  gap: 2px;
 }
 
 .id-field-label {
   font-weight: 800;
   color: #000000;
   white-space: nowrap;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
 }
 
 .id-front-label {
-  width: 96px;
+  width: 86px;
   display: inline-flex;
   justify-content: space-between;
-  align-items: flex-end;
-  padding-right: 5px;
+  align-items: flex-start;
+  padding-right: 4px;
   flex-shrink: 0;
 }
 
 .id-back-label {
   flex-shrink: 0;
   white-space: nowrap;
-  margin-right: 5px;
+  margin-right: 4px;
   font-weight: 800;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
 }
 
 .id-field-line {
   flex: 1;
-  border-bottom: 1.2px solid #000000;
-  min-height: 18px;
-  padding-left: 4px;
+  min-width: 0;
+  border-bottom: 1.1px solid #000000;
+  min-height: 15px;
+  padding-left: 3px;
   padding-bottom: 1px;
   font-weight: 700;
   color: #000000;
-  font-size: 0.75rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: flex;
-  align-items: flex-end;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  display: block;
 }
 
 .id-line-short {
@@ -1989,48 +1993,51 @@ a {
 
 .id-address-first-row {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   width: 100%;
+  gap: 3px;
 }
 
 .id-address-label {
   font-weight: 800;
-  font-size: 0.78rem;
-  margin-right: 4px;
+  font-size: 0.72rem;
+  margin-right: 3px;
   white-space: nowrap;
   flex-shrink: 0;
+  line-height: 1.25;
 }
 
 .id-address-first-line {
   flex: 1;
-  border-bottom: 1.2px solid #000000;
-  min-height: 18px;
-  padding-left: 4px;
-  padding-bottom: 1px;
+  min-width: 0;
+  border-bottom: 1.1px solid #000000;
+  min-height: 16px;
+  padding-left: 3px;
+  padding-bottom: 2px;
   font-weight: 700;
-  font-size: 0.72rem;
+  font-size: 0.67rem;
+  line-height: 1.25;
   color: #000000;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: flex;
-  align-items: flex-end;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  display: block;
 }
 
 .id-address-line {
-  border-bottom: 1.2px solid #000000;
-  height: 18px;
+  border-bottom: 1.1px solid #000000;
+  min-height: 15px;
   width: 100%;
-  font-size: 0.72rem;
+  font-size: 0.67rem;
+  line-height: 1.25;
   font-weight: 700;
-  padding-left: 4px;
+  padding-left: 3px;
   color: #000000;
   margin-top: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: flex;
-  align-items: flex-end;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  display: block;
   box-sizing: border-box;
 }
 
@@ -2114,29 +2121,133 @@ a {
     background: #FFFFFF !important;
   }
 
+  .id-print-split-grid {
+    display: block !important;
+    width: 100% !important;
+  }
+
   .id-dual-print-sheet {
     display: flex !important;
     flex-direction: row !important;
-    gap: 8mm !important;
+    gap: 6mm !important;
     padding: 0 !important;
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
-    margin: 8mm auto !important;
+    margin: 4mm auto !important;
     justify-content: center !important;
+    align-items: stretch !important;
     page-break-inside: avoid !important;
+  }
+
+  .id-single-card-container {
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
   }
 
   .id-card-face {
     box-shadow: none !important;
     border: 1.2px solid #000000 !important;
-    width: 63mm !important;
-    height: 98mm !important;
+    width: 72mm !important;
+    min-height: 104mm !important;
+    height: auto !important;
+    padding: 3.5mm 3.5mm !important;
+    overflow: visible !important;
     page-break-inside: avoid !important;
+  }
+
+  .id-card-title-red {
+    font-size: 10.5pt !important;
+    line-height: 1.1 !important;
+  }
+
+  .id-card-subtitle-working {
+    font-size: 6.8pt !important;
+  }
+
+  .id-card-company-name {
+    font-size: 6.3pt !important;
+    line-height: 1.15 !important;
+  }
+
+  .id-photo-container {
+    margin: 2mm 0 !important;
+  }
+
+  .id-photo-box {
+    width: 21mm !important;
+    height: 23mm !important;
+  }
+
+  .id-fields-list {
+    gap: 1.4mm !important;
+  }
+
+  .id-field-row {
+    font-size: 6.6pt !important;
+    align-items: flex-start !important;
+  }
+
+  .id-field-label,
+  .id-back-label,
+  .id-label-inline,
+  .id-address-label,
+  .id-aadhar-label {
+    font-size: 6.6pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .id-front-label {
+    width: 20mm !important;
+    padding-right: 1mm !important;
+  }
+
+  .id-field-line,
+  .id-address-first-line,
+  .id-address-line {
+    font-size: 6.4pt !important;
+    line-height: 1.2 !important;
+    min-height: 3.6mm !important;
+    height: auto !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+
+  .id-line-short {
+    min-width: 10mm !important;
+  }
+
+  .id-aadhar-grid {
+    height: 4.5mm !important;
+    min-width: 0 !important;
+  }
+
+  .id-aadhar-box {
+    font-size: 6.5pt !important;
+  }
+
+  .id-issuing-red {
+    font-size: 6.6pt !important;
+  }
+
+  .id-issuing-company {
+    font-size: 6pt !important;
+    line-height: 1.15 !important;
+  }
+
+  .id-back-disclaimer {
+    font-size: 6pt !important;
+    padding-top: 2mm !important;
   }
 
   .id-print-fold-line {
     border-left: 1px dashed #475569 !important;
+    margin: 0 2mm !important;
+    padding-left: 0 !important;
   }
 }
 

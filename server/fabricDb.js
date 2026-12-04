@@ -179,10 +179,10 @@ const clipStr = (val, maxLen) => {
 
 const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkersMaster' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkersMaster (id VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, stage INT NOT NULL, status VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, contractorName VARCHAR(200) NULL, trade VARCHAR(100) NULL, mobileNumber VARCHAR(20) NULL, createdAt VARCHAR(50) NULL, updatedAt VARCHAR(50) NULL, completedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkersMaster ADD CONSTRAINT PK_WorkersMaster PRIMARY KEY NONCLUSTERED (id) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerHRData' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, registeredAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerHRData ADD CONSTRAINT PK_WorkerHRData PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
+  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerHRData' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, tokenNumber VARCHAR(50) NULL, formLanguage VARCHAR(30) NULL, declarationAccepted BIT NULL, submittedByRole VARCHAR(30) NULL, submittedBy VARCHAR(200) NULL, submittedByEmail VARCHAR(200) NULL, submittedAt VARCHAR(50) NULL, hrReviewedBy VARCHAR(200) NULL, hrReviewedAt VARCHAR(50) NULL, cwmsSite VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, areaCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, esicNo VARCHAR(50) NULL, uanNo VARCHAR(50) NULL, functionCode VARCHAR(50) NULL, leaveGroup VARCHAR(50) NULL, emailId VARCHAR(200) NULL, registeredAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerHRData ADD CONSTRAINT PK_WorkerHRData PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
   `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerMedicalVitals' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerMedicalVitals (workerId VARCHAR(50) NOT NULL, bloodGroup VARCHAR(20) NULL, heightCm INT NULL, weightKg INT NULL, bmi VARCHAR(20) NULL, bmiCategory VARCHAR(50) NULL, bpSystolic INT NULL, bpDiastolic INT NULL, spo2 INT NULL, pulseRate INT NULL, respirationRate INT NULL, rbs INT NULL, alcoholTest VARCHAR(20) NULL, visionTest VARCHAR(50) NULL, hearingTest VARCHAR(50) NULL, vertigoTest VARCHAR(50) NULL, existingIllness VARCHAR(500) NULL, fitnessStatus VARCHAR(50) NULL, examinerName VARCHAR(200) NULL, remarks VARCHAR(1000) NULL, followUpDays INT NULL, followUpDate VARCHAR(50) NULL, followUpNotified BIT NULL, medicalHistoryJson VARCHAR(MAX) NULL, examinedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerMedicalVitals ADD CONSTRAINT PK_WorkerMedicalVitals PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
   `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerSafetyInduction' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerSafetyInduction (workerId VARCHAR(50) NOT NULL, briefingDone BIT NULL, topicsCovered VARCHAR(2000) NULL, ppeIssued VARCHAR(2000) NULL, ppeNotes VARCHAR(500) NULL, safetyOfficerName VARCHAR(200) NULL, safetyDate VARCHAR(50) NULL, inductedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerSafetyInduction ADD CONSTRAINT PK_WorkerSafetyInduction PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerITBiometrics' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, enrolledAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerITBiometrics ADD CONSTRAINT PK_WorkerITBiometrics PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
+  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerITBiometrics' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, cwmsSyncStatus VARCHAR(30) NULL, cwmsSyncedAt VARCHAR(50) NULL, cwmsLastMessage VARCHAR(500) NULL, enrolledAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerITBiometrics ADD CONSTRAINT PK_WorkerITBiometrics PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
   `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerCampAllocation' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerCampAllocation (workerId VARCHAR(50) NOT NULL, campName VARCHAR(100) NULL, blockNo VARCHAR(50) NULL, roomNo VARCHAR(50) NULL, bedNo VARCHAR(50) NULL, gatePassActive BIT NULL, allocatedBy VARCHAR(200) NULL, allocationDate VARCHAR(50) NULL, contractorSupervisor VARCHAR(200) NULL, supervisorMobile VARCHAR(30) NULL, allocatedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerCampAllocation ADD CONSTRAINT PK_WorkerCampAllocation PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkersMaster' AND COLUMN_NAME = 'completedAt') BEGIN ALTER TABLE dbo.WorkersMaster ADD completedAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'photo') BEGIN ALTER TABLE dbo.WorkerHRData ADD photo VARCHAR(MAX) NULL; END;`,
@@ -195,6 +195,27 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'registeredAt') BEGIN ALTER TABLE dbo.WorkerHRData ADD registeredAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'formLanguage') BEGIN ALTER TABLE dbo.WorkerHRData ADD formLanguage VARCHAR(30) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'declarationAccepted') BEGIN ALTER TABLE dbo.WorkerHRData ADD declarationAccepted BIT NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'tokenNumber') BEGIN ALTER TABLE dbo.WorkerHRData ADD tokenNumber VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'submittedByRole') BEGIN ALTER TABLE dbo.WorkerHRData ADD submittedByRole VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'submittedBy') BEGIN ALTER TABLE dbo.WorkerHRData ADD submittedBy VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'submittedByEmail') BEGIN ALTER TABLE dbo.WorkerHRData ADD submittedByEmail VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'submittedAt') BEGIN ALTER TABLE dbo.WorkerHRData ADD submittedAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'hrReviewedBy') BEGIN ALTER TABLE dbo.WorkerHRData ADD hrReviewedBy VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'hrReviewedAt') BEGIN ALTER TABLE dbo.WorkerHRData ADD hrReviewedAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'cwmsSite') BEGIN ALTER TABLE dbo.WorkerHRData ADD cwmsSite VARCHAR(20) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'deptCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD deptCode VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'designationCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD designationCode VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'areaCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD areaCode VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'categoryCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD categoryCode VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'divisionCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD divisionCode VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'esicNo') BEGIN ALTER TABLE dbo.WorkerHRData ADD esicNo VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'uanNo') BEGIN ALTER TABLE dbo.WorkerHRData ADD uanNo VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'functionCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD functionCode VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'leaveGroup') BEGIN ALTER TABLE dbo.WorkerHRData ADD leaveGroup VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'emailId') BEGIN ALTER TABLE dbo.WorkerHRData ADD emailId VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsSyncStatus') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsSyncStatus VARCHAR(30) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsSyncedAt') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsSyncedAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsLastMessage') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsLastMessage VARCHAR(500) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'contractorSupervisor') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD contractorSupervisor VARCHAR(200) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'supervisorMobile') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD supervisorMobile VARCHAR(30) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'allocatedAt') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD allocatedAt VARCHAR(50) NULL; END;`,
@@ -306,6 +327,14 @@ export const resolveEffectiveStageAndStatus = (worker) => {
     }
   }
 
+  if (rawStage === 1 && (worker.status === 'PENDING_HR_REVIEW' || (worker.hr?.submittedByRole === 'CONTRACTOR' && !worker.hr?.hrReviewedAt))) {
+    return {
+      stage: 1,
+      status: 'PENDING_HR_REVIEW',
+      completedAt: null
+    };
+  }
+
   if (rawStage === null || rawStage === undefined || rawStage === 0 || rawStage === 1) {
     return {
       stage: 2,
@@ -396,11 +425,13 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
     const mismatchRes = await targetPool.request().query(`
       SELECT
         w.id, w.assignedWorkerId, w.stage, w.status, w.updatedAt, w.completedAt,
+        hr.submittedByRole, hr.hrReviewedAt,
         m.fitnessStatus, m.examinedAt,
         s.briefingDone, s.safetyOfficerName, s.inductedAt,
         it.assignedWorkerId AS itAssignedId, it.faceBiometricRegistered, it.itAdminSignature, it.enrolledAt,
         c.campName, c.gatePassActive, c.allocatedAt
       FROM dbo.WorkersMaster w
+      LEFT JOIN dbo.WorkerHRData hr ON w.id = hr.workerId
       LEFT JOIN dbo.WorkerMedicalVitals m ON w.id = m.workerId
       LEFT JOIN dbo.WorkerSafetyInduction s ON w.id = s.workerId
       LEFT JOIN dbo.WorkerITBiometrics it ON w.id = it.workerId
@@ -413,6 +444,7 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
         status: row.status,
         updatedAt: row.updatedAt,
         completedAt: row.completedAt,
+        hr: (row.submittedByRole || row.hrReviewedAt) ? { submittedByRole: row.submittedByRole, hrReviewedAt: row.hrReviewedAt } : null,
         medical: row.fitnessStatus ? { fitnessStatus: row.fitnessStatus, examinedAt: row.examinedAt } : null,
         safety: (row.briefingDone !== null || row.safetyOfficerName) ? { briefingDone: !!row.briefingDone, safetyOfficerName: row.safetyOfficerName, inductedAt: row.inductedAt } : null,
         it: (row.faceBiometricRegistered !== null || row.itAdminSignature) ? { faceBiometricRegistered: !!row.faceBiometricRegistered, itAdminSignature: row.itAdminSignature, enrolledAt: row.enrolledAt } : null,
@@ -973,10 +1005,10 @@ export const dbGetAllWorkers = async () => {
     const query = `
       SELECT 
         w.id, w.assignedWorkerId, w.stage, w.status, w.fullName, w.contractorName, w.trade, w.mobileNumber, w.createdAt, w.updatedAt, w.completedAt,
-        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.registeredAt, hr.formLanguage, hr.declarationAccepted,
+        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId,
         m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
         s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
-        it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.enrolledAt,
+        it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.enrolledAt,
         c.campName, c.blockNo, c.roomNo, c.bedNo, c.gatePassActive, c.allocatedBy, c.allocationDate, c.allocatedAt, c.contractorSupervisor, c.supervisorMobile
       FROM dbo.WorkersMaster w
       LEFT JOIN dbo.WorkerHRData hr ON w.id = hr.workerId
@@ -1018,7 +1050,9 @@ export const dbGetAllWorkers = async () => {
           updatedAt: row.updatedAt,
           completedAt: row.completedAt || (row.stage === 6 ? (row.allocatedAt || row.updatedAt || null) : null),
           stageTimestamps: {
-            hrAt: row.registeredAt || row.createdAt || null,
+            hrAt: row.hrReviewedAt || row.registeredAt || row.createdAt || null,
+            submittedAt: row.submittedAt || null,
+            hrReviewedAt: row.hrReviewedAt || null,
             medicalAt: row.examinedAt || null,
             safetyAt: row.inductedAt || null,
             itAt: row.enrolledAt || null,
@@ -1046,8 +1080,26 @@ export const dbGetAllWorkers = async () => {
             emergencyRelationship: row.emergencyRelationship || '',
             emergencyMobile: row.emergencyMobile || '',
             photo: row.photo || '',
+            tokenNumber: row.tokenNumber || '',
             formLanguage: row.formLanguage || 'EN_HI',
-            declarationAccepted: row.declarationAccepted === null || row.declarationAccepted === undefined ? true : Boolean(row.declarationAccepted)
+            declarationAccepted: row.declarationAccepted === null || row.declarationAccepted === undefined ? true : Boolean(row.declarationAccepted),
+            submittedByRole: row.submittedByRole || '',
+            submittedBy: row.submittedBy || '',
+            submittedByEmail: row.submittedByEmail || '',
+            submittedAt: row.submittedAt || '',
+            hrReviewedBy: row.hrReviewedBy || '',
+            hrReviewedAt: row.hrReviewedAt || '',
+            cwmsSite: row.cwmsSite || '',
+            deptCode: row.deptCode || '',
+            designationCode: row.designationCode || '',
+            areaCode: row.areaCode || '601',
+            categoryCode: row.categoryCode || '',
+            divisionCode: row.divisionCode || '',
+            esicNo: row.esicNo || '',
+            uanNo: row.uanNo || '',
+            functionCode: row.functionCode || '',
+            leaveGroup: row.leaveGroup || '',
+            emailId: row.emailId || ''
           },
           medical: (row.bloodGroup || row.fitnessStatus || row.examinerName) ? {
             bloodGroup: row.bloodGroup,
@@ -1084,7 +1136,7 @@ export const dbGetAllWorkers = async () => {
             safetyDate: row.safetyDate || '',
             inductedAt: row.inductedAt || null
           } : null,
-          it: (row.faceBiometricRegistered !== null || row.itAdminSignature) ? {
+          it: (row.faceBiometricRegistered !== null || row.itAdminSignature || row.cwmsSyncStatus) ? {
             faceBiometricRegistered: !!row.faceBiometricRegistered,
             cwmsRegistered: !!row.cwmsRegistered,
             campusMasterUploaded: !!row.campusMasterUploaded,
@@ -1092,6 +1144,9 @@ export const dbGetAllWorkers = async () => {
             assignedWorkerId: row.assignedWorkerId,
             itAdminSignature: row.itAdminSignature || '',
             itDate: row.itDate || '',
+            cwmsSyncStatus: row.cwmsSyncStatus || (row.cwmsRegistered ? 'SYNCED' : ''),
+            cwmsSyncedAt: row.cwmsSyncedAt || null,
+            cwmsLastMessage: row.cwmsLastMessage || '',
             enrolledAt: row.enrolledAt || null
           } : null,
           camp: (row.campName || row.roomNo) ? {
@@ -1177,8 +1232,26 @@ export const dbRegisterWorkerHR = async (newWorker) => {
       .input('emergencyRelationship', sql.VarChar(100), clipStr(newWorker.hr.emergencyRelationship, 100))
       .input('emergencyMobile', sql.VarChar(20), clipStr(newWorker.hr.emergencyMobile, 20))
       .input('photo', sql.VarChar(sql.MAX), newWorker.hr.photo || '')
+      .input('tokenNumber', sql.VarChar(50), clipStr(newWorker.hr.tokenNumber, 50))
       .input('formLanguage', sql.VarChar(30), clipStr(newWorker.hr.formLanguage || 'EN_HI', 30))
       .input('declarationAccepted', sql.Bit, newWorker.hr.declarationAccepted === false ? 0 : 1)
+      .input('submittedByRole', sql.VarChar(30), clipStr(newWorker.hr.submittedByRole, 30))
+      .input('submittedBy', sql.VarChar(200), clipStr(newWorker.hr.submittedBy, 200))
+      .input('submittedByEmail', sql.VarChar(200), clipStr(newWorker.hr.submittedByEmail, 200))
+      .input('submittedAt', sql.VarChar(50), clipStr(newWorker.hr.submittedAt, 50))
+      .input('hrReviewedBy', sql.VarChar(200), clipStr(newWorker.hr.hrReviewedBy, 200))
+      .input('hrReviewedAt', sql.VarChar(50), clipStr(newWorker.hr.hrReviewedAt, 50))
+      .input('cwmsSite', sql.VarChar(20), clipStr(newWorker.hr.cwmsSite, 20))
+      .input('deptCode', sql.VarChar(30), clipStr(newWorker.hr.deptCode, 30))
+      .input('designationCode', sql.VarChar(30), clipStr(newWorker.hr.designationCode, 30))
+      .input('areaCode', sql.VarChar(30), clipStr(newWorker.hr.areaCode || '601', 30))
+      .input('categoryCode', sql.VarChar(30), clipStr(newWorker.hr.categoryCode, 30))
+      .input('divisionCode', sql.VarChar(30), clipStr(newWorker.hr.divisionCode, 30))
+      .input('esicNo', sql.VarChar(50), clipStr(newWorker.hr.esicNo, 50))
+      .input('uanNo', sql.VarChar(50), clipStr(newWorker.hr.uanNo, 50))
+      .input('functionCode', sql.VarChar(50), clipStr(newWorker.hr.functionCode, 50))
+      .input('leaveGroup', sql.VarChar(50), clipStr(newWorker.hr.leaveGroup, 50))
+      .input('emailId', sql.VarChar(200), clipStr(newWorker.hr.emailId, 200))
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WHERE id = @id)
         BEGIN
@@ -1194,13 +1267,13 @@ export const dbRegisterWorkerHR = async (newWorker) => {
 
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerHRData WHERE workerId = @id)
         BEGIN
-          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, registeredAt, formLanguage, declarationAccepted)
-          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @createdAt, @formLanguage, @declarationAccepted);
+          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, tokenNumber, registeredAt, formLanguage, declarationAccepted, submittedByRole, submittedBy, submittedByEmail, submittedAt, hrReviewedBy, hrReviewedAt, cwmsSite, deptCode, designationCode, areaCode, categoryCode, divisionCode, esicNo, uanNo, functionCode, leaveGroup, emailId)
+          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @tokenNumber, @createdAt, @formLanguage, @declarationAccepted, @submittedByRole, @submittedBy, @submittedByEmail, @submittedAt, @hrReviewedBy, @hrReviewedAt, @cwmsSite, @deptCode, @designationCode, @areaCode, @categoryCode, @divisionCode, @esicNo, @uanNo, @functionCode, @leaveGroup, @emailId);
         END
         ELSE
         BEGIN
           UPDATE dbo.WorkerHRData
-          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), formLanguage = @formLanguage, declarationAccepted = @declarationAccepted
+          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), tokenNumber = @tokenNumber, formLanguage = @formLanguage, declarationAccepted = @declarationAccepted, submittedByRole = COALESCE(NULLIF(@submittedByRole, ''), submittedByRole), submittedBy = COALESCE(NULLIF(@submittedBy, ''), submittedBy), submittedByEmail = COALESCE(NULLIF(@submittedByEmail, ''), submittedByEmail), submittedAt = COALESCE(NULLIF(@submittedAt, ''), submittedAt), hrReviewedBy = COALESCE(NULLIF(@hrReviewedBy, ''), hrReviewedBy), hrReviewedAt = COALESCE(NULLIF(@hrReviewedAt, ''), hrReviewedAt), cwmsSite = @cwmsSite, deptCode = @deptCode, designationCode = @designationCode, areaCode = @areaCode, categoryCode = @categoryCode, divisionCode = @divisionCode, esicNo = @esicNo, uanNo = @uanNo, functionCode = @functionCode, leaveGroup = @leaveGroup, emailId = @emailId
           WHERE workerId = @id;
         END;
       `);
@@ -1395,6 +1468,9 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
       .input('undertakingAccepted', sql.Bit, itData.undertakingAccepted ? 1 : 0)
       .input('itAdminSignature', sql.VarChar(200), clipStr(itData.itAdminSignature, 200))
       .input('itDate', sql.VarChar(50), clipStr(itData.itDate || now.slice(0, 10), 50))
+      .input('cwmsSyncStatus', sql.VarChar(30), clipStr(itData.cwmsSyncStatus || (itData.cwmsRegistered ? 'SYNCED' : ''), 30))
+      .input('cwmsSyncedAt', sql.VarChar(50), clipStr(itData.cwmsSyncedAt, 50))
+      .input('cwmsLastMessage', sql.VarChar(500), clipStr(itData.cwmsLastMessage, 500))
       .input('stage', sql.Int, Number(updatedWorker.stage) || 5)
       .input('status', sql.VarChar(50), clipStr(updatedWorker.status || 'IN_PROGRESS', 50))
       .input('fullName', sql.VarChar(200), clipStr(updatedWorker.hr?.fullName || 'Unnamed Candidate', 200))
@@ -1406,13 +1482,13 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerITBiometrics WHERE workerId = @workerId)
         BEGIN
-          INSERT INTO dbo.WorkerITBiometrics (workerId, assignedWorkerId, faceBiometricRegistered, cwmsRegistered, campusMasterUploaded, undertakingAccepted, itAdminSignature, itDate, enrolledAt)
-          VALUES (@workerId, @assignedWorkerId, @faceBiometricRegistered, @cwmsRegistered, @campusMasterUploaded, @undertakingAccepted, @itAdminSignature, @itDate, @updatedAt);
+          INSERT INTO dbo.WorkerITBiometrics (workerId, assignedWorkerId, faceBiometricRegistered, cwmsRegistered, campusMasterUploaded, undertakingAccepted, itAdminSignature, itDate, cwmsSyncStatus, cwmsSyncedAt, cwmsLastMessage, enrolledAt)
+          VALUES (@workerId, @assignedWorkerId, @faceBiometricRegistered, @cwmsRegistered, @campusMasterUploaded, @undertakingAccepted, @itAdminSignature, @itDate, @cwmsSyncStatus, @cwmsSyncedAt, @cwmsLastMessage, @updatedAt);
         END
         ELSE
         BEGIN
           UPDATE dbo.WorkerITBiometrics
-          SET assignedWorkerId = @assignedWorkerId, faceBiometricRegistered = @faceBiometricRegistered, cwmsRegistered = @cwmsRegistered, campusMasterUploaded = @campusMasterUploaded, undertakingAccepted = @undertakingAccepted, itAdminSignature = @itAdminSignature, itDate = @itDate, enrolledAt = @updatedAt
+          SET assignedWorkerId = @assignedWorkerId, faceBiometricRegistered = @faceBiometricRegistered, cwmsRegistered = @cwmsRegistered, campusMasterUploaded = @campusMasterUploaded, undertakingAccepted = @undertakingAccepted, itAdminSignature = @itAdminSignature, itDate = @itDate, cwmsSyncStatus = COALESCE(NULLIF(@cwmsSyncStatus, ''), cwmsSyncStatus), cwmsSyncedAt = COALESCE(NULLIF(@cwmsSyncedAt, ''), cwmsSyncedAt), cwmsLastMessage = COALESCE(NULLIF(@cwmsLastMessage, ''), cwmsLastMessage), enrolledAt = @updatedAt
           WHERE workerId = @workerId;
         END;
 

@@ -682,9 +682,10 @@ export const AdminDashboard = ({
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.75rem' }}>
             {[
-              { label: 'Step 2: Medical Exam', stat: stats.timing.stages.medical, color: '#0369A1', bg: '#F0F9FF' },
+              { label: 'Step 1: HR Review', stat: stats.timing.stages.hr, color: '#0284C7', bg: '#F0F9FF' },
+              { label: 'Step 2: Medical Exam', stat: stats.timing.stages.medical, color: '#EA580C', bg: '#FFF7ED' },
               { label: 'Step 3: EHS Safety', stat: stats.timing.stages.safety, color: '#B45309', bg: '#FFFBEB' },
               { label: 'Step 4: IT Biometrics', stat: stats.timing.stages.it, color: '#6D28D9', bg: '#F5F3FF' },
               { label: 'Step 5: Camp Allocation', stat: stats.timing.stages.camp, color: '#047857', bg: '#ECFDF5' }
@@ -701,11 +702,11 @@ export const AdminDashboard = ({
                 <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
                   {item.label}
                 </div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: item.color }}>
-                  {item.stat.label}
+                <div style={{ fontSize: '1.15rem', fontWeight: 800, color: item.color }}>
+                  {item.stat?.label || '—'}
                 </div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                  Across {item.stat.count} submission{item.stat.count === 1 ? '' : 's'}
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.2rem', lineHeight: 1.35 }}>
+                  {item.stat?.submittedCount || 0} submitted • {item.stat?.activeCount || 0} staying
                 </div>
               </div>
             ))}

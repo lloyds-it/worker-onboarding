@@ -11,6 +11,8 @@ import {
   Mail,
   Briefcase,
   Key,
+  MailCheck,
+  MailX,
   FileSignature,
   Stethoscope,
   HardHat,
@@ -38,6 +40,7 @@ export const UserManagement = () => {
     userMasterConfig,
     saveUserMasterConfig,
     toggleUserStatus,
+    toggleReceiveEmails,
     deleteUser,
     sendResetPasswordLink,
     currentUser
@@ -69,6 +72,7 @@ export const UserManagement = () => {
     designation: getRoleTemplate(ROLES.HR).designation,
     department: getRoleTemplate(ROLES.HR).department,
     locationCode: 'ALL',
+    receiveEmails: true,
     password: ''
   });
   const [showPassword, setShowPassword] = useState(false);
@@ -111,6 +115,7 @@ export const UserManagement = () => {
       designation: formData.designation || tpl.designation,
       department: formData.department || tpl.department,
       locationCode: formData.locationCode || 'ALL',
+      receiveEmails: formData.receiveEmails !== false,
       password: formData.password || userMasterConfig?.defaultPassword || 'Lloyds@2026#'
     });
 
@@ -130,6 +135,7 @@ export const UserManagement = () => {
         designation: resetTpl.designation,
         department: resetTpl.department,
         locationCode: 'ALL',
+        receiveEmails: true,
         password: ''
       });
       setIsCreating(false);
@@ -148,6 +154,7 @@ export const UserManagement = () => {
       designation: u.designation || roleDefaults.defaultDesignation || '',
       department: u.department || roleDefaults.department || '',
       locationCode: u.locationCode || 'ALL',
+      receiveEmails: u.receiveEmails !== false,
       status: u.status || 'ACTIVE',
       permissions: {
         canViewAllStages: u.permissions?.canViewAllStages ?? Boolean(roleDefaults.canViewAllStages),
@@ -221,6 +228,8 @@ export const UserManagement = () => {
         return <span className="badge badge-info" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Fingerprint size={12} /> {ROLE_LABELS[role]}</span>;
       case ROLES.CAMP:
         return <span className="badge badge-success" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Home size={12} /> {ROLE_LABELS[role]}</span>;
+      case ROLES.CONTRACTOR:
+        return <span className="badge badge-info" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}><Briefcase size={12} /> {ROLE_LABELS[role]}</span>;
       default:
         return <span className="badge badge-info">{role}</span>;
     }
@@ -582,6 +591,7 @@ export const UserManagement = () => {
                     onChange={(e) => handleRoleChange(e.target.value)}
                   >
                     <option value={ROLES.HR}>HR Operations (Step 1)</option>
+                    <option value={ROLES.CONTRACTOR}>Contractor Agency Portal (Pre-HR Intake)</option>
                     <option value={ROLES.MEDICAL}>Medical Health (Step 2)</option>
                     <option value={ROLES.SAFETY}>EHS Safety (Step 3)</option>
                     <option value={ROLES.IT}>IT Systems &amp; Biometrics (Step 4)</option>
@@ -663,6 +673,21 @@ export const UserManagement = () => {
                     </button>
                   </div>
                 </div>
+
+                <div className="form-group">
+                  <label>Stage Notification Emails</label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.55rem 0.75rem', border: '1px solid var(--border-medium)', borderRadius: 'var(--radius-sm)', cursor: 'pointer', marginBottom: 0 }}>
+                    <input
+                      id="staff-receive-emails"
+                      type="checkbox"
+                      checked={formData.receiveEmails !== false}
+                      onChange={(e) => setFormData({ ...formData, receiveEmails: e.target.checked })}
+                    />
+                    <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+                      Receive stage notification emails
+                    </span>
+                  </label>
+                </div>
               </div>
 
               <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
@@ -735,6 +760,7 @@ export const UserManagement = () => {
                     <th>Assigned Department</th>
                     <th>Official Designation</th>
                     <th>Digital Signature</th>
+                    <th>Email Alerts</th>
                     <th>Account Status</th>
                     <th style={{ textAlign: 'right' }}>Admin Actions</th>
                   </tr>
@@ -743,6 +769,7 @@ export const UserManagement = () => {
                   {users.map(u => {
                     const isPrimaryAdmin = u.id === 'USR-ADMIN-01';
                     const isActive = u.status === 'ACTIVE';
+                    const emailsEnabled = u.receiveEmails !== false;
 
                     return (
                       <tr key={u.id}>
@@ -803,6 +830,25 @@ export const UserManagement = () => {
                               <span>+ Add Sig</span>
                             </button>
                           )}
+                        </td>
+
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <span className={`badge badge-${emailsEnabled ? 'success' : 'warning'}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                              {emailsEnabled ? <MailCheck size={12} /> : <MailX size={12} />}
+                              {emailsEnabled ? 'ACTIVE' : 'DEACTIVATED'}
+                            </span>
+                            <button
+                              type="button"
+                              id={`btn-toggle-email-${u.id}`}
+                              className="btn btn-secondary"
+                              style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
+                              onClick={() => toggleReceiveEmails(u.id)}
+                              title={emailsEnabled ? 'Deactivate receiving emails for this user' : 'Activate receiving emails for this user'}
+                            >
+                              {emailsEnabled ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </div>
                         </td>
 
                         <td>
@@ -962,6 +1008,7 @@ export const UserManagement = () => {
                     }}
                   >
                     <option value={ROLES.HR}>HR Operations (Step 1)</option>
+                    <option value={ROLES.CONTRACTOR}>Contractor Agency Portal (Pre-HR Intake)</option>
                     <option value={ROLES.MEDICAL}>Medical Health (Step 2)</option>
                     <option value={ROLES.SAFETY}>EHS Safety (Step 3)</option>
                     <option value={ROLES.IT}>IT Systems &amp; Biometrics (Step 4)</option>
@@ -1033,6 +1080,14 @@ export const UserManagement = () => {
                       onChange={e => setEditForm(prev => ({ ...prev, permissions: { ...prev.permissions, canManageMasters: e.target.checked } }))}
                     />
                     <span>Manage Contractors &amp; Locations</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={editForm.receiveEmails !== false}
+                      onChange={e => setEditForm(prev => ({ ...prev, receiveEmails: e.target.checked }))}
+                    />
+                    <span>Receive Notification Emails</span>
                   </label>
                 </div>
               </div>

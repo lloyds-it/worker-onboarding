@@ -15,6 +15,7 @@ import {
   apiUpdateUserConfig,
   apiDeleteUser,
   apiToggleUserStatus,
+  apiToggleReceiveEmails,
   apiSendAdminResetLink
 } from '../services/apiService';
 
@@ -85,6 +86,14 @@ export const DEFAULT_USER_MASTER_CONFIG = {
       canViewAllStages: false,
       canExportReports: false,
       canManageMasters: false
+    },
+    [ROLES.CONTRACTOR]: {
+      label: 'Contractor Agency Portal',
+      department: 'Contractor Agency Intake',
+      defaultDesignation: 'Contractor Agency Representative',
+      canViewAllStages: false,
+      canExportReports: false,
+      canManageMasters: false
     }
   }
 };
@@ -146,12 +155,29 @@ export const HARDCODED_LEADERSHIP = {
   role: ROLES.LEADERSHIP,
   department: 'Leadership',
   status: 'ACTIVE',
+  receiveEmails: true,
+  createdAt: '2026-09-01T08:00:00Z'
+};
+
+export const HARDCODED_CONTRACTOR = {
+  id: 'USR-CONT-01',
+  name: 'Contractor Portal',
+  designation: 'Contractor Agency Representative',
+  email: 'contractor@lloyds.in',
+  alias: 'contractor',
+  aliases: ['contractor', 'contractor@lloyds.in', 'agency', 'vendor'],
+  password: 'Lloyds@2026#',
+  role: ROLES.CONTRACTOR,
+  department: 'Contractor Agency Intake',
+  status: 'ACTIVE',
+  receiveEmails: true,
   createdAt: '2026-09-01T08:00:00Z'
 };
 
 export const INITIAL_SYSTEM_USERS = [
   HARDCODED_ADMIN,
-  HARDCODED_LEADERSHIP
+  HARDCODED_LEADERSHIP,
+  HARDCODED_CONTRACTOR
 ];
 
 export const AuthProvider = ({ children }) => {
@@ -188,6 +214,19 @@ export const AuthProvider = ({ children }) => {
         };
       } else {
         loadedUsers.push(HARDCODED_LEADERSHIP);
+      }
+
+      const contIdx = loadedUsers.findIndex(u =>
+        u.id === 'USR-CONT-01' ||
+        u.email === 'contractor@lloyds.in'
+      );
+      if (contIdx >= 0) {
+        loadedUsers[contIdx] = {
+          ...HARDCODED_CONTRACTOR,
+          ...loadedUsers[contIdx]
+        };
+      } else {
+        loadedUsers.push(HARDCODED_CONTRACTOR);
       }
 
       localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(loadedUsers));
@@ -545,7 +584,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   // Admin creates new user (Synchronized with backend REST API and local state)
-  const createUser = async ({ name, email, role, designation, department, locationCode, permissions, password }) => {
+  const createUser = async ({ name, email, role, designation, department, locationCode, permissions, receiveEmails = true, password }) => {
     if (currentRole !== ROLES.ADMIN) {
       alert('Unauthorized: Only Chief Administrators can create new user accounts.');
       return false;
@@ -580,6 +619,7 @@ export const AuthProvider = ({ children }) => {
         department: dept,
         locationCode: cleanLocation,
         permissions: permissions || null,
+        receiveEmails: receiveEmails !== false,
         password: rawPassword
       });
       if (res && res.success === false && res.error) {
@@ -608,6 +648,7 @@ export const AuthProvider = ({ children }) => {
       department: dept,
       locationCode: cleanLocation,
       permissions: permissions || null,
+      receiveEmails: receiveEmails !== false,
       status: 'ACTIVE',
       createdAt: new Date().toISOString()
     };
@@ -646,6 +687,7 @@ export const AuthProvider = ({ children }) => {
       department: (updates.department ?? roleCfg.department ?? existing.department).trim(),
       locationCode: String(updates.locationCode ?? existing.locationCode ?? 'ALL').trim().toUpperCase() || 'ALL',
       permissions: updates.permissions !== undefined ? updates.permissions : (existing.permissions || null),
+      receiveEmails: updates.receiveEmails !== undefined ? Boolean(updates.receiveEmails) : (existing.receiveEmails !== false),
       status: existing.id === 'USR-ADMIN-01' ? 'ACTIVE' : (updates.status || existing.status || 'ACTIVE')
     };
 
@@ -767,6 +809,35 @@ export const AuthProvider = ({ children }) => {
     });
   };
 
+  // Admin toggles receiving stage notification emails for a user
+  const toggleReceiveEmails = async (userId) => {
+    if (currentRole !== ROLES.ADMIN) return;
+    const user = users.find(u => u.id === userId);
+    if (!user) return;
+    const nextVal = user.receiveEmails === false;
+
+    try {
+      await apiToggleReceiveEmails(userId, nextVal);
+    } catch (e) {
+      console.warn('[Auth] Remote receiveEmails toggle error:', e);
+    }
+
+    const updated = users.map(u => (u.id === userId ? { ...u, receiveEmails: nextVal } : u));
+    commitUsers(updated);
+
+    if (currentUser && currentUser.id === userId) {
+      setCurrentUser(prev => ({ ...prev, receiveEmails: nextVal }));
+    }
+
+    logAuditEvent({
+      role: ROLES.ADMIN,
+      action: 'ADMIN_USER_EMAIL_ALERTS_TOGGLED',
+      workerId: 'N/A',
+      workerName: user.name,
+      details: `${nextVal ? 'Activated' : 'Deactivated'} stage notification emails for ${user.name} (${user.email}).`
+    });
+  };
+
   // Admin deletes user
   const deleteUser = async (userId) => {
     if (currentRole !== ROLES.ADMIN) return;
@@ -818,6 +889,7 @@ export const AuthProvider = ({ children }) => {
                   department: ru.department || merged[idx].department,
                   locationCode: ru.locationCode || merged[idx].locationCode || 'ALL',
                   permissions: ru.permissions !== undefined ? ru.permissions : merged[idx].permissions,
+                  receiveEmails: ru.receiveEmails !== undefined ? ru.receiveEmails !== false : (merged[idx].receiveEmails !== false),
                   signature: ru.signature !== undefined ? ru.signature : merged[idx].signature
                 };
               } else {
@@ -833,6 +905,7 @@ export const AuthProvider = ({ children }) => {
                   department: ru.department,
                   locationCode: ru.locationCode || 'ALL',
                   permissions: ru.permissions || null,
+                  receiveEmails: ru.receiveEmails !== false,
                   status: ru.status || 'ACTIVE',
                   signature: ru.signature || null,
                   createdAt: ru.createdAt || new Date().toISOString()
@@ -984,7 +1057,7 @@ export const AuthProvider = ({ children }) => {
 
   const canEditStage = (stageNum) => {
     if (currentRole === ROLES.ADMIN) return true;
-    if (currentRole === ROLES.HR && stageNum === 1) return true;
+    if ((currentRole === ROLES.HR || currentRole === ROLES.CONTRACTOR) && stageNum === 1) return true;
     if (currentRole === ROLES.MEDICAL && stageNum === 2) return true;
     if (currentRole === ROLES.SAFETY && stageNum === 3) return true;
     if (currentRole === ROLES.IT && stageNum === 4) return true;
@@ -1008,6 +1081,7 @@ export const AuthProvider = ({ children }) => {
       updateUser,
       saveUserMasterConfig,
       toggleUserStatus,
+      toggleReceiveEmails,
       deleteUser,
       changePassword,
       sendResetPasswordLink,

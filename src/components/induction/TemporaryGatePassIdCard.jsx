@@ -366,18 +366,22 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         </div>
       </div>
 
-      {/* Address with 5 Lines */}
+      {/* Address with wrapped lines */}
       <div className="id-address-section">
         <div className="id-address-first-row">
           <span className="id-field-label id-address-label">Address. :</span>
           <span className="id-field-line id-address-first-line">
-            {addressLines[0]}
+            {!isBlankTemplate ? (customAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI') : ''}
           </span>
         </div>
-        <div className="id-address-line">{addressLines[1]}</div>
-        <div className="id-address-line">{addressLines[2]}</div>
-        <div className="id-address-line">{addressLines[3]}</div>
-        <div className="id-address-line">{addressLines[4]}</div>
+        {isBlankTemplate && (
+          <>
+            <div className="id-address-line" />
+            <div className="id-address-line" />
+            <div className="id-address-line" />
+            <div className="id-address-line" />
+          </>
+        )}
       </div>
 
       {/* Contact No. */}
@@ -540,7 +544,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
       </div>
 
       {/* Content Layout: Options Drawer + Displayed Cards */}
-      <div className="responsive-split-grid" style={{
+      <div className="responsive-split-grid id-print-split-grid" style={{
         display: 'grid',
         gridTemplateColumns: 'minmax(280px, 320px) 1fr',
         gap: '2rem',

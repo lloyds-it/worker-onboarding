@@ -121,11 +121,10 @@ export const DEPARTMENT_PRESETS = [
 ];
 
 export const LoginPage = () => {
-  const { login, users } = useAuth();
+  const { login } = useAuth();
   const { toggleTheme, isDark } = useTheme();
 
-  // Active form state (default to Admin)
-  const [selectedRole, setSelectedRole] = useState('ADMIN');
+  // Active form state (auto-routed to user's department/stage based on login ID)
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -238,14 +237,6 @@ export const LoginPage = () => {
   );
   const detectedDomain = isCorporateDomain ? (username.split('@')[1] || 'lloydsprojects.in') : '';
 
-  // Quick switch preset: selects the department profile while keeping email ID input blank for user entry
-  const handleSelectPreset = (preset) => {
-    setSelectedRole(preset.role);
-    setUsername('');
-    setPassword('');
-    setErrorMsg('');
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -273,8 +264,6 @@ export const LoginPage = () => {
       setIsLoading(false);
     }
   };
-
-  const activePreset = DEPARTMENT_PRESETS.find(p => p.role === selectedRole) || DEPARTMENT_PRESETS[0];
 
   return (
     <div className="login-split-page">
@@ -556,59 +545,8 @@ export const LoginPage = () => {
               color: 'var(--text-secondary)',
               margin: 0
             }}>
-              Select your department profile or enter corporate credentials
+              Sign in with your Login ID &amp; password — you will be automatically routed to your workspace
             </p>
-          </div>
-
-          {/* Quick Department Profile Chips (Compact 3x2 Grid) */}
-          <div style={{ marginBottom: '1rem' }}>
-            <div style={{
-              fontSize: '0.72rem',
-              fontWeight: 800,
-              color: 'var(--text-muted)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              marginBottom: '0.45rem'
-            }}>
-              Department Profiles
-            </div>
-
-            <div className="login-role-grid" style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
-              gap: '0.45rem'
-            }}>
-              {DEPARTMENT_PRESETS.map((p) => {
-                const isSelected = selectedRole === p.role;
-                const PresetIcon = p.icon;
-                return (
-                  <button
-                    key={p.role}
-                    type="button"
-                    onClick={() => handleSelectPreset(p)}
-                    style={{
-                      padding: '0.55rem 0.5rem',
-                      borderRadius: '8px',
-                      border: isSelected ? `1.5px solid ${p.color}` : '1px solid var(--border-medium)',
-                      backgroundColor: isSelected ? `${p.color}15` : 'var(--bg-surface-subtle)',
-                      color: isSelected ? p.color : 'var(--text-secondary)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '0.45rem',
-                      transition: 'all 0.15s ease',
-                      boxShadow: isSelected ? `0 2px 8px ${p.color}20` : 'none',
-                      fontSize: '0.78rem',
-                      fontWeight: isSelected ? 700 : 600
-                    }}
-                  >
-                    <PresetIcon size={14} style={{ color: isSelected ? p.color : 'var(--text-muted)', flexShrink: 0 }} />
-                    <span>{p.badge}</span>
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           {/* Error Message Alert */}
@@ -660,7 +598,7 @@ export const LoginPage = () => {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Enter your email ID"
+                  placeholder="Enter your email ID or username"
                   style={{
                     width: '100%',
                     padding: '0.65rem 0.85rem 0.65rem 2.45rem',
@@ -839,7 +777,7 @@ export const LoginPage = () => {
               }}
             >
               <Lock size={15} />
-              <span>{isLoading ? 'Authenticating...' : `Sign In to ${activePreset.stageName}`}</span>
+              <span>{isLoading ? 'Authenticating...' : 'Sign In'}</span>
               <ArrowRight size={15} />
             </button>
           </form>

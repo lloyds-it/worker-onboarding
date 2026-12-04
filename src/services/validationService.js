@@ -77,7 +77,7 @@ export const formatDuration = (startIso, endIso) => {
 export const normalizeGovId = (value) =>
   String(value || '').replace(/[\s-]+/g, '').trim().toUpperCase();
 
-export const validateHRStep = (data, { existingWorkers = [], currentWorkerId = null } = {}) => {
+export const validateHRStep = (data, { existingWorkers = [], currentWorkerId = null, requireCwms = false } = {}) => {
   const errors = {};
 
   if (!data?.fullName?.trim() && !data?.assignedWorkerId?.trim()) {
@@ -111,6 +111,30 @@ export const validateHRStep = (data, { existingWorkers = [], currentWorkerId = n
   // Mandatory Portrait Photo validation (prevents blank photo boxes on Gate Pass / Induction Report)
   if (!String(data?.photo || '').trim()) {
     errors.photo = 'Worker portrait photograph is mandatory for induction certificate & Gate Pass ID Card.';
+  }
+
+  if (requireCwms) {
+    if (!String(data?.dob || '').trim()) {
+      errors.dob = 'Date of Birth is mandatory for CWMS Employee Master.';
+    }
+    if (!/^\d{10}$/.test(String(data?.mobileNumber || '').replace(/\D/g, ''))) {
+      errors.mobileNumber = 'Valid 10-digit mobile number is mandatory for CWMS Employee Master.';
+    }
+    if (!String(data?.cwmsSite || '').trim()) {
+      errors.cwmsSite = 'CWMS Site Code is mandatory.';
+    }
+    if (!String(data?.categoryCode || '').trim()) {
+      errors.categoryCode = 'CWMS Category Code is mandatory.';
+    }
+    if (!String(data?.deptCode || '').trim()) {
+      errors.deptCode = 'CWMS Department Code is mandatory.';
+    }
+    if (!String(data?.divisionCode || '').trim()) {
+      errors.divisionCode = 'CWMS Division Code is mandatory.';
+    }
+    if (!String(data?.designationCode || '').trim()) {
+      errors.designationCode = 'CWMS Designation Code is mandatory.';
+    }
   }
 
   return {
@@ -257,7 +281,7 @@ export const getWorkerMissingDetails = (worker) => {
   if (!String(worker.hr?.photo || worker.photo || '').trim()) hrMissing.push('Worker portrait photograph');
   if (!worker.hr?.mobileNumber?.trim()) hrMissing.push('Contact mobile number');
   if (!worker.hr?.contractorName?.trim()) hrMissing.push('Contractor agency name');
-  if (!worker.hr?.trade) hrMissing.push('Trade category');
+  if (!worker.hr?.trade && !worker.hr?.designationCode) hrMissing.push('CWMS Designation / Trade');
 
   if (hrMissing.length > 0) {
     missingSteps.push({

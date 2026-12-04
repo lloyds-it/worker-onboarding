@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { SlidersHorizontal, Plus, Trash2, RotateCcw, Save, CheckCircle2, ArrowUp, ArrowDown } from 'lucide-react';
+import { SlidersHorizontal, Plus, Trash2, RotateCcw, Save, CheckCircle2, ArrowUp, ArrowDown, Search } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { DEFAULT_DROPDOWN_MASTERS, mergeDropdownMasters } from '../../types/constants';
 
@@ -100,6 +100,54 @@ const MASTER_DEFINITIONS = [
     title: 'Contractor Departments / Categories',
     mode: 'string',
     placeholder: 'e.g. Fabrication'
+  },
+  {
+    key: 'cwmsSites',
+    stage: 'CWMS Attendance Masters',
+    title: 'CWMS Site Codes',
+    mode: 'valueLabel',
+    valuePlaceholder: 'Site Code (e.g. 5500)',
+    labelPlaceholder: 'Site Name (e.g. Hedri Plant (5500))'
+  },
+  {
+    key: 'cwmsCategories',
+    stage: 'CWMS Attendance Masters',
+    title: 'CWMS Categories (Site-Wise)',
+    mode: 'siteValueLabel',
+    valuePlaceholder: 'Category Code (e.g. 901)',
+    labelPlaceholder: 'Category Name (e.g. Skilled)'
+  },
+  {
+    key: 'cwmsDepts',
+    stage: 'CWMS Attendance Masters',
+    title: 'CWMS Departments (Site-Wise)',
+    mode: 'siteValueLabel',
+    valuePlaceholder: 'Dept Code (e.g. 901)',
+    labelPlaceholder: 'Department Name (e.g. MECHANICAL)'
+  },
+  {
+    key: 'cwmsDivisions',
+    stage: 'CWMS Attendance Masters',
+    title: 'CWMS Division Master',
+    mode: 'valueLabel',
+    valuePlaceholder: 'Division Code (e.g. 609)',
+    labelPlaceholder: 'Division Name (e.g. Precast Yard)'
+  },
+  {
+    key: 'cwmsDesignations',
+    stage: 'CWMS Attendance Masters',
+    title: 'CWMS Designation Master',
+    mode: 'valueLabel',
+    valuePlaceholder: 'Designation Code (e.g. 135)',
+    labelPlaceholder: 'Designation Name (e.g. HELPER)'
+  },
+  {
+    key: 'cwmsAreaCodes',
+    stage: 'CWMS Attendance Masters',
+    title: 'CWMS Area Code Master',
+    mode: 'valueLabel',
+    valuePlaceholder: 'Area Code (e.g. 601)',
+    labelPlaceholder: 'Area Label (e.g. 601 — Default Plant Area)'
   }
 ];
 
@@ -108,8 +156,11 @@ export const DropdownMastersTab = ({ onNotify }) => {
   const [draft, setDraft] = useState(() => mergeDropdownMasters(dropdownMasters));
   const [selectedKey, setSelectedKey] = useState('trades');
   const [newText, setNewText] = useState('');
+  const [newSite, setNewSite] = useState('5500');
   const [newCode, setNewCode] = useState('');
   const [newLabel, setNewLabel] = useState('');
+  const [siteFilter, setSiteFilter] = useState('ALL');
+  const [itemSearch, setItemSearch] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -118,6 +169,9 @@ export const DropdownMastersTab = ({ onNotify }) => {
 
   const activeDef = MASTER_DEFINITIONS.find(d => d.key === selectedKey) || MASTER_DEFINITIONS[0];
   const items = Array.isArray(draft[activeDef.key]) ? draft[activeDef.key] : [];
+  const siteOptions = Array.isArray(draft.cwmsSites) && draft.cwmsSites.length > 0
+    ? draft.cwmsSites
+    : DEFAULT_DROPDOWN_MASTERS.cwmsSites;
 
   const updateList = (nextList) => {
     setDraft(prev => ({ ...prev, [activeDef.key]: nextList }));
@@ -134,6 +188,21 @@ export const DropdownMastersTab = ({ onNotify }) => {
       }
       updateList([...items, clean]);
       setNewText('');
+      return;
+    }
+
+    if (activeDef.mode === 'siteValueLabel') {
+      const cleanSite = String(newSite || siteOptions[0]?.value || '5500').trim();
+      const rawCode = newCode.trim();
+      const cleanLabel = newLabel.trim();
+      if (!rawCode || !cleanLabel) return;
+      if (items.some(x => String(x?.site || '') === cleanSite && String(x?.value || '').toLowerCase() === rawCode.toLowerCase())) {
+        onNotify?.(`Code "${rawCode}" already exists for Site ${cleanSite}.`, 'danger');
+        return;
+      }
+      updateList([...items, { site: cleanSite, value: rawCode, label: cleanLabel }]);
+      setNewCode('');
+      setNewLabel('');
       return;
     }
 
@@ -223,6 +292,8 @@ export const DropdownMastersTab = ({ onNotify }) => {
                         setNewText('');
                         setNewCode('');
                         setNewLabel('');
+                        setSiteFilter('ALL');
+                        setItemSearch('');
                       }}
                       style={{
                         display: 'flex',
@@ -285,6 +356,34 @@ export const DropdownMastersTab = ({ onNotify }) => {
           </div>
         </div>
 
+        {/* Filter Bar (Site Filter + Search for large lists) */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.85rem', alignItems: 'center' }}>
+          {activeDef.mode === 'siteValueLabel' && (
+            <select
+              className="form-select"
+              style={{ width: '210px', fontSize: '0.8rem' }}
+              value={siteFilter}
+              onChange={(e) => setSiteFilter(e.target.value)}
+            >
+              <option value="ALL">All Sites ({items.length})</option>
+              {siteOptions.map(s => (
+                <option key={s.value} value={s.value}>Site {s.value} — {s.label}</option>
+              ))}
+            </select>
+          )}
+          <div style={{ position: 'relative', flex: '1 1 220px', display: 'flex', alignItems: 'center' }}>
+            <Search size={14} style={{ position: 'absolute', left: '0.65rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+            <input
+              type="text"
+              className="form-input"
+              style={{ paddingLeft: '2rem', fontSize: '0.8rem' }}
+              placeholder={`Search inside ${activeDef.title}...`}
+              value={itemSearch}
+              onChange={(e) => setItemSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
         {/* Add New Option Bar */}
         <form onSubmit={handleAddItem} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
           {activeDef.mode === 'string' ? (
@@ -299,6 +398,19 @@ export const DropdownMastersTab = ({ onNotify }) => {
             />
           ) : (
             <>
+              {activeDef.mode === 'siteValueLabel' && (
+                <select
+                  id="select-add-master-site"
+                  className="form-select"
+                  style={{ flex: '0 1 170px', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}
+                  value={newSite}
+                  onChange={(e) => setNewSite(e.target.value)}
+                >
+                  {siteOptions.map(s => (
+                    <option key={s.value} value={s.value}>{s.value} — {s.label}</option>
+                  ))}
+                </select>
+              )}
               <input
                 id="input-add-master-code"
                 type="text"
@@ -326,11 +438,12 @@ export const DropdownMastersTab = ({ onNotify }) => {
         </form>
 
         {/* Option Rows */}
-        <div className="data-table-wrapper">
+        <div className="data-table-wrapper" style={{ maxHeight: '540px', overflowY: 'auto' }}>
           <table className="data-table">
             <thead>
               <tr>
                 <th style={{ width: '50px' }}>#</th>
+                {activeDef.mode === 'siteValueLabel' && <th style={{ width: '130px' }}>Site Code</th>}
                 {activeDef.mode !== 'string' && <th>Option Value / Code</th>}
                 <th>Display Label</th>
                 <th style={{ textAlign: 'right', width: '130px' }}>Order / Remove</th>
@@ -338,10 +451,34 @@ export const DropdownMastersTab = ({ onNotify }) => {
             </thead>
             <tbody>
               {items.map((item, idx) => {
+                if (activeDef.mode === 'siteValueLabel' && siteFilter !== 'ALL' && String(item?.site || '') !== String(siteFilter)) {
+                  return null;
+                }
+                const q = itemSearch.trim().toLowerCase();
+                if (q) {
+                  const hay = activeDef.mode === 'string'
+                    ? String(item).toLowerCase()
+                    : `${item?.site || ''} ${item?.value || ''} ${item?.id || ''} ${item?.label || ''}`.toLowerCase();
+                  if (!hay.includes(q)) return null;
+                }
                 const codeKey = activeDef.mode === 'idLabel' ? 'id' : 'value';
                 return (
                   <tr key={idx}>
                     <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>{idx + 1}</td>
+                    {activeDef.mode === 'siteValueLabel' && (
+                      <td>
+                        <select
+                          className="form-select"
+                          style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}
+                          value={item?.site || '5500'}
+                          onChange={(e) => handleUpdatePairItem(idx, 'site', e.target.value)}
+                        >
+                          {siteOptions.map(s => (
+                            <option key={s.value} value={s.value}>{s.value}</option>
+                          ))}
+                        </select>
+                      </td>
+                    )}
                     {activeDef.mode === 'string' ? (
                       <td>
                         <input

@@ -18,6 +18,7 @@ import {
   Home,
   RefreshCw,
   Trash2,
+  Briefcase,
   Menu
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -58,6 +59,8 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
         return { bg: 'rgba(232, 35, 41, 0.1)', text: '#DC2626', border: 'rgba(232, 35, 41, 0.25)', icon: ShieldCheck };
       case ROLES.LEADERSHIP:
         return { bg: 'rgba(180, 83, 9, 0.12)', text: '#B45309', border: 'rgba(180, 83, 9, 0.3)', icon: ShieldCheck };
+      case ROLES.CONTRACTOR:
+        return { bg: 'rgba(14, 165, 233, 0.12)', text: '#0369A1', border: 'rgba(14, 165, 233, 0.3)', icon: Briefcase };
       case ROLES.HR:
         return { bg: 'rgba(2, 132, 199, 0.1)', text: '#0284C7', border: 'rgba(2, 132, 199, 0.25)', icon: Users };
       case ROLES.MEDICAL:

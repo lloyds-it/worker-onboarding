@@ -1,8 +1,17 @@
 // Enums and Constants for Worker Onboarding System
+import {
+  CWMS_SITES,
+  CWMS_AREA_CODES,
+  CWMS_CATEGORIES,
+  CWMS_DEPTS,
+  CWMS_DIVISIONS,
+  CWMS_DESIGNATIONS
+} from './cwmsMasters.js';
 
 export const ROLES = {
   ADMIN: 'ADMIN',
   LEADERSHIP: 'LEADERSHIP',
+  CONTRACTOR: 'CONTRACTOR',
   HR: 'HR',
   MEDICAL: 'MEDICAL',
   SAFETY: 'SAFETY',
@@ -13,6 +22,7 @@ export const ROLES = {
 export const ROLE_LABELS = {
   [ROLES.ADMIN]: 'Chief Administrator',
   [ROLES.LEADERSHIP]: 'Leadership',
+  [ROLES.CONTRACTOR]: 'Contractor Agency Portal',
   [ROLES.HR]: 'HR Operations Team',
   [ROLES.MEDICAL]: 'Medical & Health Officer',
   [ROLES.SAFETY]: 'EHS Safety Officer',
@@ -131,7 +141,13 @@ export const DEFAULT_DROPDOWN_MASTERS = {
     { value: 'Bed 3', label: 'Bed 3 (Lower Bunk)' },
     { value: 'Bed 4', label: 'Bed 4 (Upper Bunk)' }
   ],
-  contractorDepartments: ['Civil', 'Mechanical', 'Electrical', 'Other']
+  contractorDepartments: ['Civil', 'Mechanical', 'Electrical', 'Other'],
+  cwmsSites: CWMS_SITES,
+  cwmsAreaCodes: CWMS_AREA_CODES,
+  cwmsCategories: CWMS_CATEGORIES,
+  cwmsDepts: CWMS_DEPTS,
+  cwmsDivisions: CWMS_DIVISIONS,
+  cwmsDesignations: CWMS_DESIGNATIONS
 };
 
 export const mergeDropdownMasters = (raw) => {

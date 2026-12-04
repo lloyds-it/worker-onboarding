@@ -15,11 +15,29 @@ const formatDurationMs = (ms) => {
   return `${secs}s`;
 };
 
-const avgDurationStats = (durationsMs) => {
-  if (!durationsMs.length) return { avgMs: null, label: '—', count: 0 };
+const avgDurationStats = (durationsMs, submittedCount = durationsMs.length, activeCount = 0, submittedMs = durationsMs) => {
+  if (!durationsMs.length) {
+    return {
+      avgMs: null,
+      label: '—',
+      count: 0,
+      submittedCount: 0,
+      activeCount: 0,
+      submittedLabel: '—'
+    };
+  }
   const sum = durationsMs.reduce((a, b) => a + b, 0);
   const avg = sum / durationsMs.length;
-  return { avgMs: avg, label: formatDurationMs(avg), count: durationsMs.length };
+  const subSum = submittedMs.reduce((a, b) => a + b, 0);
+  const subAvg = submittedMs.length ? subSum / submittedMs.length : null;
+  return {
+    avgMs: avg,
+    label: formatDurationMs(avg),
+    count: durationsMs.length,
+    submittedCount,
+    activeCount,
+    submittedLabel: subAvg !== null ? formatDurationMs(subAvg) : '—'
+  };
 };
 
 export const filterWorkersByDateRange = (workers = [], fromDate = '', toDate = '') => {
@@ -155,9 +173,11 @@ export const getDepartmentStats = (workers) => {
       String(w.medical.followUpDate) <= todayStr
   ).length;
 
-  // Timing Analytics: full onboarding average + stage-wise average time to submit
+  // Timing Analytics: full onboarding average + stage-wise average time stayed in each respective stage
+  const nowMs = Date.now();
   const fullDurations = [];
-  const stageDurations = { medical: [], safety: [], it: [], camp: [] };
+  const stageSubmitted = { hr: [], medical: [], safety: [], it: [], camp: [] };
+  const stageActive = { hr: [], medical: [], safety: [], it: [], camp: [] };
 
   const toMs = (iso) => {
     if (!iso) return null;
@@ -166,7 +186,9 @@ export const getDepartmentStats = (workers) => {
   };
 
   workers.forEach(w => {
-    const startMs = toMs(w.stageTimestamps?.hrAt || w.createdAt);
+    const submittedMs = toMs(w.stageTimestamps?.submittedAt || w.hr?.submittedAt);
+    const hrDoneMs = toMs(w.stageTimestamps?.hrReviewedAt || w.hr?.hrReviewedAt || w.stageTimestamps?.hrAt || w.createdAt);
+    const startMs = hrDoneMs || toMs(w.createdAt);
     const medMs = toMs(w.stageTimestamps?.medicalAt || w.medical?.examinedAt);
     const safetyMs = toMs(w.stageTimestamps?.safetyAt || w.safety?.inductedAt);
     const itMs = toMs(w.stageTimestamps?.itAt || w.it?.enrolledAt);
@@ -176,29 +198,69 @@ export const getDepartmentStats = (workers) => {
     if (startMs !== null && endMs !== null && endMs >= startMs) {
       fullDurations.push(endMs - startMs);
     }
-    if (startMs !== null && medMs !== null && medMs >= startMs) {
-      stageDurations.medical.push(medMs - startMs);
+
+    // Step 1 (HR Review / Intake): contractor submission -> HR acceptance (or still pending in Stage 1)
+    if (w.stage === STAGES.HR && (submittedMs !== null || startMs !== null)) {
+      const entry = submittedMs ?? startMs;
+      if (nowMs >= entry) stageActive.hr.push(nowMs - entry);
+    } else if (submittedMs !== null && hrDoneMs !== null && hrDoneMs >= submittedMs) {
+      stageSubmitted.hr.push(hrDoneMs - submittedMs);
     }
-    if (medMs !== null && safetyMs !== null && safetyMs >= medMs) {
-      stageDurations.safety.push(safetyMs - medMs);
-    } else if (startMs !== null && safetyMs !== null && medMs === null && safetyMs >= startMs) {
-      stageDurations.safety.push(safetyMs - startMs);
+
+    // Step 2 (Medical): stayed from HR entry until Medical submission (or now if still in Stage 2)
+    if (startMs !== null) {
+      if (medMs !== null && medMs >= startMs) {
+        stageSubmitted.medical.push(medMs - startMs);
+      } else if (w.stage === STAGES.MEDICAL && nowMs >= startMs) {
+        stageActive.medical.push(nowMs - startMs);
+      }
     }
-    if (safetyMs !== null && itMs !== null && itMs >= safetyMs) {
-      stageDurations.it.push(itMs - safetyMs);
+
+    // Step 3 (EHS Safety): stayed from Medical clearance until Safety submission (or now if still in Stage 3)
+    const safetyEntryMs = medMs ?? startMs;
+    if (safetyEntryMs !== null) {
+      if (safetyMs !== null && safetyMs >= safetyEntryMs) {
+        stageSubmitted.safety.push(safetyMs - safetyEntryMs);
+      } else if (w.stage === STAGES.SAFETY && nowMs >= safetyEntryMs) {
+        stageActive.safety.push(nowMs - safetyEntryMs);
+      }
     }
-    if (itMs !== null && campMs !== null && campMs >= itMs) {
-      stageDurations.camp.push(campMs - itMs);
+
+    // Step 4 (IT Biometrics): stayed from Safety induction until IT submission (or now if still in Stage 4)
+    const itEntryMs = safetyMs ?? medMs ?? startMs;
+    if (itEntryMs !== null) {
+      if (itMs !== null && itMs >= itEntryMs) {
+        stageSubmitted.it.push(itMs - itEntryMs);
+      } else if (w.stage === STAGES.IT && nowMs >= itEntryMs) {
+        stageActive.it.push(nowMs - itEntryMs);
+      }
+    }
+
+    // Step 5 (Camp Allocation): stayed from IT enrollment until Camp completion (or now if still in Stage 5)
+    const campEntryMs = itMs ?? safetyMs ?? medMs ?? startMs;
+    if (campEntryMs !== null) {
+      if (campMs !== null && campMs >= campEntryMs) {
+        stageSubmitted.camp.push(campMs - campEntryMs);
+      } else if (w.stage === STAGES.CAMP && nowMs >= campEntryMs) {
+        stageActive.camp.push(nowMs - campEntryMs);
+      }
     }
   });
+
+  const buildStageTiming = (key) => {
+    const sub = stageSubmitted[key];
+    const act = stageActive[key];
+    return avgDurationStats([...sub, ...act], sub.length, act.length, sub);
+  };
 
   const timing = {
     full: avgDurationStats(fullDurations),
     stages: {
-      medical: avgDurationStats(stageDurations.medical),
-      safety: avgDurationStats(stageDurations.safety),
-      it: avgDurationStats(stageDurations.it),
-      camp: avgDurationStats(stageDurations.camp)
+      hr: buildStageTiming('hr'),
+      medical: buildStageTiming('medical'),
+      safety: buildStageTiming('safety'),
+      it: buildStageTiming('it'),
+      camp: buildStageTiming('camp')
     }
   };
 
@@ -326,6 +388,7 @@ export const exportWorkersToCSV = (workers) => {
   const headers = [
     'System ID',
     'Assigned Worker ID',
+    'Token Number',
     'Worker Full Name',
     'Father/Husband Name',
     'Age',
@@ -358,6 +421,7 @@ export const exportWorkersToCSV = (workers) => {
   const rows = workers.map(w => [
     w.id,
     w.assignedWorkerId || 'PENDING',
+    `"${w.hr?.tokenNumber || ''}"`,
     `"${w.hr?.fullName || ''}"`,
     `"${w.hr?.fatherHusbandName || ''}"`,
     w.hr?.age || '',
@@ -508,6 +572,7 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
       const hay = [
         w.id,
         w.assignedWorkerId,
+        w.hr?.tokenNumber,
         w.hr?.fullName,
         w.hr?.fatherHusbandName,
         w.hr?.mobileNumber,
@@ -575,7 +640,7 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
 
   if (reportStage === 'HR') {
     headers = [
-      'System ID', 'Employee ID', 'Worker Full Name', 'Father/Husband Name', 'DOB', 'Age', 'Gender',
+      'System ID', 'Employee ID', 'Token Number', 'Worker Full Name', 'Father/Husband Name', 'DOB', 'Age', 'Gender',
       'Mobile Number', 'Govt ID Type', 'Govt ID Ref No', 'Contractor Agency', 'Contractor Code',
       'Contractor License', 'Location Code', 'Working Location', 'Trade', 'Activity',
       'Residential Address', 'Emergency Contact', 'Emergency Relation', 'Emergency Mobile',
@@ -584,6 +649,7 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
     rows = workers.map(w => [
       w.id,
       w.assignedWorkerId || 'PENDING',
+      csvEscape(w.hr?.tokenNumber),
       csvEscape(w.hr?.fullName),
       csvEscape(w.hr?.fatherHusbandName),
       w.hr?.dob || '',
