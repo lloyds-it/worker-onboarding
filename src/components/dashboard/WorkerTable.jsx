@@ -153,7 +153,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       return w.stage === STAGES.SAFETY || Boolean(w.safety?.briefingDone);
     }
     if (currentRole === ROLES.CWMS) {
-      return w.stage === STAGES.CWMS || Boolean(w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || w.hr?.cwmsSite);
+      return w.stage === STAGES.CWMS || Boolean(w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode));
     }
     if (currentRole === ROLES.IT) {
       // IT sees workers who passed Safety and need IT biometrics or are enrolled

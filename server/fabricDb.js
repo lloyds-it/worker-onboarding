@@ -1122,7 +1122,7 @@ export const dbGetAllWorkers = async () => {
             cwmsEnteredBy: row.cwmsEnteredBy || '',
             cwmsEnteredAt: row.cwmsEnteredAt || ''
           },
-          cwms: (row.cwmsEnteredAt || row.cwmsSite) ? {
+          cwms: (row.cwmsEnteredAt || (row.cwmsSite && row.deptCode && row.designationCode)) ? {
             cwmsSite: row.cwmsSite || '',
             deptCode: row.deptCode || '',
             designationCode: row.designationCode || '',

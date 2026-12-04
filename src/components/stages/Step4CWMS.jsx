@@ -67,10 +67,18 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isDirtyRef = useRef(false);
-  const lastInitialJsonRef = useRef(JSON.stringify({ cwms: initialData || null, hrSite: worker?.hr?.cwmsSite || '' }));
+  const hrSyncSnapshot = (hrData) => ({
+    hrSite: hrData?.cwmsSite || '',
+    hrDivision: hrData?.divisionCode || '',
+    hrDesignation: hrData?.designationCode || '',
+    hrCategory: hrData?.categoryCode || '',
+    hrDept: hrData?.deptCode || ''
+  });
+
+  const lastInitialJsonRef = useRef(JSON.stringify({ cwms: initialData || null, ...hrSyncSnapshot(worker?.hr) }));
 
   useEffect(() => {
-    const serialized = JSON.stringify({ cwms: initialData || null, hrSite: worker?.hr?.cwmsSite || '' });
+    const serialized = JSON.stringify({ cwms: initialData || null, ...hrSyncSnapshot(worker?.hr) });
     if (serialized === lastInitialJsonRef.current) return;
     lastInitialJsonRef.current = serialized;
     if (isDirtyRef.current) return;
@@ -208,6 +216,26 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
           <strong style={{ fontFamily: 'var(--font-family-mono)' }}>{worker?.hr?.idProofRef || '—'}</strong>
         </div>
       </div>
+
+      {(worker?.hr?.cwmsSite || worker?.hr?.divisionCode || worker?.hr?.designationCode) && !isReadOnly && (
+        <div style={{
+          padding: '0.6rem 0.9rem',
+          borderRadius: 'var(--radius-sm)',
+          backgroundColor: 'rgba(14, 165, 233, 0.08)',
+          border: '1px solid rgba(14, 165, 233, 0.28)',
+          color: 'var(--text-primary)',
+          fontSize: '0.8rem',
+          marginBottom: '1rem'
+        }}>
+          <strong>Pre-filled from HR Stage:</strong>{' '}
+          {[
+            worker?.hr?.cwmsSite ? `Site (${worker.hr.cwmsSite})` : null,
+            worker?.hr?.divisionCode ? `Division (${worker.hr.divisionCode})` : null,
+            worker?.hr?.designationCode ? `Designation (${worker.hr.designationCode})` : null
+          ].filter(Boolean).join(' • ')}
+          {' — review or update if needed before saving.'}
+        </div>
+      )}
 
       <div className="form-grid">
         <div className="form-group">

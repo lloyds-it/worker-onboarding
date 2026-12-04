@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Wrench, RefreshCw, BadgeCheck } from 'lucide-react';
 import { ID_TYPES } from '../../types/constants';
+import { CWMS_SITES, CWMS_DIVISIONS, CWMS_DESIGNATIONS } from '../../types/cwmsMasters';
 import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
@@ -20,6 +21,33 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
       : [{ value: 'M', label: 'Male (M)' }, { value: 'F', label: 'Female (F)' }, { value: 'O', label: 'Other (O)' }];
     return initialData?.gender && !base.some(g => g.value === initialData.gender)
       ? [...base, { value: initialData.gender, label: initialData.gender }]
+      : base;
+  }, [dropdownMasters, initialData]);
+
+  const cwmsSiteOptions = useMemo(() => {
+    const base = Array.isArray(dropdownMasters?.cwmsSites) && dropdownMasters.cwmsSites.length > 0
+      ? dropdownMasters.cwmsSites
+      : CWMS_SITES;
+    return initialData?.cwmsSite && !base.some(s => String(s.value) === String(initialData.cwmsSite))
+      ? [...base, { value: initialData.cwmsSite, label: initialData.cwmsSite }]
+      : base;
+  }, [dropdownMasters, initialData]);
+
+  const cwmsDivisionOptions = useMemo(() => {
+    const base = Array.isArray(dropdownMasters?.cwmsDivisions) && dropdownMasters.cwmsDivisions.length > 0
+      ? dropdownMasters.cwmsDivisions
+      : CWMS_DIVISIONS;
+    return initialData?.divisionCode && !base.some(d => String(d.value) === String(initialData.divisionCode))
+      ? [...base, { value: initialData.divisionCode, label: initialData.divisionCode }]
+      : base;
+  }, [dropdownMasters, initialData]);
+
+  const cwmsDesignationOptions = useMemo(() => {
+    const base = Array.isArray(dropdownMasters?.cwmsDesignations) && dropdownMasters.cwmsDesignations.length > 0
+      ? dropdownMasters.cwmsDesignations
+      : CWMS_DESIGNATIONS;
+    return initialData?.designationCode && !base.some(d => String(d.value) === String(initialData.designationCode))
+      ? [...base, { value: initialData.designationCode, label: initialData.trade || initialData.designationCode }]
       : base;
   }, [dropdownMasters, initialData]);
 
@@ -229,6 +257,10 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
         if (!initialData && !isIdManuallyEdited) {
           next.assignedWorkerId = generateEmployeeId(workers, next.contractorCode, normalizedValue);
         }
+      }
+      if (field === 'designationCode') {
+        const matchedDesig = cwmsDesignationOptions.find(d => String(d.value) === String(normalizedValue));
+        next.trade = matchedDesig?.label || '';
       }
       return next;
     });
@@ -580,6 +612,63 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
             readOnly
             style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
           />
+        </div>
+
+        {/* CWMS Site Code */}
+        <div className="form-group">
+          <label htmlFor="hr-cwms-site">Site (CWMS Site Code)</label>
+          <SearchableSelect
+            id="hr-cwms-site"
+            className={`form-select ${errors.cwmsSite ? 'error' : ''}`}
+            value={formData.cwmsSite || ''}
+            onChange={(e) => handleChange('cwmsSite', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search CWMS site..."
+          >
+            <option value="">-- Select Site --</option>
+            {cwmsSiteOptions.map(s => (
+              <option key={s.value} value={s.value}>{s.value} — {s.label}</option>
+            ))}
+          </SearchableSelect>
+          {errors.cwmsSite && <span className="error-text">{errors.cwmsSite}</span>}
+        </div>
+
+        {/* Division */}
+        <div className="form-group">
+          <label htmlFor="hr-cwms-division">Division</label>
+          <SearchableSelect
+            id="hr-cwms-division"
+            className={`form-select ${errors.divisionCode ? 'error' : ''}`}
+            value={formData.divisionCode || ''}
+            onChange={(e) => handleChange('divisionCode', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search division..."
+          >
+            <option value="">-- Select Division --</option>
+            {cwmsDivisionOptions.map(d => (
+              <option key={d.value} value={d.value}>{d.value} — {d.label}</option>
+            ))}
+          </SearchableSelect>
+          {errors.divisionCode && <span className="error-text">{errors.divisionCode}</span>}
+        </div>
+
+        {/* Designation */}
+        <div className="form-group">
+          <label htmlFor="hr-cwms-designation">Designation</label>
+          <SearchableSelect
+            id="hr-cwms-designation"
+            className={`form-select ${errors.designationCode ? 'error' : ''}`}
+            value={formData.designationCode || ''}
+            onChange={(e) => handleChange('designationCode', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search designation..."
+          >
+            <option value="">-- Select Designation --</option>
+            {cwmsDesignationOptions.map(d => (
+              <option key={d.value} value={d.value}>{d.value} — {d.label}</option>
+            ))}
+          </SearchableSelect>
+          {errors.designationCode && <span className="error-text">{errors.designationCode}</span>}
         </div>
 
         {/* Worker Residential Address (Printed on Back of Gate Pass ID Card) */}
