@@ -614,7 +614,7 @@ export const buildCwmsEmployeeMasterRow = (worker) => {
     shift_type: 'AUT',
     shift_code: 'AA,BB,CC,GG',
     shift_relay: '',
-    shift_applicable_date: doj,
+    shift_applicable_date: '',
     week_off_1: '',
     week_off_2: '',
     week_off_2_week: '',
