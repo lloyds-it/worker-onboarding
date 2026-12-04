@@ -142,7 +142,7 @@ const HASH_TO_VIEW = {
 
 const AppContent = () => {
   const { isAuthenticated, currentRole } = useAuth();
-  const { workers, toastMessage, dismissToast, activeWorker, setSelectedStageFilter } = useWorkers();
+  const { workers, toasts, toastMessage, dismissToast, activeWorker, setSelectedStageFilter } = useWorkers();
 
   // Collapsible sidebar state with local storage persistence
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
@@ -385,8 +385,9 @@ const AppContent = () => {
     if (currentRole === ROLES.HR) return 'HR Candidate Registration & Intake (Step 1)';
     if (currentRole === ROLES.MEDICAL) return 'Medical Screening & Fitness Verification Queue (Step 2)';
     if (currentRole === ROLES.SAFETY) return 'EHS Safety Briefing & PPE Kit Issuance (Step 3)';
-    if (currentRole === ROLES.IT) return 'IT Biometrics & Master Enrollment (Step 4)';
-    if (currentRole === ROLES.CAMP) return 'Camp Housing & Gate Pass Activation (Step 5)';
+    if (currentRole === ROLES.CWMS) return 'CWMS Data Mapping Queue (Step 4)';
+    if (currentRole === ROLES.IT) return 'IT Biometrics & CWMS Push (Step 5)';
+    if (currentRole === ROLES.CAMP) return 'Camp Housing & Gate Pass Activation (Step 6)';
     return 'Worker Onboarding Pipeline';
   };
 
@@ -467,7 +468,7 @@ const AppContent = () => {
                         {getPageTitle()}
                       </h1>
                       <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                        Department workflow: HR Profile → Medical Clearance → EHS Safety → IT Face Biometrics → Camp Housing.
+                        Workflow: HR Profile → Medical Exam → EHS Safety → CWMS Data → IT Biometrics → Camp Housing.
                       </p>
                     </div>
                     {(currentRole === ROLES.HR || currentRole === ROLES.ADMIN) && (
@@ -499,7 +500,10 @@ const AppContent = () => {
                   onNavigateToReports={() => navigate('reports')}
                   onNavigateToAudit={() => navigate('audit_log')}
                   onNavigateToUsers={() => navigate('user_management')}
-                  onNavigateToIdCard={() => handleOpenIdCard(workers[0])}
+                  onNavigateToIdCard={() => {
+                    const target = workers.find(w => w.stage === STAGES.COMPLETED) || workers[0];
+                    if (target) handleOpenIdCard(target);
+                  }}
                   onNavigateToContractors={() => navigate('contractors')}
                 />
               )}
@@ -523,7 +527,7 @@ const AppContent = () => {
                     </h1>
                     <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
                       {currentRole === ROLES.ADMIN
-                        ? 'Granular drilldown metrics across HR, Medical, Safety, IT, and Camp Living Quarters.'
+                        ? 'Granular drilldown metrics across HR, Medical, Safety, CWMS Data, IT Biometrics, and Camp Living Quarters.'
                         : 'Operational metrics and logs scoped strictly to your department.'}
                     </p>
                   </div>
@@ -593,7 +597,7 @@ const AppContent = () => {
         )}
       </Suspense>
 
-      <Toast toast={toastMessage} onClose={dismissToast} />
+      <Toast toast={toastMessage} toasts={toasts} onClose={dismissToast} />
     </div>
   );
 };

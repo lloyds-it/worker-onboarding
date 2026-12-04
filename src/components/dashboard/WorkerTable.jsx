@@ -23,7 +23,11 @@ import {
   X,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Filter,
+  Eye,
+  UploadCloud,
+  RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
@@ -34,7 +38,9 @@ import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers } = useWorkers();
+  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms } = useWorkers();
+  const [pushingCwmsId, setPushingCwmsId] = useState(null);
+  const [lastCwmsPushResult, setLastCwmsPushResult] = useState(null);
   const getDefaultTab = (role) => (
     role === ROLES.MEDICAL || role === ROLES.SAFETY || role === ROLES.CWMS || role === ROLES.IT || role === ROLES.CAMP
       ? 'PENDING'
@@ -43,7 +49,9 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const [stageQueueTab, setStageQueueTab] = useState(() => getDefaultTab(currentRole));
   const [searchInput, setSearchInput] = useState(searchQuery || '');
   const [qrModalWorker, setQrModalWorker] = useState(null);
+  const [drawerWorker, setDrawerWorker] = useState(null);
   const [lightboxWorker, setLightboxWorker] = useState(null);
+  const [showColumnFilters, setShowColumnFilters] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [sortConfig, setSortConfig] = useState({ key: 'createdAt', direction: 'desc' });
@@ -62,7 +70,8 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     setColFilters(prev => ({ ...prev, [field]: value }));
   };
 
-  const hasColFilters = Object.values(colFilters).some(v => String(v || '').trim() !== '');
+  const activeColFilterCount = Object.values(colFilters).filter(v => String(v || '').trim() !== '').length;
+  const hasColFilters = activeColFilterCount > 0;
   const clearColFilters = () => {
     setColFilters({
       workerId: '',
@@ -91,18 +100,33 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       : <ArrowDown size={12} style={{ color: 'var(--brand-primary)', flexShrink: 0 }} />;
   };
 
-  const SortableTh = ({ sortKey, label, align = 'left' }) => (
-    <th
-      onClick={() => toggleSort(sortKey)}
-      style={{ cursor: 'pointer', userSelect: 'none', textAlign: align }}
-      title={`Sort by ${label}`}
-    >
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-        <span>{label}</span>
-        {renderSortIcon(sortKey)}
-      </span>
-    </th>
-  );
+  const SortableTh = ({ sortKey, label, align = 'left' }) => {
+    const isSorted = sortConfig.key === sortKey;
+    const ariaSort = isSorted ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none';
+    return (
+      <th aria-sort={ariaSort} style={{ textAlign: align }}>
+        <button
+          type="button"
+          onClick={() => toggleSort(sortKey)}
+          title={`Sort by ${label}`}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.3rem',
+            fontWeight: 'inherit',
+            fontSize: 'inherit',
+            color: 'inherit',
+            textTransform: 'inherit',
+            letterSpacing: 'inherit',
+            cursor: 'pointer'
+          }}
+        >
+          <span>{label}</span>
+          {renderSortIcon(sortKey)}
+        </button>
+      </th>
+    );
+  };
 
   useEffect(() => {
     setStageQueueTab(getDefaultTab(currentRole));
@@ -342,19 +366,62 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     return 'Process Stage';
   };
 
+  const ROLE_STAGE_TITLE_MAP = {
+    [ROLES.HR]: STAGES.HR,
+    [ROLES.MEDICAL]: STAGES.MEDICAL,
+    [ROLES.SAFETY]: STAGES.SAFETY,
+    [ROLES.CWMS]: STAGES.CWMS,
+    [ROLES.IT]: STAGES.IT,
+    [ROLES.CAMP]: STAGES.CAMP
+  };
+  const tableColCount = currentRole === ROLES.HR ? 8 : 9;
+
+  const handleRowCwmsPush = async (worker) => {
+    if (!worker?.id || pushingCwmsId || currentRole !== ROLES.IT || !pushWorkerToCwms) return;
+    setPushingCwmsId(worker.id);
+    try {
+      const res = await pushWorkerToCwms(worker.id);
+      const entry = {
+        workerId: worker.id,
+        workerName: worker.hr?.fullName || worker.assignedWorkerId || worker.id,
+        empCode: res?.cwmsResult?.result?.emp_code || res?.cwmsResult?.emp_code || worker.assignedWorkerId || '',
+        ok: Boolean(res?.ok),
+        apiStatus: res?.apiStatus || (res?.ok ? 200 : 500),
+        message: res?.ok ? (res?.message || 'Employee Record Saved.') : (res?.error || 'CWMS API push failed.'),
+        rawJson: res?.cwmsResult || null,
+        timestamp: new Date().toLocaleTimeString('en-IN')
+      };
+      setLastCwmsPushResult(entry);
+      if (drawerWorker?.id === worker.id && res?.data) {
+        setDrawerWorker(res.data);
+      }
+    } finally {
+      setPushingCwmsId(null);
+    }
+  };
+
   return (
     <div className="table-card">
       <div className="table-header-toolbar">
         <div className="table-title-area">
-          <h2>
-            {currentRole === ROLES.ADMIN ? 'Workforce Master Register' : `${STAGE_META[currentRole === ROLES.HR ? 1 : (currentRole === ROLES.MEDICAL ? 2 : (currentRole === ROLES.SAFETY ? 3 : (currentRole === ROLES.IT ? 4 : 5)))]?.label || 'Department'} Queue`}
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+            <h2>
+              {currentRole === ROLES.ADMIN
+                ? 'Workforce Master Register'
+                : `${STAGE_META[ROLE_STAGE_TITLE_MAP[currentRole]]?.label || 'Department'} Queue`}
+            </h2>
+            {isSyncing && workers.length > 0 && (
+              <span className="badge badge-info" style={{ fontSize: '0.7rem' }}>
+                Syncing...
+              </span>
+            )}
+          </div>
           <p>
             Showing {filteredWorkers.length} candidate record{filteredWorkers.length === 1 ? '' : 's'} ({pendingCount} pending, {completedByStageCount} completed by your stage)
           </p>
         </div>
 
-        {/* Dedicated Search Bar + Button (Search by Name, Employee ID, or Aadhaar Card) */}
+        {/* Unified Search Bar + Column Filters Toggle */}
         <form
           onSubmit={handleStageSearchSubmit}
           style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
@@ -368,8 +435,8 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               id="stage-worker-search-input"
               type="text"
               className="form-control"
-              style={{ paddingLeft: '2.1rem', paddingRight: '0.75rem', width: '275px', fontSize: '0.82rem' }}
-              placeholder="Name, Token No., Emp ID, or Aadhaar..."
+              style={{ paddingLeft: '2.1rem', paddingRight: '0.75rem', width: '255px', fontSize: '0.82rem' }}
+              placeholder="Name, Token, Emp ID, Aadhaar..."
               value={searchInput}
               onChange={(e) => {
                 setSearchInput(e.target.value);
@@ -378,15 +445,16 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             />
           </div>
           <button
-            id="btn-stage-worker-search"
-            type="submit"
-            className="btn btn-primary"
-            style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+            type="button"
+            className={`btn ${(showColumnFilters || hasColFilters) ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '0.45rem 0.75rem', fontSize: '0.78rem' }}
+            onClick={() => setShowColumnFilters(prev => !prev)}
+            title="Toggle per-column table filters"
           >
-            <Search size={14} />
-            <span>Search</span>
+            <Filter size={13} />
+            <span>Filters{hasColFilters ? ` (${activeColFilterCount})` : ''}</span>
           </button>
-          {(searchInput || searchQuery) && (
+          {(searchInput || searchQuery || hasColFilters) && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -394,6 +462,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               onClick={() => {
                 setSearchInput('');
                 setSearchQuery('');
+                clearColFilters();
               }}
             >
               Clear
@@ -411,7 +480,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           gap: '0.5rem',
           padding: '0.65rem 1.25rem',
           borderBottom: '1px solid var(--border-light)',
-          backgroundColor: 'var(--bg-subtle, #F8FAFC)'
+          backgroundColor: 'var(--bg-surface-subtle)'
         }}>
           {[
             { id: 'ALL', label: `All Records (${scopedWorkers.length})` },
@@ -425,16 +494,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 type="button"
                 id={`btn-queue-tab-${tab.id.toLowerCase()}`}
                 onClick={() => setStageQueueTab(tab.id)}
-                style={{
-                  padding: '0.38rem 0.85rem',
-                  borderRadius: '999px',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  border: active ? '1.5px solid var(--brand-primary)' : '1px solid var(--border-medium)',
-                  backgroundColor: active ? 'var(--brand-primary)' : '#FFFFFF',
-                  color: active ? '#FFFFFF' : 'var(--text-secondary)'
-                }}
+                className={`pill-tab-btn ${active ? 'active' : ''}`}
               >
                 {tab.label}
               </button>
@@ -444,6 +504,55 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             <span style={{ marginLeft: 'auto', fontSize: '0.74rem', color: 'var(--info-text)', fontWeight: 600 }}>
               Tip: Select &ldquo;Re-Perform Test&rdquo; on any completed worker to log a follow-up exam (all prior records stay archived).
             </span>
+          )}
+        </div>
+      )}
+
+      {/* Latest IT CWMS Push Result Viewer Banner */}
+      {currentRole === ROLES.IT && lastCwmsPushResult && (
+        <div
+          id="it-queue-cwms-result-viewer"
+          style={{
+            margin: '0.85rem 1.25rem 0',
+            padding: '0.85rem 1rem',
+            borderRadius: 'var(--radius-md)',
+            border: `1px solid ${lastCwmsPushResult.ok ? 'var(--success-border)' : 'var(--danger-border)'}`,
+            backgroundColor: lastCwmsPushResult.ok ? 'var(--success-bg)' : 'var(--danger-bg)',
+            color: lastCwmsPushResult.ok ? 'var(--success-text)' : 'var(--danger-text)',
+            fontSize: '0.8rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.3rem' }}>
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <UploadCloud size={15} />
+              <span>
+                CWMS API Result ({lastCwmsPushResult.workerName} • HTTP {lastCwmsPushResult.apiStatus}) — {lastCwmsPushResult.ok ? 'SUCCESS' : 'FAILED'}
+              </span>
+            </strong>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-family-mono)' }}>{lastCwmsPushResult.timestamp}</span>
+              <button type="button" onClick={() => setLastCwmsPushResult(null)} aria-label="Close CWMS API result" style={{ color: 'inherit', padding: '2px' }}>
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+          <div style={{ fontWeight: 600 }}>{lastCwmsPushResult.message}</div>
+          {lastCwmsPushResult.rawJson && (
+            <pre style={{
+              marginTop: '0.45rem',
+              marginBottom: 0,
+              padding: '0.5rem 0.65rem',
+              borderRadius: '6px',
+              backgroundColor: 'rgba(15, 23, 42, 0.08)',
+              fontSize: '0.71rem',
+              fontFamily: 'var(--font-family-mono)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              maxHeight: '160px',
+              overflowY: 'auto'
+            }}>
+              {JSON.stringify(lastCwmsPushResult.rawJson, null, 2)}
+            </pre>
           )}
         </div>
       )}
@@ -465,7 +574,8 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         >
           <div
             style={{
-              backgroundColor: '#FFFFFF',
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border-medium)',
               borderRadius: 'var(--radius-lg)',
               padding: '1.5rem',
               maxWidth: '360px',
@@ -503,7 +613,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         </div>
       )}
 
-      <div className="data-table-wrapper">
+      <div className="data-table-wrapper desktop-worker-table">
         <table className="data-table">
           <thead>
             <tr>
@@ -572,8 +682,9 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ textAlign: 'right' }}>Department Action</th>
             </tr>
 
-            {/* Searchable Column Filter Bar */}
-            <tr style={{ backgroundColor: 'var(--bg-surface-subtle, #F8FAFC)' }}>
+            {/* Searchable Column Filter Bar (Collapsible) */}
+            {(showColumnFilters || hasColFilters) && (
+            <tr style={{ backgroundColor: 'var(--bg-surface-subtle)' }}>
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
@@ -672,26 +783,24 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 )}
               </th>
             </tr>
+            )}
           </thead>
           <tbody>
             {paginatedWorkers.length === 0 ? (
               <tr>
-                <td colSpan="9" style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
+                <td colSpan={tableColCount} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
                   {isSyncing && workers.length === 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
-                      <div style={{
-                        width: '28px',
-                        height: '28px',
-                        border: '3px solid var(--border-medium)',
-                        borderTopColor: 'var(--brand-primary)',
-                        borderRadius: '50%',
-                        animation: 'spin 0.8s linear infinite'
-                      }} />
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxWidth: '720px', margin: '0 auto' }}>
+                      {[1, 2, 3, 4].map(n => (
+                        <div key={n} style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1.5fr 1fr', gap: '0.85rem', alignItems: 'center', padding: '0.5rem 0' }}>
+                          <div className="skeleton-line" />
+                          <div className="skeleton-line" />
+                          <div className="skeleton-line" />
+                          <div className="skeleton-line" />
+                        </div>
+                      ))}
+                      <div style={{ fontSize: '0.78rem', fontWeight: 600, marginTop: '0.35rem' }}>
                         Loading live records from database...
-                      </div>
-                      <div style={{ fontSize: '0.78rem' }}>
-                        Connecting to Microsoft Fabric &amp; hydrating your stage queue.
                       </div>
                     </div>
                   ) : (
@@ -733,7 +842,12 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 const isFlagged = worker.stage === STAGES.FLAGGED;
 
                 return (
-                  <tr key={worker.id}>
+                  <tr
+                    key={worker.id}
+                    onClick={() => setDrawerWorker(worker)}
+                    style={{ cursor: 'pointer' }}
+                    title="Click row to quick-preview full candidate profile"
+                  >
                     <td>
                       <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700, color: 'var(--text-primary)' }}>
                         {worker.assignedWorkerId || worker.id}
@@ -1037,7 +1151,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                     </td>
 
                     {/* ACTION COLUMN */}
-                    <td style={{ textAlign: 'right' }}>
+                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.45rem', flexWrap: 'wrap' }}>
                         {/* Process Button strictly if authorized to process this stage */}
                         {canProcess && (
@@ -1050,6 +1164,38 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           >
                             <span>{getActionLabel()}</span>
                             <ArrowRight size={14} />
+                          </button>
+                        )}
+
+                        {/* IT Role: One-Click Push to CWMS API button directly from queue */}
+                        {currentRole === ROLES.IT && (
+                          <button
+                            id={`btn-push-cwms-row-${worker.id}`}
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{
+                              padding: '0.35rem 0.7rem',
+                              fontSize: '0.76rem',
+                              borderColor: 'var(--info-border)',
+                              color: 'var(--info-text)',
+                              backgroundColor: 'var(--info-bg)',
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem'
+                            }}
+                            disabled={pushingCwmsId === worker.id}
+                            onClick={() => handleRowCwmsPush(worker)}
+                            title="Push Employee Master payload live to CWMS AtTrackPlus API and view result"
+                          >
+                            {pushingCwmsId === worker.id
+                              ? <RefreshCw size={13} style={{ animation: 'spin 1s linear infinite' }} />
+                              : <UploadCloud size={13} />}
+                            <span>
+                              {pushingCwmsId === worker.id
+                                ? 'Pushing...'
+                                : (worker.it?.cwmsSyncStatus === 'SYNCED' ? 'Re-Push CWMS' : 'Push CWMS')}
+                            </span>
                           </button>
                         )}
 
@@ -1157,9 +1303,9 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                               className="btn btn-secondary"
                               style={{
                                 padding: '0.35rem 0.55rem',
-                                color: '#1E3A8A',
-                                borderColor: '#93C5FD',
-                                backgroundColor: '#EFF6FF',
+                                color: 'var(--info-text)',
+                                borderColor: 'var(--info-border)',
+                                backgroundColor: 'var(--info-bg)',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '0.25rem'
@@ -1194,6 +1340,64 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         </table>
       </div>
 
+      {/* Responsive Mobile Card Roster (<= 768px) */}
+      <div className="mobile-worker-cards">
+        {paginatedWorkers.map(worker => {
+          const canProcess = canProcessWorker(worker);
+          return (
+            <div
+              key={worker.id}
+              onClick={() => setDrawerWorker(worker)}
+              style={{
+                border: '1px solid var(--border-light)',
+                borderRadius: 'var(--radius-md)',
+                padding: '0.85rem',
+                backgroundColor: 'var(--bg-surface)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                cursor: 'pointer'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                <div>
+                  <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>{worker.hr?.fullName || 'Untitled'}</div>
+                  <div style={{ fontSize: '0.75rem', fontFamily: 'var(--font-family-mono)', color: 'var(--text-muted)' }}>
+                    {worker.assignedWorkerId || worker.id}{worker.hr?.tokenNumber ? ` • Token ${worker.hr.tokenNumber}` : ''}
+                  </div>
+                </div>
+                {getStageBadge(worker.stage)}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                {worker.hr?.trade || 'Trade N/A'} • {worker.hr?.contractorName || 'Contractor N/A'}
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }} onClick={(e) => e.stopPropagation()}>
+                {canProcess && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.76rem' }}
+                    onClick={() => onOpenProcessModal(worker)}
+                  >
+                    <span>{getActionLabel()}</span>
+                    <ArrowRight size={13} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.76rem' }}
+                  onClick={() => setDrawerWorker(worker)}
+                >
+                  <Eye size={13} />
+                  <span>Details</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
       {/* Pagination Bar */}
       {filteredWorkers.length > 0 && (
         <div style={{
@@ -1204,7 +1408,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           gap: '0.75rem',
           padding: '0.85rem 1.25rem',
           borderTop: '1px solid var(--border-light)',
-          backgroundColor: 'var(--bg-subtle, #F8FAFC)',
+          backgroundColor: 'var(--bg-surface-subtle)',
           fontSize: '0.8rem'
         }}>
           <div style={{ color: 'var(--text-muted)' }}>
@@ -1266,6 +1470,158 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         photo={lightboxWorker?.hr?.photo || lightboxWorker?.photo}
         worker={lightboxWorker}
       />
+
+      {/* Slide-Over Candidate Preview Drawer */}
+      {drawerWorker && (
+        <div className="candidate-drawer-overlay" onClick={() => setDrawerWorker(null)}>
+          <div className="candidate-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                  Quick Candidate Overview
+                </div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  {drawerWorker.hr?.fullName || 'Untitled Candidate'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close quick preview"
+                onClick={() => setDrawerWorker(null)}
+                style={{ color: 'var(--text-muted)', padding: '0.25rem' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                <div style={{
+                  width: '60px',
+                  height: '68px',
+                  borderRadius: '8px',
+                  border: '1.5px solid var(--border-medium)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  flexShrink: 0
+                }}>
+                  {drawerWorker.hr?.photo ? (
+                    <img src={drawerWorker.hr.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ fontWeight: 800, fontSize: '1.2rem', color: 'var(--brand-primary)' }}>
+                      {drawerWorker.hr?.fullName?.charAt(0) || 'W'}
+                    </span>
+                  )}
+                </div>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 800, fontSize: '0.9rem' }}>
+                    {drawerWorker.assignedWorkerId || drawerWorker.id}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                    {drawerWorker.hr?.contractorName || '—'} • {drawerWorker.hr?.trade || 'No Trade'}
+                  </div>
+                  {getStageBadge(drawerWorker.stage)}
+                </div>
+              </div>
+
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '0.65rem',
+                padding: '0.85rem',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--bg-surface-subtle)',
+                border: '1px solid var(--border-light)',
+                fontSize: '0.78rem'
+              }}>
+                <div><span style={{ color: 'var(--text-muted)' }}>Token:</span> <strong>{drawerWorker.hr?.tokenNumber || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Mobile:</span> <strong>{drawerWorker.hr?.mobileNumber || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Site:</span> <strong>{drawerWorker.hr?.cwmsSite || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Dept / Div:</span> <strong>{drawerWorker.hr?.deptCode || '—'} / {drawerWorker.hr?.divisionCode || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Medical:</span> <strong>{drawerWorker.medical?.fitnessStatus || 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>EHS Safety:</span> <strong>{drawerWorker.safety?.briefingDone ? 'Briefed' : 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>IT Biometric:</span> <strong>{drawerWorker.it?.faceBiometricRegistered ? 'Enrolled' : 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Push:</span> <strong>{drawerWorker.it?.cwmsSyncStatus || (drawerWorker.it?.cwmsRegistered ? 'SYNCED' : 'PENDING')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Camp Bed:</span> <strong>{drawerWorker.camp?.campName ? `${drawerWorker.camp.campName} (${drawerWorker.camp.bedNumber})` : 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Started:</span> <strong>{formatTimestamp(drawerWorker.createdAt)}</strong></div>
+              </div>
+
+              {(currentRole === ROLES.IT || drawerWorker.it?.cwmsLastMessage) && (
+                <div style={{
+                  padding: '0.75rem 0.85rem',
+                  borderRadius: 'var(--radius-sm)',
+                  border: `1px solid ${drawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-border)' : drawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-border)' : 'var(--border-medium)'}`,
+                  backgroundColor: drawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-bg)' : drawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-bg)' : 'var(--bg-surface-subtle)',
+                  fontSize: '0.76rem'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', fontWeight: 800 }}>
+                    <span>CWMS API Result Block</span>
+                    {currentRole === ROLES.IT && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '0.28rem 0.7rem', fontSize: '0.74rem' }}
+                        disabled={pushingCwmsId === drawerWorker.id}
+                        onClick={() => handleRowCwmsPush(drawerWorker)}
+                      >
+                        <UploadCloud size={12} />
+                        <span>{pushingCwmsId === drawerWorker.id ? 'Pushing...' : 'Push CWMS API'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontWeight: 600 }}>
+                    {drawerWorker.it?.cwmsLastMessage || 'No API response recorded yet. Click Push CWMS API to send and inspect the live result.'}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  const target = drawerWorker;
+                  setDrawerWorker(null);
+                  setQrModalWorker(target);
+                }}
+              >
+                <QrCode size={14} />
+                <span>QR Code</span>
+              </button>
+              {currentRole === ROLES.ADMIN && onGenerateIdCard && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    const target = drawerWorker;
+                    setDrawerWorker(null);
+                    onGenerateIdCard(target);
+                  }}
+                >
+                  <CreditCard size={14} />
+                  <span>ID Card</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  const target = drawerWorker;
+                  setDrawerWorker(null);
+                  onOpenProcessModal(target);
+                }}
+              >
+                <span>Open Stage Workspace</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

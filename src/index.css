@@ -17,6 +17,7 @@
   --bg-app: #F8FAFC;
   --bg-surface: #FFFFFF;
   --bg-surface-subtle: #F1F5F9;
+  --bg-subtle: #F1F5F9;
   --bg-surface-elevated: #FFFFFF;
 
   --border-light: #E2E8F0;
@@ -85,6 +86,7 @@
   --bg-app: #080D1A;
   --bg-surface: #121B2C;
   --bg-surface-subtle: #0B1322;
+  --bg-subtle: #0B1322;
   --bg-surface-elevated: #1B263C;
 
   --border-light: rgba(255, 255, 255, 0.08);
@@ -407,7 +409,7 @@ a {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #64748B;
+  color: #94A3B8;
   padding: 0.75rem 0.75rem 0.35rem 0.75rem;
 }
 
@@ -1110,7 +1112,8 @@ a {
 
 .form-input,
 .form-select,
-.form-textarea {
+.form-textarea,
+.form-control {
   width: 100%;
   box-sizing: border-box;
   padding: 0.55rem 0.85rem;
@@ -1124,14 +1127,16 @@ a {
 
 .form-input:focus,
 .form-select:focus,
-.form-textarea:focus {
+.form-textarea:focus,
+.form-control:focus {
   outline: none;
   border-color: var(--border-focus);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .form-input.error,
-.form-select.error {
+.form-select.error,
+.form-control.error {
   border-color: var(--danger-solid);
   background-color: var(--danger-bg);
 }
@@ -1611,28 +1616,6 @@ a {
    DAY & NIGHT MODE / COLLAPSE UI CONTROLS & COMPONENT OVERRIDES
    ========================================================================== */
 
-/* Header Sidebar Collapse Button */
-.header-collapse-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-light);
-  background-color: var(--bg-surface-subtle);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  flex-shrink: 0;
-}
-
-.header-collapse-btn:hover {
-  background-color: var(--border-light);
-  color: var(--text-primary);
-  border-color: var(--border-medium);
-}
-
 /* Theme Toggle Button */
 .theme-toggle-btn {
   display: inline-flex;
@@ -1689,7 +1672,8 @@ a {
 
 [data-theme="dark"] .form-input,
 [data-theme="dark"] .form-select,
-[data-theme="dark"] .form-textarea {
+[data-theme="dark"] .form-textarea,
+[data-theme="dark"] .form-control {
   background-color: var(--bg-surface-subtle);
   color: var(--text-primary);
   border-color: var(--border-medium);
@@ -1697,7 +1681,8 @@ a {
 
 [data-theme="dark"] .form-input:focus,
 [data-theme="dark"] .form-select:focus,
-[data-theme="dark"] .form-textarea:focus {
+[data-theme="dark"] .form-textarea:focus,
+[data-theme="dark"] .form-control:focus {
   background-color: var(--bg-surface);
   border-color: var(--border-focus);
 }
@@ -2255,25 +2240,23 @@ a {
    ENTERPRISE FULL-PAGE LOGIN PORTAL (SPLIT VIEW, ZERO SCROLLBAR)
    ============================================================================ */
 .login-split-page {
-  height: 100vh;
-  max-height: 100vh;
-  width: 100vw;
-  overflow: hidden;
+  min-height: 100vh;
+  width: 100%;
   display: flex;
   background-color: var(--bg-app);
 }
 
 .login-hero-panel {
   flex: 1.15;
-  height: 100vh;
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 2.5rem 3.25rem;
+  padding: 2.25rem 3rem;
   background: radial-gradient(circle at 12% 18%, rgba(232, 35, 41, 0.16) 0%, rgba(15, 23, 42, 0.98) 72%), linear-gradient(135deg, #090E17 0%, #0F172A 100%);
   color: #FFFFFF;
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
   border-right: 1px solid rgba(255, 255, 255, 0.1);
   box-sizing: border-box;
 }
@@ -2282,8 +2265,7 @@ a {
   flex: 1;
   max-width: 540px;
   min-width: 380px;
-  height: 100vh;
-  max-height: 100vh;
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -2310,5 +2292,223 @@ a {
     padding: 2rem 1.5rem;
     height: auto;
     min-height: 100vh;
+  }
+}
+
+/* ==========================================================================
+   ENTERPRISE UX POLISH — TOAST STACK, DRAWER, STICKY FOOTER, CHIPS, SKELETON
+   ========================================================================== */
+.dropdown-hover-item {
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.dropdown-hover-item:hover {
+  background-color: var(--bg-surface-subtle) !important;
+}
+
+.toast-stack {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-width: min(460px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background-color: #0F172A;
+  color: #FFFFFF;
+  padding: 0.8rem 0.95rem 0.8rem 1.1rem;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left-width: 4px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  animation: modalIn 180ms ease-out;
+}
+
+.toast-item-success { border-left-color: #10B981; }
+.toast-item-danger  { border-left-color: #EF4444; }
+.toast-item-warning { border-left-color: #F59E0B; }
+.toast-item-info    { border-left-color: #3B82F6; }
+
+.toast-icon-success { color: #34D399; flex-shrink: 0; }
+.toast-icon-danger  { color: #F87171; flex-shrink: 0; }
+.toast-icon-warning { color: #FBBF24; flex-shrink: 0; }
+.toast-icon-info    { color: #60A5FA; flex-shrink: 0; }
+
+.toast-message {
+  flex: 1;
+  line-height: 1.4;
+}
+
+.toast-dismiss-btn {
+  background: transparent;
+  border: none;
+  color: #94A3B8;
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.toast-dismiss-btn:hover {
+  color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Database Health Status Pill */
+.db-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid var(--border-light);
+  background-color: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+}
+
+.db-status-pill.online {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.db-status-pill.fallback {
+  background-color: var(--warning-bg);
+  color: var(--warning-text);
+  border-color: var(--warning-border);
+}
+
+.db-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+/* Sticky Bottom Form Bar */
+.sticky-form-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  margin-top: 1.5rem;
+  padding: 0.9rem 1.25rem;
+  background-color: var(--bg-surface);
+  border-top: 1px solid var(--border-light);
+  box-shadow: 0 -6px 18px rgba(15, 23, 42, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+[data-theme="dark"] .sticky-form-footer {
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* Slide-Over Candidate Preview Drawer */
+.candidate-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(2px);
+  z-index: 1100;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.candidate-drawer {
+  width: min(520px, 100vw);
+  height: 100vh;
+  background-color: var(--bg-surface);
+  border-left: 1px solid var(--border-medium);
+  box-shadow: var(--shadow-xl);
+  display: flex;
+  flex-direction: column;
+  animation: slideInRight 180ms ease-out;
+}
+
+@keyframes slideInRight {
+  from { transform: translateX(28px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* Shimmer Loading Skeleton */
+.skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg-surface-subtle) 25%, var(--border-light) 50%, var(--bg-surface-subtle) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s infinite linear;
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Pill Tabs & Filter Chips (Theme-Safe) */
+.pill-tab-btn {
+  padding: 0.36rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid var(--border-medium);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  transition: all var(--transition-fast);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pill-tab-btn:hover {
+  border-color: var(--border-dark);
+  color: var(--text-primary);
+}
+
+.pill-tab-btn.active {
+  border-color: var(--brand-primary);
+  background-color: var(--brand-primary);
+  color: #FFFFFF;
+}
+
+/* Responsive Mobile Table Cards */
+.mobile-worker-cards {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .desktop-worker-table {
+    display: none;
+  }
+
+  .mobile-worker-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.85rem;
+  }
+
+  .db-status-pill-text {
+    display: none;
   }
 }

@@ -365,7 +365,7 @@ export const LoginPage = () => {
             color: 'rgba(255, 255, 255, 0.75)',
             marginBottom: '1.75rem'
           }}>
-            Comprehensive 5-stage workforce induction, clinical health certification, EHS safety compliance, biometric gate pass issuance, and living quarters management.
+            Comprehensive 6-stage workforce induction, clinical health certification, EHS safety compliance, CWMS data mapping, biometric gate pass issuance, and living quarters management.
           </p>
 
           {/* 5 Pipeline Stages Visual Chips */}
@@ -888,18 +888,26 @@ export const LoginPage = () => {
       )}
 
       {/* Change Password Modal */}
-      {showChangePasswordModal && (
-        <ChangePasswordModal
-          isOpen={true}
-          onClose={() => setShowChangePasswordModal(false)}
-          targetUser={
-            users?.find(u => (u.alias && u.alias.toLowerCase() === username.toLowerCase()) || u.email.toLowerCase() === username.toLowerCase() || (u.role && u.role.toLowerCase() === username.toLowerCase())) ||
-            users?.find(u => u.role === selectedRole) ||
-            { id: username, name: username, email: username, role: selectedRole }
-          }
-          isAdminReset={false}
-        />
-      )}
+      {showChangePasswordModal && (() => {
+        const cleanUser = username.trim().toLowerCase();
+        const matchedPreset = DEPARTMENT_PRESETS.find(
+          p =>
+            p.alias.toLowerCase() === cleanUser ||
+            p.email.toLowerCase() === cleanUser ||
+            p.role.toLowerCase() === cleanUser
+        );
+        const fallbackTarget = matchedPreset
+          ? { id: matchedPreset.email, name: matchedPreset.name, email: matchedPreset.email, role: matchedPreset.role }
+          : { id: username.trim() || 'user', name: username.trim() || 'Portal User', email: username.trim(), role: '' };
+        return (
+          <ChangePasswordModal
+            isOpen={true}
+            onClose={() => setShowChangePasswordModal(false)}
+            targetUser={fallbackTarget}
+            isAdminReset={false}
+          />
+        );
+      })()}
 
       {/* Request Password Reset Link Modal */}
       {showForgotModal && (
@@ -910,7 +918,7 @@ export const LoginPage = () => {
                 <Mail size={18} color="#2563EB" />
                 <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Send Password Reset Link</h3>
               </div>
-              <button onClick={() => setShowForgotModal(false)} style={{ color: 'var(--text-muted)' }}>
+              <button type="button" aria-label="Close password reset modal" onClick={() => setShowForgotModal(false)} style={{ color: 'var(--text-muted)' }}>
                 <X size={18} />
               </button>
             </div>
@@ -969,7 +977,7 @@ export const LoginPage = () => {
                 <Key size={18} color="var(--brand-primary)" />
                 <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Set New Portal Password</h3>
               </div>
-              <button onClick={clearResetTokenFromUrl} style={{ color: 'var(--text-muted)' }}>
+              <button type="button" aria-label="Close set password modal" onClick={clearResetTokenFromUrl} style={{ color: 'var(--text-muted)' }}>
                 <X size={18} />
               </button>
             </div>

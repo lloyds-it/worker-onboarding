@@ -32,49 +32,63 @@ import logoInfra from '../../assets/logo_infra.png';
 
 export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, onToggleMobileSidebar }) => {
   const { currentRole, currentUser, logout } = useAuth();
-  const { theme, toggleTheme, isDark } = useTheme();
-  const { searchQuery, setSearchQuery, refreshWorkers, clearLocalCache, isSyncing } = useWorkers();
+  const { toggleTheme, isDark } = useTheme();
+  const { searchQuery, setSearchQuery, refreshWorkers, clearLocalCache, isSyncing, fabricStatus } = useWorkers();
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const dropdownRef = useRef(null);
 
-  // Close dropdown on outside click
+  // Close dropdown on outside click or Escape key
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setIsDropdownOpen(false);
       }
     };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsDropdownOpen(false);
+      }
+    };
     if (isDropdownOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
+      document.addEventListener('keydown', handleKeyDown);
     }
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isDropdownOpen]);
 
   const getRoleBadgeStyle = (role) => {
     switch (role) {
       case ROLES.ADMIN:
-        return { bg: 'rgba(232, 35, 41, 0.1)', text: '#DC2626', border: 'rgba(232, 35, 41, 0.25)', icon: ShieldCheck };
+        return { bg: 'var(--danger-bg)', text: 'var(--danger-text)', border: 'var(--danger-border)', icon: ShieldCheck };
       case ROLES.LEADERSHIP:
-        return { bg: 'rgba(180, 83, 9, 0.12)', text: '#B45309', border: 'rgba(180, 83, 9, 0.3)', icon: ShieldCheck };
+        return { bg: 'var(--warning-bg)', text: 'var(--warning-text)', border: 'var(--warning-border)', icon: ShieldCheck };
       case ROLES.CONTRACTOR:
-        return { bg: 'rgba(14, 165, 233, 0.12)', text: '#0369A1', border: 'rgba(14, 165, 233, 0.3)', icon: Briefcase };
+        return { bg: 'var(--info-bg)', text: 'var(--info-text)', border: 'var(--info-border)', icon: Briefcase };
       case ROLES.HR:
-        return { bg: 'rgba(2, 132, 199, 0.1)', text: '#0284C7', border: 'rgba(2, 132, 199, 0.25)', icon: Users };
+        return { bg: 'var(--info-bg)', text: 'var(--info-text)', border: 'var(--info-border)', icon: Users };
       case ROLES.MEDICAL:
-        return { bg: 'rgba(234, 88, 12, 0.1)', text: '#EA580C', border: 'rgba(234, 88, 12, 0.25)', icon: Stethoscope };
+        return { bg: 'var(--warning-bg)', text: 'var(--warning-text)', border: 'var(--warning-border)', icon: Stethoscope };
       case ROLES.SAFETY:
-        return { bg: 'rgba(217, 119, 6, 0.1)', text: '#D97706', border: 'rgba(217, 119, 6, 0.25)', icon: HardHat };
+        return { bg: 'var(--purple-bg)', text: 'var(--purple-text)', border: 'var(--purple-border)', icon: HardHat };
+      case ROLES.CWMS:
+        return { bg: 'var(--info-bg)', text: 'var(--info-text)', border: 'var(--info-border)', icon: Briefcase };
       case ROLES.IT:
-        return { bg: 'rgba(37, 99, 235, 0.1)', text: '#2563EB', border: 'rgba(37, 99, 235, 0.25)', icon: Fingerprint };
+        return { bg: 'var(--info-bg)', text: 'var(--info-text)', border: 'var(--info-border)', icon: Fingerprint };
       case ROLES.CAMP:
-        return { bg: 'rgba(5, 150, 105, 0.1)', text: '#059669', border: 'rgba(5, 150, 105, 0.25)', icon: Home };
+        return { bg: 'var(--success-bg)', text: 'var(--success-text)', border: 'var(--success-border)', icon: Home };
       default:
-        return { bg: 'rgba(100, 116, 139, 0.1)', text: '#64748B', border: 'rgba(100, 116, 139, 0.25)', icon: User };
+        return { bg: 'var(--bg-surface-subtle)', text: 'var(--text-secondary)', border: 'var(--border-medium)', icon: User };
     }
   };
+
+  const isFabricOnline = Boolean(fabricStatus?.isConnected || fabricStatus?.fabric?.isConnected);
+  const fabricModeLabel = isFabricOnline ? 'Fabric SQL Live' : 'Local Fallback';
 
   const badgeStyle = getRoleBadgeStyle(currentRole);
 
@@ -151,12 +165,26 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
         </div>
 
         <div className="header-right">
+          {/* Database Connection Health Pill */}
+          <div
+            className={`db-status-pill ${isFabricOnline ? 'online' : 'fallback'}`}
+            title={
+              isFabricOnline
+                ? `Connected to Microsoft Fabric SQL (${fabricStatus?.fabric?.database || 'Live'})`
+                : `Running in Hybrid Local Fallback Mode${fabricStatus?.fabric?.error ? `: ${fabricStatus.fabric.error}` : ''}`
+            }
+          >
+            <span className="db-status-dot" />
+            <span className="db-status-pill-text">{fabricModeLabel}</span>
+          </div>
+
           {/* Live Database Sync Button */}
           <button
             id="btn-header-sync"
+            type="button"
             className="header-icon-btn"
-            onClick={() => refreshWorkers && refreshWorkers()}
-            title={isSyncing ? "Synchronizing with Microsoft Fabric / Database..." : "Sync live data from database"}
+            onClick={() => refreshWorkers && refreshWorkers(false, true)}
+            title={isSyncing ? "Synchronizing with Database..." : "Sync live data from database"}
             aria-label="Sync with database"
             disabled={isSyncing}
             style={{ position: 'relative' }}
@@ -204,11 +232,14 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
 
           {/* User Identity Profile with Dropdown */}
           <div className="header-user-wrapper" ref={dropdownRef} style={{ position: 'relative' }}>
-            <div
+            <button
+              type="button"
               className="header-user-profile"
               onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-              style={{ cursor: 'pointer', userSelect: 'none' }}
-              title="Click for Account Options (Change Password, Digital Signature)"
+              style={{ cursor: 'pointer', userSelect: 'none', textAlign: 'left', background: 'transparent', border: 'none' }}
+              title="Account Options (Change Password, Digital Signature, Sign Out)"
+              aria-haspopup="menu"
+              aria-expanded={isDropdownOpen}
             >
               <div className="header-user-avatar">
                 {currentUser?.name?.charAt(0) || 'U'}
@@ -229,7 +260,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
                   {currentUser?.department || currentUser?.email || 'Executive Administration'}
                 </span>
               </div>
-            </div>
+            </button>
 
             {/* Profile Dropdown Menu */}
             {isDropdownOpen && (

@@ -297,16 +297,7 @@ export const ContractorReviewPage = ({ onBack }) => {
               key={t.id}
               type="button"
               onClick={() => setReviewTab(t.id)}
-              style={{
-                padding: '0.35rem 0.85rem',
-                borderRadius: '999px',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                border: reviewTab === t.id ? '1.5px solid var(--brand-primary)' : '1px solid var(--border-medium)',
-                backgroundColor: reviewTab === t.id ? 'var(--brand-primary)' : '#FFFFFF',
-                color: reviewTab === t.id ? '#FFFFFF' : 'var(--text-secondary)'
-              }}
+              className={`pill-tab-btn ${reviewTab === t.id ? 'active' : ''}`}
             >
               {t.label}
             </button>

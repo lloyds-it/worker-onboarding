@@ -23,7 +23,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
   const resolveInitialTopics = (data) => (
     (data?.briefingDone || (Array.isArray(data?.topicsCovered) && data.topicsCovered.length > 0))
       ? data.topicsCovered
-      : safetyTopicOptions
+      : []
   );
   // PPE checkboxes must NEVER be auto-checked on a new briefing; default strictly to []
   const resolveInitialPpe = (data) => (
@@ -140,13 +140,28 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
 
       {/* Topics Covered */}
       <div style={{ marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
           <h4 style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)' }}>
             Safety Induction Topics Covered in Briefing
           </h4>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {topicsCovered.length} of {safetyTopicOptions.length} topics confirmed
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              {topicsCovered.length} of {safetyTopicOptions.length} topics confirmed
+            </span>
+            {!isReadOnly && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.25rem 0.6rem', fontSize: '0.72rem' }}
+                onClick={() => {
+                  isDirtyRef.current = true;
+                  setTopicsCovered(topicsCovered.length === safetyTopicOptions.length ? [] : [...safetyTopicOptions]);
+                }}
+              >
+                {topicsCovered.length === safetyTopicOptions.length ? 'Clear All' : 'Select All Topics'}
+              </button>
+            )}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '0.5rem' }}>
@@ -304,7 +319,10 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
       </div>
 
       {!isReadOnly && (
-        <div style={{ marginTop: '2rem', display: 'flex', justifyContent: 'flex-end' }}>
+        <div className="sticky-form-footer">
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            {topicsCovered.length} briefing topic(s) &amp; {ppeIssued.length} PPE item(s) selected
+          </span>
           <button id="btn-save-step3" type="submit" disabled={isSubmitting} className="btn btn-primary">
             <span>{isSubmitting ? 'Saving Safety Induction...' : 'Certify Safety Induction & Route to CWMS Data'}</span>
             <CheckCircle2 size={16} />

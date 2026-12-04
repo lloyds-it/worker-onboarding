@@ -22,7 +22,8 @@ export const ContractorPortalPage = () => {
     return workers.filter(w => {
       const subRole = w.hr?.submittedByRole;
       const subEmail = String(w.hr?.submittedByEmail || '').toLowerCase();
-      return subRole === 'CONTRACTOR' || (userEmail && subEmail === userEmail) || w.stage === STAGES.HR;
+      if (userEmail && subEmail) return subEmail === userEmail;
+      return subRole === 'CONTRACTOR';
     });
   }, [workers, currentUser]);
 

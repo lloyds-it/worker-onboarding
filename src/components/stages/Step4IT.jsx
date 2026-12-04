@@ -228,7 +228,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
             </div>
           </div>
 
-          {/* CWMS Registration & IT-Only Master API Push (YES / NO) */}
+          {/* CWMS Sync Status Toggle (YES / NO) */}
           <div style={{
             backgroundColor: 'var(--bg-surface)',
             border: '1px solid var(--border-medium)',
@@ -237,9 +237,9 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
               <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
-                CWMS Sync (Employee Master)
+                CWMS Sync Flag (Employee Master)
               </div>
-              {worker?.it?.cwmsSyncStatus === 'SYNCED' ? (
+              {worker?.it?.cwmsSyncStatus === 'SYNCED' || cwmsRegistered ? (
                 <span className="badge badge-success" style={{ fontSize: '0.68rem' }}>CWMS Synced</span>
               ) : worker?.it?.cwmsSyncStatus === 'FAILED' ? (
                 <span className="badge badge-danger" style={{ fontSize: '0.68rem' }}>Push Failed</span>
@@ -248,10 +248,10 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
               )}
             </div>
             <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginBottom: '0.7rem' }}>
-              Site: <strong>{worker?.hr?.cwmsSite || '—'}</strong> • Dept: <strong>{worker?.hr?.deptCode || '—'}</strong> • Cat: <strong>{worker?.hr?.categoryCode || '—'}</strong> • Div: <strong>{worker?.hr?.divisionCode || '—'}</strong> • Desig: <strong>{worker?.hr?.designationCode || '—'}</strong>
+              Marks CWMS Employee Master sync status for Step 5 IT verification.
             </div>
 
-            <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: isReadOnly ? 'default' : 'pointer' }}>
                 <input
                   type="radio"
@@ -263,7 +263,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
                   }}
                   disabled={isReadOnly}
                 />
-                <span style={{ fontWeight: 600, color: 'var(--success-solid)' }}>YES (Sync to CWMS)</span>
+                <span style={{ fontWeight: 600, color: 'var(--success-solid)' }}>YES (Synced)</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: isReadOnly ? 'default' : 'pointer' }}>
                 <input
@@ -279,78 +279,147 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
                 <span style={{ fontWeight: 600, color: 'var(--danger-solid)' }}>NO (Pending)</span>
               </label>
             </div>
+          </div>
+        </div>
 
-            {isITRole && (
-              <div style={{ marginTop: '0.35rem' }}>
-                <button
-                  id="btn-push-cwms-step4"
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ padding: '0.45rem 1.25rem', fontSize: '0.82rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                  disabled={isPushingCwms}
-                  onClick={handlePushCwms}
-                >
-                  {isPushingCwms ? <RefreshCw size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={14} />}
-                  <span>{isPushingCwms ? 'Pushing...' : 'Push'}</span>
-                </button>
+        {/* Dedicated Full-Width CWMS API Push & Live Result Viewing Block */}
+        <div
+          id="cwms-api-push-panel"
+          style={{
+            marginTop: '1rem',
+            backgroundColor: 'var(--bg-surface)',
+            border: '1.5px solid var(--info-border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '1rem 1.15rem'
+          }}
+        >
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            paddingBottom: '0.75rem',
+            borderBottom: '1px solid var(--border-light)'
+          }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <UploadCloud size={17} color="var(--info-solid)" />
+                <span style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+                  CWMS AtTrackPlus API Push &amp; Result Viewer
+                </span>
+                {worker?.it?.cwmsSyncStatus === 'SYNCED' ? (
+                  <span className="badge badge-success" style={{ fontSize: '0.68rem' }}>SYNCED</span>
+                ) : worker?.it?.cwmsSyncStatus === 'FAILED' ? (
+                  <span className="badge badge-danger" style={{ fontSize: '0.68rem' }}>FAILED</span>
+                ) : (
+                  <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>READY TO PUSH</span>
+                )}
               </div>
-            )}
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                Site: <strong>{worker?.hr?.cwmsSite || '—'}</strong> • Dept: <strong>{worker?.hr?.deptCode || '—'}</strong> • Cat: <strong>{worker?.hr?.categoryCode || '—'}</strong> • Div: <strong>{worker?.hr?.divisionCode || '—'}</strong> • Desig: <strong>{worker?.hr?.designationCode || '—'}</strong>
+              </div>
+            </div>
 
-            {isITRole && (cwmsFeedback || worker?.it?.cwmsLastMessage) && (() => {
-              const isErr = cwmsFeedback
-                ? cwmsFeedback.type === 'error'
-                : worker?.it?.cwmsSyncStatus === 'FAILED';
-              const displayMsg = cwmsFeedback?.text || worker?.it?.cwmsLastMessage;
-              const statusLabel = cwmsFeedback?.status ? `API Status ${cwmsFeedback.status}` : (isErr ? 'Error' : 'Success');
-              const syncedEmpCode = cwmsFeedback?.empCode || (isErr ? '' : worker?.assignedWorkerId);
-              return (
-                <div
-                  id="cwms-api-response-banner"
-                  style={{
-                    marginTop: '0.7rem',
-                    padding: '0.65rem 0.8rem',
-                    borderRadius: 'var(--radius-sm)',
-                    border: `1px solid ${isErr ? 'var(--danger-border)' : 'var(--success-border)'}`,
-                    backgroundColor: isErr ? 'var(--danger-bg)' : 'var(--success-bg)',
-                    color: isErr ? 'var(--danger-text)' : 'var(--success-text)',
-                    fontSize: '0.76rem',
-                    lineHeight: 1.4
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', fontWeight: 800, marginBottom: '0.2rem' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                      {isErr ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
-                      <span>{isErr ? `API Error (${statusLabel})` : `API Success (${statusLabel})`}</span>
-                    </span>
-                    {cwmsFeedback?.timestamp && (
-                      <span style={{ fontSize: '0.68rem', opacity: 0.8 }}>{cwmsFeedback.timestamp}</span>
+            {isITRole ? (
+              <button
+                id="btn-push-cwms-step4"
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: '0.5rem 1.2rem', fontSize: '0.84rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+                disabled={isPushingCwms}
+                onClick={handlePushCwms}
+              >
+                {isPushingCwms ? <RefreshCw size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={15} />}
+                <span>
+                  {isPushingCwms
+                    ? 'Pushing to CWMS API...'
+                    : (worker?.it?.cwmsSyncStatus === 'SYNCED' ? 'Re-Push to CWMS API' : 'Push to CWMS API')}
+                </span>
+              </button>
+            ) : (
+              <span className="badge badge-info" style={{ fontSize: '0.72rem' }}>
+                IT Login Required to Push Live
+              </span>
+            )}
+          </div>
+
+          {/* Always-Visible CWMS API Result Viewing Block */}
+          {(() => {
+            const hasResult = Boolean(cwmsFeedback || worker?.it?.cwmsLastMessage || worker?.it?.cwmsSyncedAt);
+            const isErr = cwmsFeedback
+              ? cwmsFeedback.type === 'error'
+              : worker?.it?.cwmsSyncStatus === 'FAILED';
+            const displayMsg = cwmsFeedback?.text || worker?.it?.cwmsLastMessage || 'No CWMS API push has been executed for this worker yet.';
+            const statusLabel = cwmsFeedback?.status
+              ? `HTTP / API Status ${cwmsFeedback.status}`
+              : (hasResult ? (isErr ? 'FAILED' : 'SYNCED') : 'AWAITING PUSH');
+            const syncedEmpCode = cwmsFeedback?.empCode || (!isErr && hasResult ? worker?.assignedWorkerId : '');
+            const syncedAtDisplay = cwmsFeedback?.timestamp || (worker?.it?.cwmsSyncedAt ? new Date(worker.it.cwmsSyncedAt).toLocaleString('en-IN') : '');
+
+            return (
+              <div
+                id="cwms-api-response-banner"
+                style={{
+                  marginTop: '0.75rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 'var(--radius-sm)',
+                  border: `1px solid ${!hasResult ? 'var(--border-medium)' : (isErr ? 'var(--danger-border)' : 'var(--success-border)')}`,
+                  backgroundColor: !hasResult ? 'var(--bg-surface-subtle)' : (isErr ? 'var(--danger-bg)' : 'var(--success-bg)'),
+                  color: !hasResult ? 'var(--text-secondary)' : (isErr ? 'var(--danger-text)' : 'var(--success-text)'),
+                  fontSize: '0.78rem',
+                  lineHeight: 1.45
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', fontWeight: 800, marginBottom: '0.25rem' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    {!hasResult ? (
+                      <UploadCloud size={14} />
+                    ) : isErr ? (
+                      <AlertCircle size={14} />
+                    ) : (
+                      <CheckCircle2 size={14} />
                     )}
-                  </div>
-                  <div style={{ fontWeight: 600 }}>{displayMsg}</div>
-                  {!isErr && syncedEmpCode && (
-                    <div style={{ fontSize: '0.7rem', marginTop: '0.15rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
-                      Emp Code: {syncedEmpCode}
-                    </div>
-                  )}
-                  {cwmsFeedback?.rawJson && (
-                    <pre style={{
-                      marginTop: '0.45rem',
-                      marginBottom: 0,
-                      padding: '0.45rem 0.6rem',
-                      borderRadius: '4px',
-                      backgroundColor: 'rgba(15, 23, 42, 0.06)',
-                      fontSize: '0.7rem',
-                      fontFamily: 'var(--font-family-mono)',
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word'
-                    }}>
-                      {JSON.stringify(cwmsFeedback.rawJson, null, 2)}
-                    </pre>
+                    <span>
+                      CWMS API Result Viewer — {statusLabel}
+                    </span>
+                  </span>
+                  {syncedAtDisplay && (
+                    <span style={{ fontSize: '0.7rem', opacity: 0.85, fontFamily: 'var(--font-family-mono)' }}>
+                      {syncedAtDisplay}
+                    </span>
                   )}
                 </div>
-              );
-            })()}
-          </div>
+
+                <div style={{ fontWeight: 600 }}>{displayMsg}</div>
+
+                {syncedEmpCode && (
+                  <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
+                    Employee Code: {syncedEmpCode}
+                  </div>
+                )}
+
+                {cwmsFeedback?.rawJson && (
+                  <pre style={{
+                    marginTop: '0.5rem',
+                    marginBottom: 0,
+                    padding: '0.55rem 0.7rem',
+                    borderRadius: '6px',
+                    backgroundColor: 'rgba(15, 23, 42, 0.08)',
+                    border: '1px solid rgba(15, 23, 42, 0.12)',
+                    fontSize: '0.72rem',
+                    fontFamily: 'var(--font-family-mono)',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    maxHeight: '220px',
+                    overflowY: 'auto'
+                  }}>
+                    {JSON.stringify(cwmsFeedback.rawJson, null, 2)}
+                  </pre>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -387,7 +456,10 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
       </div>
 
       {!isReadOnly && (
-        <div style={{ marginTop: '2rem', display: 'flex', justifyContent: 'flex-end' }}>
+        <div className="sticky-form-footer">
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            {faceBiometricRegistered ? 'Face Biometric Enrolled' : 'Face biometric confirmation required'} • {cwmsRegistered ? 'CWMS Synced' : 'CWMS pending'}
+          </span>
           <button id="btn-save-step4" type="submit" disabled={isSubmitting} className="btn btn-primary">
             <span>{isSubmitting ? 'Saving IT Enrollment...' : 'Issue Worker ID & Route to Camp Accommodation'}</span>
             <CheckCircle2 size={16} />

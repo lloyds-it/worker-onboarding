@@ -280,10 +280,12 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
     });
     if (!validation.isValid) {
       setErrors(validation.errors);
-      const firstErrorEl = document.querySelector('.form-input.error');
-      if (firstErrorEl) {
-        firstErrorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      setTimeout(() => {
+        const firstErrorEl = document.querySelector('.form-input.error, .form-select.error');
+        if (firstErrorEl) {
+          firstErrorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 20);
       return;
     }
     setIsSubmitting(true);
@@ -339,6 +341,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
         photo={formData.photo}
         onChange={(photoDataUrl) => handleChange('photo', photoDataUrl)}
         isReadOnly={isReadOnly}
+        required={false}
         workerId={formData.assignedWorkerId}
         workerName={formData.fullName}
         label="Worker Portrait Photograph (Optional in HR — For Gate Pass ID Card)"
@@ -779,12 +782,12 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
       </div>
 
       {!isReadOnly && (
-        <div style={{ marginTop: '2rem', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
-          {Object.keys(errors).length > 0 && (
-            <div style={{ color: 'var(--danger-solid, #EF4444)', fontSize: '0.82rem', fontWeight: 600 }}>
-              * Please resolve the required fields above before submitting.
-            </div>
-          )}
+        <div className="sticky-form-footer">
+          <div style={{ fontSize: '0.8rem', color: Object.keys(errors).length > 0 ? 'var(--danger-solid, #EF4444)' : 'var(--text-muted)', fontWeight: 600 }}>
+            {Object.keys(errors).length > 0
+              ? `* Please resolve ${Object.keys(errors).length} required field(s) above before submitting.`
+              : 'All mandatory checks can be reviewed before saving.'}
+          </div>
           <button id="btn-save-step1" type="submit" disabled={isSubmitting} className="btn btn-primary">
             <span>
               {isSubmitting

@@ -245,7 +245,7 @@ export const StageKPICards = () => {
           title: 'Avg IT Submission Time',
           value: stats.timing.stages.it.label,
           subPrimary: `${stats.timing.stages.it.count} timed`,
-          subSecondary: '• EHS to IT sync',
+          subSecondary: '• CWMS to IT sync',
           primaryColor: 'var(--purple-solid)',
           icon: <Clock size={22} />,
           iconBg: 'var(--purple-bg)',

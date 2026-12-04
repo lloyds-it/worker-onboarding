@@ -275,6 +275,52 @@ export const ReportsCenter = () => {
 
   const today = getLocalTodayStr();
   const isTodaySelected = fromDate === today && toDate === today;
+  const is7DaysSelected = fromDate === getDaysAgoStr(6) && toDate === today;
+  const is30DaysSelected = fromDate === getDaysAgoStr(29) && toDate === today;
+
+  const [reportPage, setReportPage] = useState(1);
+  const [reportPageSize, setReportPageSize] = useState(50);
+
+  useEffect(() => {
+    setReportPage(1);
+  }, [
+    activeStage,
+    fromDate,
+    toDate,
+    searchQuery,
+    selectedContractor,
+    selectedTrade,
+    selectedLocation,
+    selectedStageStatus,
+    selectedFitness,
+    selectedBloodGroup,
+    selectedAlcoholTest,
+    selectedPpeItem,
+    selectedSafetyOfficer,
+    selectedBiometricStatus,
+    selectedCwmsStatus,
+    selectedCwmsSite,
+    selectedCampName,
+    selectedBlockNumber,
+    selectedGatePassStatus,
+    reportPageSize
+  ]);
+
+  const totalReportPages = reportPageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(filtered.length / reportPageSize));
+  const safeReportPage = Math.min(reportPage, totalReportPages);
+  const paginatedFiltered = useMemo(() => {
+    if (reportPageSize === 'ALL') return filtered;
+    const start = (safeReportPage - 1) * reportPageSize;
+    return filtered.slice(start, start + reportPageSize);
+  }, [filtered, reportPageSize, safeReportPage]);
+
+  const stageColumnCount = activeStage === 'EMPLOYEE_MASTER'
+    ? CWMS_EMPLOYEE_API_COLUMNS.length + 1
+    : activeStage === 'SAFETY' || activeStage === 'CWMS'
+      ? 7
+      : activeStage === 'HR' || activeStage === 'MEDICAL' || activeStage === 'IT' || activeStage === 'CAMP'
+        ? 8
+        : 11;
 
   return (
     <div>
@@ -419,7 +465,7 @@ export const ReportsCenter = () => {
             </button>
             <button
               type="button"
-              className="btn btn-secondary"
+              className={`btn ${is7DaysSelected ? 'btn-primary' : 'btn-secondary'}`}
               style={{ padding: '0.45rem 0.7rem', fontSize: '0.75rem' }}
               onClick={() => { setFromDate(getDaysAgoStr(6)); setToDate(today); }}
             >
@@ -427,7 +473,7 @@ export const ReportsCenter = () => {
             </button>
             <button
               type="button"
-              className="btn btn-secondary"
+              className={`btn ${is30DaysSelected ? 'btn-primary' : 'btn-secondary'}`}
               style={{ padding: '0.45rem 0.7rem', fontSize: '0.75rem' }}
               onClick={() => { setFromDate(getDaysAgoStr(29)); setToDate(today); }}
             >
@@ -527,10 +573,12 @@ export const ReportsCenter = () => {
                   onChange={(e) => setSelectedStageStatus(e.target.value)}
                 >
                   <option value="ALL">All Current Stages</option>
+                  <option value={String(STAGES.HR)}>At HR / Contractor Intake (Step 1)</option>
                   <option value={String(STAGES.MEDICAL)}>At Medical (Step 2)</option>
                   <option value={String(STAGES.SAFETY)}>At EHS Safety (Step 3)</option>
-                  <option value={String(STAGES.IT)}>At IT Biometrics (Step 4)</option>
-                  <option value={String(STAGES.CAMP)}>At Camp Housing (Step 5)</option>
+                  <option value={String(STAGES.CWMS)}>At CWMS Data (Step 4)</option>
+                  <option value={String(STAGES.IT)}>At IT Biometrics (Step 5)</option>
+                  <option value={String(STAGES.CAMP)}>At Camp Housing (Step 6)</option>
                   <option value={String(STAGES.COMPLETED)}>Completed</option>
                   <option value={String(STAGES.FLAGGED)}>Flagged / Unfit</option>
                 </SearchableSelect>
@@ -851,16 +899,16 @@ export const ReportsCenter = () => {
             </thead>
 
             <tbody>
-              {filtered.length === 0 ? (
+              {paginatedFiltered.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={activeStage === 'EMPLOYEE_MASTER' ? CWMS_EMPLOYEE_API_COLUMNS.length + 1 : 11}
+                    colSpan={stageColumnCount}
                     style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}
                   >
                     No matching records found for the selected {activeStage} stage and date/attribute filters.
                   </td>
                 </tr>
-              ) : filtered.map(w => {
+              ) : paginatedFiltered.map(w => {
                 if (activeStage === 'HR') {
                   const hasPhoto = Boolean(String(w.hr?.photo || w.photo || '').trim());
                   return (
@@ -1230,6 +1278,69 @@ export const ReportsCenter = () => {
             </tbody>
           </table>
         </div>
+
+        {filtered.length > 0 && (
+          <div className="no-print" style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            padding: '0.85rem 1.25rem',
+            borderTop: '1px solid var(--border-light)',
+            backgroundColor: 'var(--bg-surface-subtle)',
+            fontSize: '0.8rem'
+          }}>
+            <div style={{ color: 'var(--text-muted)' }}>
+              Showing{' '}
+              <strong>
+                {reportPageSize === 'ALL' ? 1 : (safeReportPage - 1) * reportPageSize + 1}
+                –
+                {reportPageSize === 'ALL' ? filtered.length : Math.min(safeReportPage * reportPageSize, filtered.length)}
+              </strong>{' '}
+              of <strong>{filtered.length}</strong> records
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Rows:</span>
+              {[50, 100, 250, 'ALL'].map(sz => (
+                <button
+                  key={String(sz)}
+                  type="button"
+                  className={`btn ${reportPageSize === sz ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '0.25rem 0.55rem', fontSize: '0.74rem' }}
+                  onClick={() => setReportPageSize(sz)}
+                >
+                  {sz === 'ALL' ? 'All' : sz}
+                </button>
+              ))}
+              {totalReportPages > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
+                    disabled={safeReportPage <= 1}
+                    onClick={() => setReportPage(p => Math.max(1, p - 1))}
+                  >
+                    Prev
+                  </button>
+                  <span style={{ fontWeight: 700, padding: '0 0.35rem' }}>
+                    Page {safeReportPage} / {totalReportPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
+                    disabled={safeReportPage >= totalReportPages}
+                    onClick={() => setReportPage(p => Math.min(totalReportPages, p + 1))}
+                  >
+                    Next
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

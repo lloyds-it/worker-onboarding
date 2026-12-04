@@ -82,9 +82,33 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
     }
   }, [worker?.id, worker?.stage, currentRole, roleStageMap]);
 
+  const canEditSelectedStage = canEditStage(selectedStageTab);
+
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  useEffect(() => {
+    setHasUnsavedChanges(false);
+  }, [worker?.id, selectedStageTab]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return undefined;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  const confirmLeaveIfDirty = () => {
+    if (!hasUnsavedChanges) return true;
+    return window.confirm('You have unsaved changes in this stage form. Leave without saving?');
+  };
+
   const handleStageSave = async (savePromise, shouldReturnToQueue = currentRole !== ROLES.ADMIN) => {
     const res = await savePromise;
     if (res?.ok === false) return;
+    setHasUnsavedChanges(false);
     if (shouldReturnToQueue) {
       onBack();
     }
@@ -127,13 +151,15 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
             <ArrowLeft size={16} />
             <span>Return to Roster</span>
           </button>
-          <button
-            className="btn btn-primary"
-            onClick={() => { window.location.hash = '#register'; }}
-          >
-            <UserPlus size={16} />
-            <span>+ Register New Candidate</span>
-          </button>
+          {(currentRole === ROLES.HR || currentRole === ROLES.ADMIN) && (
+            <button
+              className="btn btn-primary"
+              onClick={() => { window.location.hash = '#register'; }}
+            >
+              <UserPlus size={16} />
+              <span>+ Register New Candidate</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -150,18 +176,16 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
     { stage: STAGES.CAMP, label: 'Step 6: Camp Housing', icon: <Home size={15} /> }
   ];
 
-  // For department logins (e.g. IT), ONLY their own department stage tab is shown.
-  // Full 5-stage overview is exclusively available to Chief Administrator.
-  const visibleStageTabs = useMemo(() => {
-    if (currentRole === ROLES.ADMIN) {
-      return STAGE_TABS;
-    }
-    const userStage = roleStageMap[currentRole];
-    if (userStage) {
-      return STAGE_TABS.filter(t => t.stage === userStage);
-    }
-    return STAGE_TABS;
-  }, [currentRole, roleStageMap]);
+  // Show all 6 pipeline steps so department users have read-only upstream/downstream context
+  const visibleStageTabs = STAGE_TABS;
+
+  const switcherWorkers = useMemo(() => {
+    const activeRoleStage = roleStageMap[currentRole];
+    if (!activeRoleStage || currentRole === ROLES.ADMIN) return workers;
+    const inQueue = workers.filter(w => w.stage === activeRoleStage);
+    const others = workers.filter(w => w.stage !== activeRoleStage);
+    return [...inQueue, ...others];
+  }, [workers, currentRole, roleStageMap]);
 
   return (
     <div>
@@ -177,7 +201,14 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
         gap: '1rem'
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" onClick={onBack} style={{ padding: '0.45rem 0.85rem' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              if (confirmLeaveIfDirty()) onBack();
+            }}
+            style={{ padding: '0.45rem 0.85rem' }}
+          >
             <ArrowLeft size={16} />
             <span>Back to Queue</span>
           </button>
@@ -201,7 +232,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
                 value={worker.id}
                 onChange={(e) => {
                   const match = workers.find(w => w.id === e.target.value);
-                  if (match && onSelectWorker) {
+                  if (match && onSelectWorker && match.id !== worker.id && confirmLeaveIfDirty()) {
                     onSelectWorker(match);
                   }
                 }}
@@ -209,14 +240,14 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
                 style={{
                   fontSize: '0.8rem',
                   padding: '0.35rem 0.65rem',
-                  width: '260px',
+                  width: '275px',
                   fontWeight: 600
                 }}
                 searchPlaceholder="Search worker name or ID..."
               >
-                {workers.map(w => (
+                {switcherWorkers.map(w => (
                   <option key={w.id} value={w.id}>
-                    {w.assignedWorkerId || w.id} — {w.hr?.fullName} (Stage {w.stage})
+                    {w.assignedWorkerId || w.id} — {w.hr?.fullName} ({STAGE_META[w.stage]?.label || `Stage ${w.stage}`})
                   </option>
                 ))}
               </SearchableSelect>
@@ -397,7 +428,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
         </div>
 
         {/* Right Column: Stage Tabs + Dedicated Processing Form */}
-        <div>
+        <div onChange={() => setHasUnsavedChanges(true)}>
           {/* Stage Selection Navigation Tabs */}
           <div style={{
             display: 'flex',
@@ -410,7 +441,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
             border: '1px solid var(--border-light, #E2E8F0)',
             overflowX: 'auto'
           }}>
-            {visibleStageTabs.map(tab => {
+              {visibleStageTabs.map(tab => {
               const isCurrentPipelineStage = worker.stage === tab.stage;
               const isSelected = selectedStageTab === tab.stage;
               const isPastStage = worker.stage > tab.stage || worker.stage === STAGES.COMPLETED;
@@ -419,7 +450,11 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
                 <button
                   key={tab.stage}
                   type="button"
-                  onClick={() => setSelectedStageTab(tab.stage)}
+                  onClick={() => {
+                    if (tab.stage !== selectedStageTab && confirmLeaveIfDirty()) {
+                      setSelectedStageTab(tab.stage);
+                    }
+                  }}
                   style={{
                     display: 'flex',
                     alignItems: 'center',

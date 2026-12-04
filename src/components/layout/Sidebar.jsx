@@ -17,7 +17,6 @@ import {
   LogOut,
   UserCog,
   ChevronLeft,
-  ChevronRight,
   Sun,
   Moon,
   CreditCard,
@@ -312,8 +311,8 @@ export const Sidebar = ({
 
             <button
               id="nav-new-worker"
-              className="nav-item"
-              style={{ color: '#FDE68A', fontWeight: 700 }}
+              className={`nav-item ${activeView === 'register_worker' ? 'active' : ''}`}
+              style={activeView === 'register_worker' ? undefined : { color: '#FDE68A', fontWeight: 700 }}
               onClick={onOpenNewWorkerModal}
               data-tooltip="Register Worker (Step 1)"
               title={isCollapsed ? "Register Worker (Step 1)" : undefined}
@@ -613,8 +612,10 @@ export const Sidebar = ({
           {/* Theme Mode Toggle (Day / Night) */}
           <button
             id="btn-sidebar-theme-toggle"
+            type="button"
             className="sidebar-theme-btn"
             onClick={toggleTheme}
+            data-tooltip={isCollapsed ? (isDark ? 'Day Mode' : 'Night Mode') : undefined}
             title={isDark ? "Switch to Day Mode (Light)" : "Switch to Night Mode (Dark)"}
             style={{
               display: 'flex',

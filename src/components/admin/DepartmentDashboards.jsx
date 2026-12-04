@@ -115,7 +115,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
               <div className="stat-info">
                 <h3>Total Registrations</h3>
                 <div className="stat-value">{stats.total}</div>
-                <div className="stat-sub">Across 5 site contractors</div>
+                <div className="stat-sub">Across {Object.keys(stats.hr.contractorDistribution).length} site contractors</div>
               </div>
               <div className="stat-icon" style={{ backgroundColor: 'var(--info-bg)', color: 'var(--info-solid)' }}>
                 <Users size={22} />
@@ -160,7 +160,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.entries(stats.hr.contractorDistribution).map(([name, count]) => (
+                    {Object.keys(stats.hr.contractorDistribution).length === 0 ? (
+                      <tr>
+                        <td colSpan="2" style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
+                          No contractor deployments recorded yet.
+                        </td>
+                      </tr>
+                    ) : Object.entries(stats.hr.contractorDistribution).map(([name, count]) => (
                       <tr key={name}>
                         <td style={{ fontWeight: 600 }}>{name}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--brand-primary)' }}>
@@ -270,7 +276,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.medical?.fitnessStatus).map(w => (
+                  {workers.filter(w => w.medical?.fitnessStatus).length === 0 ? (
+                    <tr>
+                      <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                        No medical examinations completed yet.
+                      </td>
+                    </tr>
+                  ) : workers.filter(w => w.medical?.fitnessStatus).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -458,7 +470,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.hr?.cwmsSite || w.cwms).map(w => (
+                  {workers.filter(w => w.hr?.cwmsSite || w.cwms).length === 0 ? (
+                    <tr>
+                      <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                        No CWMS data mappings recorded yet.
+                      </td>
+                    </tr>
+                  ) : workers.filter(w => w.hr?.cwmsSite || w.cwms).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || w.id}</td>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
@@ -505,8 +523,8 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
             <div className="stat-card">
               <div className="stat-info">
                 <h3>CWMS Sync Status</h3>
-                <div className="stat-value" style={{ color: 'var(--success-solid)' }}>100%</div>
-                <div className="stat-sub">Turnstile access master connected</div>
+                <div className="stat-value" style={{ color: 'var(--success-solid)' }}>{stats.it.cwmsRatePct}%</div>
+                <div className="stat-sub">{stats.it.cwmsSynced} synced to AtTrackPlusAPI</div>
               </div>
               <div className="stat-icon" style={{ backgroundColor: 'var(--purple-bg)', color: 'var(--purple-solid)' }}>
                 <Activity size={22} />
@@ -531,7 +549,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.it).map(w => (
+                  {workers.filter(w => w.it).length === 0 ? (
+                    <tr>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                        No IT biometric records recorded yet.
+                      </td>
+                    </tr>
+                  ) : workers.filter(w => w.it).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
                       <td>
@@ -622,7 +646,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.camp?.campName).map(w => (
+                  {workers.filter(w => w.camp?.campName).length === 0 ? (
+                    <tr>
+                      <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                        No camp accommodations allocated yet.
+                      </td>
+                    </tr>
+                  ) : workers.filter(w => w.camp?.campName).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
                       <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId}</td>

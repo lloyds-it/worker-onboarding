@@ -67,12 +67,14 @@ export const SearchableSelect = ({
   const triggerRef = useRef(null);
   const searchInputRef = useRef(null);
   const menuRef = useRef(null);
+  const optionRefs = useRef([]);
+  const listboxId = id ? `${id}-listbox` : undefined;
 
   const allOptions = useMemo(() => flattenOptions(children, optionsProp), [children, optionsProp]);
   const stringVal = value !== undefined && value !== null ? String(value) : '';
 
   const selectedOption = useMemo(
-    () => allOptions.find(opt => opt.value === stringVal) || allOptions[0] || null,
+    () => allOptions.find(opt => opt.value === stringVal) || null,
     [allOptions, stringVal]
   );
 
@@ -144,6 +146,14 @@ export const SearchableSelect = ({
     setHighlightIdx(0);
   }, [query, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const el = optionRefs.current[highlightIdx];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [highlightIdx, isOpen]);
+
   const commitSelection = (opt) => {
     if (!opt || opt.disabled || disabled) return;
     setIsOpen(false);
@@ -194,9 +204,12 @@ export const SearchableSelect = ({
         ref={triggerRef}
         id={id}
         type="button"
+        role="combobox"
         disabled={disabled}
         aria-label={ariaLabel}
         aria-expanded={isOpen}
+        aria-controls={listboxId}
+        aria-haspopup="listbox"
         onClick={() => {
           if (!disabled) {
             setQuery('');
@@ -294,7 +307,7 @@ export const SearchableSelect = ({
           </div>
 
           {/* Options List */}
-          <div style={{ maxHeight: '235px', overflowY: 'auto', padding: '0.25rem' }}>
+          <div id={listboxId} role="listbox" style={{ maxHeight: '235px', overflowY: 'auto', padding: '0.25rem' }}>
             {filteredOptions.length === 0 ? (
               <div style={{ padding: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
                 No matching options found.
@@ -306,7 +319,10 @@ export const SearchableSelect = ({
                 return (
                   <button
                     key={`${opt.value}-${idx}`}
+                    ref={el => { optionRefs.current[idx] = el; }}
                     type="button"
+                    role="option"
+                    aria-selected={isSelected}
                     disabled={opt.disabled}
                     onMouseEnter={() => setHighlightIdx(idx)}
                     onClick={() => commitSelection(opt)}

@@ -43,28 +43,49 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
   const buildInitialForm = (data, examiner) => {
     const defaultFollowUpDays = data?.followUpDays ? String(data.followUpDays) : '7';
     return {
-      bloodGroup: data?.bloodGroup || 'B+',
+      bloodGroup: data?.bloodGroup || '',
       heightCm: data?.heightCm || '',
       weightKg: data?.weightKg || '',
       bmi: data?.bmi || '',
       bmiCategory: data?.bmiCategory || '',
-      bpSystolic: data?.bpSystolic || '120',
-      bpDiastolic: data?.bpDiastolic || '80',
-      spo2: data?.spo2 || '98',
-      pulseRate: data?.pulseRate || '72',
-      respirationRate: data?.respirationRate || '16',
-      rbs: data?.rbs || '100',
-      alcoholTest: data?.alcoholTest || 'Pass',
+      bpSystolic: data?.bpSystolic || '',
+      bpDiastolic: data?.bpDiastolic || '',
+      spo2: data?.spo2 || '',
+      pulseRate: data?.pulseRate || '',
+      respirationRate: data?.respirationRate || '',
+      rbs: data?.rbs || '',
+      alcoholTest: data?.alcoholTest || '',
       visionTest: data?.visionTest || 'Normal',
       hearingTest: data?.hearingTest || 'Normal',
       vertigoTest: data?.vertigoTest || 'Fit',
       existingIllness: data?.existingIllness || 'No',
-      fitnessStatus: data?.fitnessStatus || 'FIT',
+      fitnessStatus: data?.fitnessStatus || '',
       followUpDays: defaultFollowUpDays,
       followUpDate: data?.followUpDate || addDaysToIsoDate(defaultFollowUpDays),
       examinerName: data?.examinerName || examiner,
-      remarks: data?.remarks || 'Fit for heavy industrial plant work.'
+      remarks: data?.remarks || ''
     };
+  };
+
+  const applyNormalBaseline = () => {
+    if (isReadOnly) return;
+    isDirtyRef.current = true;
+    setFormData(prev => ({
+      ...prev,
+      bloodGroup: prev.bloodGroup || 'B+',
+      bpSystolic: prev.bpSystolic || '120',
+      bpDiastolic: prev.bpDiastolic || '80',
+      spo2: prev.spo2 || '98',
+      pulseRate: prev.pulseRate || '72',
+      respirationRate: prev.respirationRate || '16',
+      rbs: prev.rbs || '100',
+      alcoholTest: prev.alcoholTest || 'Pass',
+      visionTest: prev.visionTest || 'Normal',
+      hearingTest: prev.hearingTest || 'Normal',
+      vertigoTest: prev.vertigoTest || 'Fit',
+      existingIllness: prev.existingIllness || 'No',
+      remarks: prev.remarks || 'Clinically fit for general industrial work.'
+    }));
   };
 
   const [formData, setFormData] = useState(() => buildInitialForm(initialData, loggedInExaminer));
@@ -215,9 +236,23 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
       )}
 
       {/* Vitals Grid */}
-      <h4 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.75rem' }}>
-        Physical Vitals & Clinical Metrics
-      </h4>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+        <h4 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', margin: 0 }}>
+          Physical Vitals &amp; Clinical Metrics
+        </h4>
+        {!isReadOnly && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ padding: '0.32rem 0.65rem', fontSize: '0.74rem' }}
+            onClick={applyNormalBaseline}
+            title="Populate standard normal adult resting vitals (verify against actual patient measurements)"
+          >
+            <HeartPulse size={13} color="var(--brand-primary)" />
+            <span>Fill Normal Baseline Vitals</span>
+          </button>
+        )}
+      </div>
 
       <div className="form-grid">
         {/* Blood Group */}
@@ -662,7 +697,12 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
       })()}
 
       {!isReadOnly && (
-        <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
+        <div className="sticky-form-footer">
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            {formData.fitnessStatus
+              ? `Selected Verdict: ${getMedicalFitnessMeta(formData.fitnessStatus).shortLabel}`
+              : 'Enter measured vitals and select final medical fitness verdict.'}
+          </div>
           <button
             id="btn-save-step2"
             type="submit"
@@ -679,6 +719,12 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
               color: '#FFF'
             }}
           >
+            {!formData.fitnessStatus && (
+              <>
+                <span>Save Medical Examination</span>
+                <CheckCircle2 size={16} />
+              </>
+            )}
             {formData.fitnessStatus === 'FIT' && (
               <>
                 <span>Certify FIT &amp; Route to EHS Safety</span>

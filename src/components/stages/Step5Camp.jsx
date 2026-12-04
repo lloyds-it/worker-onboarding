@@ -35,7 +35,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
   const buildInitialCamp = (data, officer) => ({
     campName: data?.campName || campOptions[0] || CAMPS[0],
     blockNumber: data?.blockNumber || blockOptions[0] || BLOCKS[0],
-    roomNumber: data?.roomNumber || 'A-104',
+    roomNumber: data?.roomNumber || '',
     bedNumber: data?.bedNumber || bedOptions[0]?.value || 'Bed 1',
     contractorSupervisor: data?.contractorSupervisor || '',
     supervisorMobile: data?.supervisorMobile || '',
@@ -308,7 +308,10 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
       </div>
 
       {!isReadOnly && (
-        <div style={{ marginTop: '2rem', display: 'flex', justifyContent: 'flex-end' }}>
+        <div className="sticky-form-footer">
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            {formData.campName} • {formData.blockNumber} • Room {formData.roomNumber || '—'} ({formData.bedNumber})
+          </span>
           <button id="btn-save-step5" type="submit" disabled={isSubmitting} className="btn btn-primary">
             <span>{isSubmitting ? 'Saving Allocation...' : 'Allocate Housing & Activate Gate Pass'}</span>
             <CheckCircle2 size={16} />

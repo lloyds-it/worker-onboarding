@@ -1,8 +1,12 @@
 import React from 'react';
 import { CheckCircle2, AlertTriangle, AlertCircle, Info, X } from 'lucide-react';
 
-export const Toast = ({ toast, onClose }) => {
-  if (!toast) return null;
+export const Toast = ({ toast, toasts = null, onClose }) => {
+  const list = Array.isArray(toasts) && toasts.length > 0
+    ? toasts
+    : (toast ? [toast] : []);
+
+  if (list.length === 0) return null;
 
   const icons = {
     success: <CheckCircle2 size={18} className="toast-icon-success" />,
@@ -12,44 +16,31 @@ export const Toast = ({ toast, onClose }) => {
   };
 
   return (
-    <div style={{
-      position: 'fixed',
-      bottom: '1.5rem',
-      right: '1.5rem',
-      zIndex: 9999,
-      display: 'flex',
-      alignItems: 'center',
-      gap: '0.75rem',
-      backgroundColor: '#0F172A',
-      color: '#FFFFFF',
-      padding: '0.85rem 1rem 0.85rem 1.25rem',
-      borderRadius: '10px',
-      boxShadow: '0 10px 25px rgba(0,0,0,0.25)',
-      fontSize: '0.875rem',
-      fontWeight: 500,
-      maxWidth: '460px',
-      borderLeft: `4px solid ${toast.type === 'danger' ? '#EF4444' : (toast.type === 'warning' ? '#F59E0B' : (toast.type === 'info' ? '#3B82F6' : '#10B981'))}`
-    }}>
-      {icons[toast.type] || icons.info}
-      <span style={{ flex: 1, lineHeight: 1.4 }}>{toast.message}</span>
-      {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Dismiss notification"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: '#94A3B8',
-            cursor: 'pointer',
-            padding: '2px',
-            display: 'flex',
-            alignItems: 'center'
-          }}
-        >
-          <X size={15} />
-        </button>
-      )}
+    <div
+      className="toast-stack"
+      role="status"
+      aria-live="polite"
+      aria-atomic="false"
+    >
+      {list.map((item) => {
+        const type = item.type || 'info';
+        return (
+          <div key={item.id || item.message} className={`toast-item toast-item-${type}`}>
+            {icons[type] || icons.info}
+            <span className="toast-message">{item.message}</span>
+            {onClose && (
+              <button
+                type="button"
+                onClick={() => onClose(item.id)}
+                aria-label="Dismiss notification"
+                className="toast-dismiss-btn"
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 };

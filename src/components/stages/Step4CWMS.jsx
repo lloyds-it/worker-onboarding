@@ -352,7 +352,10 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
       </div>
 
       {!isReadOnly && (
-        <div style={{ marginTop: '2rem', display: 'flex', justifyContent: 'flex-end' }}>
+        <div className="sticky-form-footer">
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            Site {formData.cwmsSite || '—'} • Dept {formData.deptCode || '—'} • Desig {formData.designationCode || '—'}
+          </span>
           <button id="btn-save-step4-cwms" type="submit" disabled={isSubmitting} className="btn btn-primary">
             <span>{isSubmitting ? 'Saving CWMS Data...' : 'Save CWMS Data & Route to IT Biometrics'}</span>
             <CheckCircle2 size={16} />

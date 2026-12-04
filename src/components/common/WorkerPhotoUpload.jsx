@@ -70,7 +70,7 @@ const SAMPLE_AVATARS = [
   }
 ];
 
-export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label = "Worker Photo (Passport Size for Gate Pass)", workerId = '', workerName = '' }) => {
+export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, required = true, allowDemoPresets = false, label = "Worker Photo (Passport Size for Gate Pass)", workerId = '', workerName = '' }) => {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -219,7 +219,7 @@ export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label =
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Camera size={18} color="var(--brand-primary, #E82329)" />
           <label style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary, #0F172A)', margin: 0 }}>
-            {label} <span style={{ color: 'var(--brand-primary, #E82329)' }}>*</span>
+            {label} {required && <span style={{ color: 'var(--brand-primary, #E82329)' }}>*</span>}
           </label>
         </div>
         {photo && (
@@ -342,23 +342,25 @@ export const WorkerPhotoUpload = ({ photo, onChange, isReadOnly = false, label =
                 <span>Take via WebCam</span>
               </button>
 
-              {/* Sample Presets Quick Action */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted, #64748B)', marginLeft: '0.25rem' }}>Presets:</span>
-                {SAMPLE_AVATARS.map((sample, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '0.3rem 0.55rem', fontSize: '0.72rem', height: '28px' }}
-                    onClick={() => onChange(sample.url)}
-                    title={`Use ${sample.name}`}
-                  >
-                    <Sparkles size={11} color="var(--brand-primary, #E82329)" />
-                    <span>Demo {idx + 1}</span>
-                  </button>
-                ))}
-              </div>
+              {/* Sample Presets Quick Action (disabled by default in production) */}
+              {allowDemoPresets && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted, #64748B)', marginLeft: '0.25rem' }}>Presets:</span>
+                  {SAMPLE_AVATARS.map((sample, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '0.3rem 0.55rem', fontSize: '0.72rem', height: '28px' }}
+                      onClick={() => onChange(sample.url)}
+                      title={`Use ${sample.name}`}
+                    >
+                      <Sparkles size={11} color="var(--brand-primary, #E82329)" />
+                      <span>Demo {idx + 1}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Download / Zoom Photo Buttons */}
               {photo && (

@@ -43,6 +43,7 @@ export const AdminDashboard = ({
   const [selectedContractor, setSelectedContractor] = useState('ALL');
   const [selectedTrade, setSelectedTrade] = useState('ALL');
   const [selectedLocation, setSelectedLocation] = useState('ALL');
+  const [dashboardTab, setDashboardTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'ANALYTICS' | 'HUBS' | 'ALL'
 
   const toLocalDateStr = (d) => {
     const y = d.getFullYear();
@@ -204,7 +205,7 @@ export const AdminDashboard = ({
           <p style={{ color: '#CBD5E1', fontSize: '0.875rem', maxWidth: '680px', marginTop: '0.25rem' }}>
             {isLeadershipView
               ? 'Live executive KPIs across HR intake, medical clearance, EHS safety compliance, IT biometrics, contractor throughput, and camp utilization.'
-              : 'Unified real-time visibility across HR, Medical, EHS Safety, IT Digital Enrollment, and Gondwana Camp Accommodation.'}
+              : 'Unified real-time visibility across HR, Medical, EHS Safety, CWMS Data, IT Biometrics, and Gondwana Camp Accommodation.'}
           </p>
         </div>
 
@@ -391,8 +392,59 @@ export const AdminDashboard = ({
         </div>
       </div>
 
-      {/* Primary KPI Cards Grid (Row 1 + Row 2 Dynamic KPIs) */}
-      <div className="dashboard-grid" style={{ marginBottom: '1.5rem' }}>
+      {/* Clean Segmented Section Tabs (Progressive Disclosure) */}
+      <div style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '0.75rem',
+        marginBottom: '1.25rem'
+      }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }} role="tablist" aria-label="Dashboard sections">
+          {[
+            { id: 'OVERVIEW', label: 'Overview & Pipeline' },
+            { id: 'ANALYTICS', label: 'Stage Timing & Contractors' },
+            { id: 'HUBS', label: isLeadershipView ? 'Department Snapshots' : 'Department Hubs' },
+            { id: 'ALL', label: 'Show All Sections' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={dashboardTab === tab.id}
+              className={`pill-tab-btn ${dashboardTab === tab.id ? 'active' : ''}`}
+              onClick={() => setDashboardTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {hasActiveFilters && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem' }}>
+            {(fromDate || toDate) && (
+              <span className="badge badge-info">
+                Date: {fromDate || '...'} to {toDate || '...'}
+              </span>
+            )}
+            {selectedLocation !== 'ALL' && (
+              <span className="badge badge-info">Site: {selectedLocation}</span>
+            )}
+            {selectedContractor !== 'ALL' && (
+              <span className="badge badge-purple">Agency: {selectedContractor}</span>
+            )}
+            {selectedTrade !== 'ALL' && (
+              <span className="badge badge-warning">Trade: {selectedTrade}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {(dashboardTab === 'OVERVIEW' || dashboardTab === 'ALL') && (
+        <>
+          {/* Primary KPI Cards Grid */}
+          <div className="dashboard-grid" style={{ marginBottom: '1.5rem' }}>
         {/* KPI 1: Total Registered & Avg Onboarding Cycle */}
         <div className="stat-card">
           <div className="stat-info">
@@ -655,7 +707,11 @@ export const AdminDashboard = ({
           )}
         </div>
       </div>
+      </>
+      )}
 
+      {(dashboardTab === 'ANALYTICS' || dashboardTab === 'ALL') && (
+        <>
       {/* Stage-Wise Average Submission Time & Date-Wise Registrations */}
       <div style={{
         display: 'grid',
@@ -685,12 +741,12 @@ export const AdminDashboard = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.75rem' }}>
             {[
-              { label: 'Step 1: HR Review', stat: stats.timing.stages.hr, color: '#0284C7', bg: '#F0F9FF' },
-              { label: 'Step 2: Medical Exam', stat: stats.timing.stages.medical, color: '#EA580C', bg: '#FFF7ED' },
-              { label: 'Step 3: EHS Safety', stat: stats.timing.stages.safety, color: '#B45309', bg: '#FFFBEB' },
-              { label: 'Step 4: CWMS Data', stat: stats.timing.stages.cwms, color: '#0369A1', bg: '#F0F9FF' },
-              { label: 'Step 5: IT Biometrics', stat: stats.timing.stages.it, color: '#6D28D9', bg: '#F5F3FF' },
-              { label: 'Step 6: Camp Allocation', stat: stats.timing.stages.camp, color: '#047857', bg: '#ECFDF5' }
+              { label: 'Step 1: HR Review', stat: stats.timing.stages.hr, color: 'var(--info-text)', bg: 'var(--info-bg)', border: 'var(--info-border)' },
+              { label: 'Step 2: Medical Exam', stat: stats.timing.stages.medical, color: 'var(--warning-text)', bg: 'var(--warning-bg)', border: 'var(--warning-border)' },
+              { label: 'Step 3: EHS Safety', stat: stats.timing.stages.safety, color: 'var(--purple-text)', bg: 'var(--purple-bg)', border: 'var(--purple-border)' },
+              { label: 'Step 4: CWMS Data', stat: stats.timing.stages.cwms, color: 'var(--info-text)', bg: 'var(--info-bg)', border: 'var(--info-border)' },
+              { label: 'Step 5: IT Biometrics', stat: stats.timing.stages.it, color: 'var(--info-text)', bg: 'var(--bg-surface-subtle)', border: 'var(--border-medium)' },
+              { label: 'Step 6: Camp Allocation', stat: stats.timing.stages.camp, color: 'var(--success-text)', bg: 'var(--success-bg)', border: 'var(--success-border)' }
             ].map(item => (
               <div
                 key={item.label}
@@ -698,7 +754,7 @@ export const AdminDashboard = ({
                   padding: '0.8rem',
                   borderRadius: 'var(--radius-md)',
                   backgroundColor: item.bg,
-                  border: '1px solid var(--border-light)'
+                  border: `1px solid ${item.border}`
                 }}
               >
                 <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
@@ -936,7 +992,11 @@ export const AdminDashboard = ({
           </div>
         </div>
       </div>
+      </>
+      )}
 
+      {(dashboardTab === 'HUBS' || dashboardTab === 'ALL') && (
+        <>
       {/* Department KPI Summary Hubs (Clickable for Admin, Read-Only KPI Summary for Leadership) */}
       <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '1rem' }}>
         {isLeadershipView ? 'Department Readiness Snapshots' : 'Department Operational Hubs'}
@@ -1045,6 +1105,39 @@ export const AdminDashboard = ({
           </div>
         </div>
 
+        {/* CWMS Data Hub (Step 4) */}
+        <div
+          onClick={() => (!isLeadershipView && onNavigateToDept ? onNavigateToDept('cwms') : null)}
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-light)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '1.25rem',
+            cursor: isLeadershipView ? 'default' : 'pointer',
+            transition: 'all var(--transition-fast)',
+            boxShadow: 'var(--shadow-xs)'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: 'var(--info-bg)', color: 'var(--info-solid)' }}>
+                <Building2 size={18} />
+              </div>
+              <h4 style={{ fontWeight: 700, fontSize: '0.95rem' }}>CWMS Data Mapping</h4>
+            </div>
+            {!isLeadershipView && <ArrowUpRight size={18} color="var(--text-muted)" />}
+          </div>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+            Site code, category, department, division, and designation assignment for CWMS sync.
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', borderTop: '1px solid var(--border-light)', paddingTop: '0.5rem' }}>
+            <span style={{ color: 'var(--text-muted)' }}>CWMS Mapped / Queue:</span>
+            <span style={{ fontWeight: 700, color: 'var(--info-solid)' }}>
+              {stats.cwms?.cwmsDataEntered || 0} Mapped • {stats.pipeline.cwmsCount || 0} Queue
+            </span>
+          </div>
+        </div>
+
         {/* IT Hub */}
         <div
           onClick={() => (!isLeadershipView && onNavigateToDept ? onNavigateToDept('it') : null)}
@@ -1144,6 +1237,8 @@ export const AdminDashboard = ({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };

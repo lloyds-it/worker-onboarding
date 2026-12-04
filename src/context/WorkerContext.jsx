@@ -102,7 +102,8 @@ export const WorkerProvider = ({ children }) => {
   const [activeWorker, setActiveWorker] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStageFilter, setSelectedStageFilter] = useState('ALL');
-  const [toastMessage, setToastMessage] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const toastMessage = toasts[toasts.length - 1] || null;
   const [fabricStatus, setFabricStatus] = useState({
     isAvailable: false,
     mode: 'INITIALIZING',
@@ -311,15 +312,21 @@ export const WorkerProvider = ({ children }) => {
   }, [refreshFabricStatus]);
 
   const showToast = (message, type = 'success') => {
-    const toastId = Date.now();
-    setToastMessage({ message, type, id: toastId });
+    const toastId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts(prev => [...prev.slice(-2), { message, type, id: toastId }]);
     const duration = (type === 'danger' || type === 'warning') ? 7000 : 4500;
     setTimeout(() => {
-      setToastMessage(prev => (prev && prev.id === toastId ? null : prev));
+      setToasts(prev => prev.filter(t => t.id !== toastId));
     }, duration);
   };
 
-  const dismissToast = () => setToastMessage(null);
+  const dismissToast = (id = null) => {
+    if (!id) {
+      setToasts([]);
+      return;
+    }
+    setToasts(prev => prev.filter(t => t.id !== id));
+  };
 
   const handleEmailFeedback = (emailNotification) => {
     if (!emailNotification) return;
@@ -1081,6 +1088,7 @@ export const WorkerProvider = ({ children }) => {
     setSearchQuery,
     selectedStageFilter,
     setSelectedStageFilter,
+    toasts,
     toastMessage,
     showToast,
     dismissToast,
@@ -1117,6 +1125,7 @@ export const WorkerProvider = ({ children }) => {
     activeWorker,
     searchQuery,
     selectedStageFilter,
+    toasts,
     toastMessage,
     fabricStatus,
     refreshFabricStatus,
