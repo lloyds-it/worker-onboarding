@@ -12,8 +12,11 @@ import { useWorkers } from '../../context/WorkerContext';
 import {
   exportStageReportToCSV,
   filterWorkersForStageReport,
-  getStageActivityDate
+  getStageActivityDate,
+  CWMS_EMPLOYEE_API_COLUMNS,
+  buildCwmsEmployeeMasterRow
 } from '../../services/reportService';
+import { CWMS_SITES } from '../../types/cwmsMasters';
 import {
   formatTimestamp,
   formatDuration,
@@ -41,6 +44,11 @@ const STAGE_REPORT_META = {
     title: 'HR Intake & Registration Report (Step 1)',
     subtitle: 'Detailed log of all candidate profiles, identity proofs, contractor deployments, and photos entered by HR.',
     tableTitle: 'HR Candidate Entry Register'
+  },
+  EMPLOYEE_MASTER: {
+    title: 'Employee Master Report (CWMS API Columns)',
+    subtitle: 'Exact Employee Master payload columns transmitted to the CWMS AtTrackPlusAPI (/employee/save), for HR and Administrator review & export.',
+    tableTitle: 'CWMS Employee Master API Register'
   },
   MEDICAL: {
     title: 'Medical & Fitness Screening Report (Step 2)',
@@ -94,6 +102,7 @@ export const ReportsCenter = () => {
   const { currentRole } = useAuth();
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
   const isAdmin = currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP;
+  const isHR = currentRole === ROLES.HR;
 
   const [reportStage, setReportStage] = useState(() => getRoleDefaultReportStage(currentRole));
   useEffect(() => {
@@ -117,11 +126,14 @@ export const ReportsCenter = () => {
   const [selectedSafetyOfficer, setSelectedSafetyOfficer] = useState('ALL');
   const [selectedBiometricStatus, setSelectedBiometricStatus] = useState('ALL');
   const [selectedCwmsStatus, setSelectedCwmsStatus] = useState('ALL');
+  const [selectedCwmsSite, setSelectedCwmsSite] = useState('ALL');
   const [selectedCampName, setSelectedCampName] = useState('ALL');
   const [selectedBlockNumber, setSelectedBlockNumber] = useState('ALL');
   const [selectedGatePassStatus, setSelectedGatePassStatus] = useState('ALL');
 
-  const activeStage = isAdmin ? reportStage : getRoleDefaultReportStage(currentRole);
+  const activeStage = isAdmin
+    ? reportStage
+    : (isHR && reportStage === 'EMPLOYEE_MASTER' ? 'EMPLOYEE_MASTER' : getRoleDefaultReportStage(currentRole));
   const meta = STAGE_REPORT_META[activeStage] || STAGE_REPORT_META.ALL;
 
   const resetAllFilters = () => {
@@ -139,6 +151,7 @@ export const ReportsCenter = () => {
     setSelectedSafetyOfficer('ALL');
     setSelectedBiometricStatus('ALL');
     setSelectedCwmsStatus('ALL');
+    setSelectedCwmsSite('ALL');
     setSelectedCampName('ALL');
     setSelectedBlockNumber('ALL');
     setSelectedGatePassStatus('ALL');
@@ -223,6 +236,7 @@ export const ReportsCenter = () => {
       safetyOfficer: selectedSafetyOfficer,
       biometricStatus: selectedBiometricStatus,
       cwmsStatus: selectedCwmsStatus,
+      cwmsSite: selectedCwmsSite,
       campName: selectedCampName,
       blockNumber: selectedBlockNumber,
       gatePassStatus: selectedGatePassStatus
@@ -244,6 +258,7 @@ export const ReportsCenter = () => {
     selectedSafetyOfficer,
     selectedBiometricStatus,
     selectedCwmsStatus,
+    selectedCwmsSite,
     selectedCampName,
     selectedBlockNumber,
     selectedGatePassStatus
@@ -279,7 +294,9 @@ export const ReportsCenter = () => {
             onClick={() => exportStageReportToCSV(filtered, activeStage)}
           >
             <Download size={16} />
-            <span>Export {activeStage === 'ALL' ? 'Master' : activeStage} CSV ({filtered.length})</span>
+            <span>
+              Export {activeStage === 'ALL' ? 'Master' : (activeStage === 'EMPLOYEE_MASTER' ? 'Employee Master' : activeStage)} CSV ({filtered.length})
+            </span>
           </button>
           <button
             className="btn btn-secondary"
@@ -291,8 +308,8 @@ export const ReportsCenter = () => {
         </div>
       </div>
 
-      {/* Admin Stage Switcher */}
-      {isAdmin && (
+      {/* Report Switcher (Admin/Leadership: All Reports; HR: HR Stage + Employee Master CWMS API) */}
+      {(isAdmin || isHR) && (
         <div className="no-print" style={{
           display: 'flex',
           gap: '0.5rem',
@@ -303,16 +320,21 @@ export const ReportsCenter = () => {
           border: '1px solid var(--border-light)',
           borderRadius: 'var(--radius-md)'
         }}>
-          {[
+          {(isAdmin ? [
             { id: 'ALL', label: 'Master Combined' },
             { id: 'HR', label: 'HR Stage Report' },
+            { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' },
             { id: 'MEDICAL', label: 'Medical Stage Report' },
             { id: 'SAFETY', label: 'EHS Safety Report' },
             { id: 'IT', label: 'IT Biometrics Report' },
             { id: 'CAMP', label: 'Camp Housing Report' }
-          ].map(tab => (
+          ] : [
+            { id: 'HR', label: 'HR Stage Report' },
+            { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' }
+          ]).map(tab => (
             <button
               key={tab.id}
+              id={`btn-report-tab-${tab.id.toLowerCase()}`}
               type="button"
               onClick={() => setReportStage(tab.id)}
               style={{
@@ -587,6 +609,39 @@ export const ReportsCenter = () => {
             </>
           )}
 
+          {/* Employee Master (CWMS API) Specific Filters */}
+          {activeStage === 'EMPLOYEE_MASTER' && (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', minWidth: '185px' }}>
+                <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>CWMS SITE</label>
+                <SearchableSelect
+                  className="filter-select"
+                  value={selectedCwmsSite}
+                  onChange={(e) => setSelectedCwmsSite(e.target.value)}
+                >
+                  <option value="ALL">All CWMS Sites</option>
+                  {(dropdownMasters?.cwmsSites?.length ? dropdownMasters.cwmsSites : CWMS_SITES).map(s => (
+                    <option key={s.value} value={s.value}>{s.value} — {s.label}</option>
+                  ))}
+                </SearchableSelect>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', minWidth: '175px' }}>
+                <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>CWMS API STATUS</label>
+                <SearchableSelect
+                  className="filter-select"
+                  value={selectedCwmsStatus}
+                  onChange={(e) => setSelectedCwmsStatus(e.target.value)}
+                >
+                  <option value="ALL">All Sync States</option>
+                  <option value="SYNCED">Synced (200 OK)</option>
+                  <option value="FAILED">Failed</option>
+                  <option value="PENDING">Pending Push</option>
+                </SearchableSelect>
+              </div>
+            </>
+          )}
+
           {/* IT Specific Filters */}
           {activeStage === 'IT' && (
             <>
@@ -697,6 +752,16 @@ export const ReportsCenter = () => {
                   <th>HR Registered At</th>
                 </tr>
               )}
+              {activeStage === 'EMPLOYEE_MASTER' && (
+                <tr>
+                  <th>cwms_sync_status</th>
+                  {CWMS_EMPLOYEE_API_COLUMNS.map(col => (
+                    <th key={col} style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              )}
               {activeStage === 'MEDICAL' && (
                 <tr>
                   <th>Employee / Ref ID</th>
@@ -764,7 +829,10 @@ export const ReportsCenter = () => {
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                  <td
+                    colSpan={activeStage === 'EMPLOYEE_MASTER' ? CWMS_EMPLOYEE_API_COLUMNS.length + 1 : 11}
+                    style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}
+                  >
                     No matching records found for the selected {activeStage} stage and date/attribute filters.
                   </td>
                 </tr>
@@ -820,6 +888,36 @@ export const ReportsCenter = () => {
                       <td style={{ fontSize: '0.74rem' }}>
                         {formatTimestamp(getStageActivityDate(w, 'HR'))}
                       </td>
+                    </tr>
+                  );
+                }
+
+                if (activeStage === 'EMPLOYEE_MASTER') {
+                  const apiRow = buildCwmsEmployeeMasterRow(w);
+                  const syncState = (w.it?.cwmsSyncStatus === 'SYNCED' || w.it?.cwmsRegistered)
+                    ? 'SYNCED'
+                    : (w.it?.cwmsSyncStatus === 'FAILED' ? 'FAILED' : 'PENDING');
+                  return (
+                    <tr key={w.id}>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <span className={`badge badge-${syncState === 'SYNCED' ? 'success' : (syncState === 'FAILED' ? 'danger' : 'warning')}`}>
+                          {syncState}
+                        </span>
+                      </td>
+                      {CWMS_EMPLOYEE_API_COLUMNS.map(col => (
+                        <td
+                          key={col}
+                          style={{
+                            fontSize: '0.75rem',
+                            whiteSpace: 'nowrap',
+                            fontFamily: ['emp_code', 'enrollment_no', 'cont_code', 'dept_code', 'designation_code', 'area_code', 'category_code', 'division_code', 'site', 'site_code', 'id_no', 'mobile_no', 'alternate_mobile_no', 'dob', 'doj', 'shift_applicable_date'].includes(col)
+                              ? 'var(--font-family-mono)'
+                              : undefined
+                          }}
+                        >
+                          {apiRow[col] || '—'}
+                        </td>
+                      ))}
                     </tr>
                   );
                 }

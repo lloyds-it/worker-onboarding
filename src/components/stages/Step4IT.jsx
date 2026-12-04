@@ -228,7 +228,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
             </div>
           </div>
 
-          {/* CWMS Registration & IT-Only Master API Push */}
+          {/* CWMS Registration & IT-Only Master API Push (YES / NO) */}
           <div style={{
             backgroundColor: 'var(--bg-surface)',
             border: '1px solid var(--border-medium)',
@@ -237,9 +237,9 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
               <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
-                CWMS Master Sync
+                CWMS Sync (Employee Master)
               </div>
-              {(worker?.it?.cwmsSyncStatus === 'SYNCED' || cwmsRegistered) ? (
+              {worker?.it?.cwmsSyncStatus === 'SYNCED' ? (
                 <span className="badge badge-success" style={{ fontSize: '0.68rem' }}>CWMS Synced</span>
               ) : worker?.it?.cwmsSyncStatus === 'FAILED' ? (
                 <span className="badge badge-danger" style={{ fontSize: '0.68rem' }}>Push Failed</span>
@@ -247,94 +247,109 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
                 <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>Pending Push</span>
               )}
             </div>
-            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginBottom: '0.65rem' }}>
-              Site: <strong>{worker?.hr?.cwmsSite || '—'}</strong> • Dept: <strong>{worker?.hr?.deptCode || '—'}</strong> • Cat: <strong>{worker?.hr?.categoryCode || '—'}</strong> • Div: <strong>{worker?.hr?.divisionCode || '—'}</strong> • Desig: <strong>{worker?.hr?.designationCode || '—'}</strong> • Area: <strong>{worker?.hr?.areaCode || '601'}</strong>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginBottom: '0.7rem' }}>
+              Site: <strong>{worker?.hr?.cwmsSite || '—'}</strong> • Dept: <strong>{worker?.hr?.deptCode || '—'}</strong> • Cat: <strong>{worker?.hr?.categoryCode || '—'}</strong> • Div: <strong>{worker?.hr?.divisionCode || '—'}</strong> • Desig: <strong>{worker?.hr?.designationCode || '—'}</strong>
+            </div>
+
+            <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', marginBottom: '0.75rem' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: isReadOnly ? 'default' : 'pointer' }}>
+                <input
+                  type="radio"
+                  name="cwmsSync"
+                  checked={cwmsRegistered === true}
+                  onChange={() => {
+                    isDirtyRef.current = true;
+                    setCwmsRegistered(true);
+                  }}
+                  disabled={isReadOnly}
+                />
+                <span style={{ fontWeight: 600, color: 'var(--success-solid)' }}>YES (Sync to CWMS)</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: isReadOnly ? 'default' : 'pointer' }}>
+                <input
+                  type="radio"
+                  name="cwmsSync"
+                  checked={cwmsRegistered === false}
+                  onChange={() => {
+                    isDirtyRef.current = true;
+                    setCwmsRegistered(false);
+                  }}
+                  disabled={isReadOnly}
+                />
+                <span style={{ fontWeight: 600, color: 'var(--danger-solid)' }}>NO (Pending)</span>
+              </label>
             </div>
 
             {isITRole && (
-              <div style={{ marginBottom: '0.75rem' }}>
+              <div style={{ marginTop: '0.35rem' }}>
                 <button
                   id="btn-push-cwms-step4"
                   type="button"
                   className="btn btn-primary"
-                  style={{ padding: '0.45rem 1.1rem', fontSize: '0.8rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                  style={{ padding: '0.45rem 1.25rem', fontSize: '0.82rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
                   disabled={isPushingCwms}
                   onClick={handlePushCwms}
                 >
                   {isPushingCwms ? <RefreshCw size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={14} />}
-                  <span>
-                    {isPushingCwms ? 'Pushing...' : 'Push'}
-                  </span>
+                  <span>{isPushingCwms ? 'Pushing...' : 'Push'}</span>
                 </button>
-                {(cwmsFeedback || worker?.it?.cwmsLastMessage) && (() => {
-                  const isErr = cwmsFeedback
-                    ? cwmsFeedback.type === 'error'
-                    : worker?.it?.cwmsSyncStatus === 'FAILED';
-                  const displayMsg = cwmsFeedback?.text || worker?.it?.cwmsLastMessage;
-                  const statusLabel = cwmsFeedback?.status ? `API Status ${cwmsFeedback.status}` : (isErr ? 'Error' : 'Success');
-                  const syncedEmpCode = cwmsFeedback?.empCode || (isErr ? '' : worker?.assignedWorkerId);
-                  return (
-                    <div
-                      id="cwms-api-response-banner"
-                      style={{
-                        marginTop: '0.65rem',
-                        padding: '0.65rem 0.8rem',
-                        borderRadius: 'var(--radius-sm)',
-                        border: `1px solid ${isErr ? 'var(--danger-border)' : 'var(--success-border)'}`,
-                        backgroundColor: isErr ? 'var(--danger-bg)' : 'var(--success-bg)',
-                        color: isErr ? 'var(--danger-text)' : 'var(--success-text)',
-                        fontSize: '0.76rem',
-                        lineHeight: 1.4
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', fontWeight: 800, marginBottom: '0.2rem' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                          {isErr ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
-                          <span>{isErr ? `API Error (${statusLabel})` : `API Success (${statusLabel})`}</span>
-                        </span>
-                        {cwmsFeedback?.timestamp && (
-                          <span style={{ fontSize: '0.68rem', opacity: 0.8 }}>{cwmsFeedback.timestamp}</span>
-                        )}
-                      </div>
-                      <div style={{ fontWeight: 600 }}>{displayMsg}</div>
-                      {!isErr && syncedEmpCode && (
-                        <div style={{ fontSize: '0.7rem', marginTop: '0.15rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
-                          Emp Code: {syncedEmpCode}
-                        </div>
-                      )}
-                      {cwmsFeedback?.rawJson && (
-                        <pre style={{
-                          marginTop: '0.45rem',
-                          marginBottom: 0,
-                          padding: '0.45rem 0.6rem',
-                          borderRadius: '4px',
-                          backgroundColor: 'rgba(15, 23, 42, 0.06)',
-                          fontSize: '0.7rem',
-                          fontFamily: 'var(--font-family-mono)',
-                          whiteSpace: 'pre-wrap',
-                          wordBreak: 'break-word'
-                        }}>
-                          {JSON.stringify(cwmsFeedback.rawJson, null, 2)}
-                        </pre>
-                      )}
-                    </div>
-                  );
-                })()}
               </div>
             )}
 
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={cwmsRegistered}
-                onChange={(e) => {
-                  isDirtyRef.current = true;
-                  setCwmsRegistered(e.target.checked);
-                }}
-                disabled={isReadOnly}
-              />
-              <span style={{ fontWeight: 600, fontSize: '0.82rem' }}>Synchronized with CWMS Database</span>
-            </label>
+            {isITRole && (cwmsFeedback || worker?.it?.cwmsLastMessage) && (() => {
+              const isErr = cwmsFeedback
+                ? cwmsFeedback.type === 'error'
+                : worker?.it?.cwmsSyncStatus === 'FAILED';
+              const displayMsg = cwmsFeedback?.text || worker?.it?.cwmsLastMessage;
+              const statusLabel = cwmsFeedback?.status ? `API Status ${cwmsFeedback.status}` : (isErr ? 'Error' : 'Success');
+              const syncedEmpCode = cwmsFeedback?.empCode || (isErr ? '' : worker?.assignedWorkerId);
+              return (
+                <div
+                  id="cwms-api-response-banner"
+                  style={{
+                    marginTop: '0.7rem',
+                    padding: '0.65rem 0.8rem',
+                    borderRadius: 'var(--radius-sm)',
+                    border: `1px solid ${isErr ? 'var(--danger-border)' : 'var(--success-border)'}`,
+                    backgroundColor: isErr ? 'var(--danger-bg)' : 'var(--success-bg)',
+                    color: isErr ? 'var(--danger-text)' : 'var(--success-text)',
+                    fontSize: '0.76rem',
+                    lineHeight: 1.4
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', fontWeight: 800, marginBottom: '0.2rem' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                      {isErr ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
+                      <span>{isErr ? `API Error (${statusLabel})` : `API Success (${statusLabel})`}</span>
+                    </span>
+                    {cwmsFeedback?.timestamp && (
+                      <span style={{ fontSize: '0.68rem', opacity: 0.8 }}>{cwmsFeedback.timestamp}</span>
+                    )}
+                  </div>
+                  <div style={{ fontWeight: 600 }}>{displayMsg}</div>
+                  {!isErr && syncedEmpCode && (
+                    <div style={{ fontSize: '0.7rem', marginTop: '0.15rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
+                      Emp Code: {syncedEmpCode}
+                    </div>
+                  )}
+                  {cwmsFeedback?.rawJson && (
+                    <pre style={{
+                      marginTop: '0.45rem',
+                      marginBottom: 0,
+                      padding: '0.45rem 0.6rem',
+                      borderRadius: '4px',
+                      backgroundColor: 'rgba(15, 23, 42, 0.06)',
+                      fontSize: '0.7rem',
+                      fontFamily: 'var(--font-family-mono)',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word'
+                    }}>
+                      {JSON.stringify(cwmsFeedback.rawJson, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

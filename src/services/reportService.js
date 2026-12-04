@@ -475,10 +475,170 @@ const csvEscape = (value) => {
   return `"${s.replace(/"/g, '""')}"`;
 };
 
+const CWMS_SITE_USER_MAP = {
+  '5500': 'Hedri-admin',
+  '2207': 'admin-aldandi',
+  '2050': 'mp-admin'
+};
+
+export const CWMS_EMPLOYEE_API_COLUMNS = [
+  'emp_code',
+  'enrollment_no',
+  'cont_code',
+  'name',
+  'fathers_name',
+  'gender',
+  'esic_no',
+  'uan_no',
+  'blood_group',
+  'height',
+  'weight',
+  'dept_code',
+  'designation_code',
+  'area_code',
+  'category_code',
+  'division_code',
+  'establishment',
+  'grade_code',
+  'site',
+  'function_code',
+  'leave_group',
+  'map',
+  'l1_manager',
+  'l2_manager',
+  'l3_manager',
+  'present_address1',
+  'present_address2',
+  'present_city',
+  'present_district',
+  'present_state',
+  'present_pin_code',
+  'permanent_address1',
+  'permanent_address2',
+  'permanent_city',
+  'permanent_district',
+  'permanent_state',
+  'permanent_pin_code',
+  'mobile_no',
+  'alternate_mobile_no',
+  'email_id',
+  'dob',
+  'doj',
+  'photo',
+  'shift_type',
+  'shift_code',
+  'shift_relay',
+  'shift_applicable_date',
+  'week_off_1',
+  'week_off_2',
+  'week_off_2_week',
+  'id_type',
+  'id_no',
+  'id_image',
+  'left_status',
+  'left_date',
+  'ot_applicable',
+  'bank_name',
+  'bank_account_type',
+  'bank_account_no',
+  'bank_branch_code',
+  'bank_ifsc_code',
+  'user_id',
+  'site_code'
+];
+
+const formatReportDateYMD = (rawDate, fallbackIso = null) => {
+  const val = String(rawDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
+  if (fallbackIso) {
+    const d = new Date(fallbackIso);
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  return '';
+};
+
+export const buildCwmsEmployeeMasterRow = (worker) => {
+  const hr = worker?.hr || {};
+  const med = worker?.medical || {};
+  const empCode = String(worker?.assignedWorkerId || '').trim().toUpperCase();
+  const siteCode = String(hr.cwmsSite || '').trim();
+  const mobile = String(hr.mobileNumber || '').replace(/\D/g, '').trim();
+  const dob = formatReportDateYMD(hr.dob);
+  const doj = formatReportDateYMD(hr.doj, worker?.createdAt || hr.submittedAt);
+  const idNo = String(hr.idProofRef || '').replace(/[\s-]+/g, '').trim();
+
+  return {
+    emp_code: empCode,
+    enrollment_no: empCode,
+    cont_code: String(hr.contractorCode || '').trim(),
+    name: String(hr.fullName || '').trim(),
+    fathers_name: String(hr.fatherHusbandName || '').trim() || 'NA',
+    gender: String(hr.gender || 'M').trim() || 'M',
+    esic_no: String(hr.esicNo || '').trim() || 'NA',
+    uan_no: String(hr.uanNo || '').trim() || 'NA',
+    blood_group: String(med.bloodGroup || '').trim() || 'NA',
+    height: med.heightCm ? String(med.heightCm) : 'NA',
+    weight: med.weightKg ? String(med.weightKg) : 'NA',
+    dept_code: String(hr.deptCode || '').trim(),
+    designation_code: String(hr.designationCode || '').trim(),
+    area_code: String(hr.areaCode || '601').trim() || '601',
+    category_code: String(hr.categoryCode || '').trim(),
+    division_code: String(hr.divisionCode || '').trim(),
+    establishment: '101',
+    grade_code: '100',
+    site: siteCode,
+    function_code: String(hr.functionCode || '').trim(),
+    leave_group: String(hr.leaveGroup || '').trim(),
+    map: '0',
+    l1_manager: '71002255',
+    l2_manager: '71002961',
+    l3_manager: '',
+    present_address1: 'NA',
+    present_address2: 'NA',
+    present_city: 'NA',
+    present_district: 'NA',
+    present_state: 'NA',
+    present_pin_code: 'NA',
+    permanent_address1: 'NA',
+    permanent_address2: 'NA',
+    permanent_city: 'NA',
+    permanent_district: 'NA',
+    permanent_state: 'NA',
+    permanent_pin_code: '123456',
+    mobile_no: mobile,
+    alternate_mobile_no: mobile,
+    email_id: String(hr.emailId || '').trim(),
+    dob,
+    doj,
+    photo: '',
+    shift_type: 'AUT',
+    shift_code: 'AA,BB,CC,GG',
+    shift_relay: '',
+    shift_applicable_date: doj,
+    week_off_1: '',
+    week_off_2: '',
+    week_off_2_week: '',
+    id_type: 'Aadhar Card',
+    id_no: idNo,
+    id_image: '',
+    left_status: '0',
+    left_date: '',
+    ot_applicable: '0',
+    bank_name: '',
+    bank_account_type: '',
+    bank_account_no: '',
+    bank_branch_code: '',
+    bank_ifsc_code: '',
+    user_id: CWMS_SITE_USER_MAP[siteCode] || '',
+    site_code: siteCode
+  };
+};
+
 export const getStageActivityDate = (worker, reportStage = 'ALL') => {
   if (!worker) return '';
   switch (reportStage) {
     case 'HR':
+    case 'EMPLOYEE_MASTER':
       return worker.stageTimestamps?.hrAt || worker.createdAt || '';
     case 'MEDICAL':
       return worker.medical?.examinedAt || worker.stageTimestamps?.medicalAt || worker.updatedAt || '';
@@ -497,6 +657,7 @@ export const hasStageRecord = (worker, reportStage = 'ALL') => {
   if (!worker) return false;
   switch (reportStage) {
     case 'HR':
+    case 'EMPLOYEE_MASTER':
       return Boolean(worker.hr && (worker.hr.fullName || worker.assignedWorkerId || worker.hr.idProofRef));
     case 'MEDICAL':
       return Boolean(
@@ -547,6 +708,7 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
     safetyOfficer = 'ALL',
     biometricStatus = 'ALL',
     cwmsStatus = 'ALL',
+    cwmsSite = 'ALL',
     campName = 'ALL',
     blockNumber = 'ALL',
     gatePassStatus = 'ALL'
@@ -616,6 +778,13 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
       if (biometricStatus === 'PENDING' && w.it?.faceBiometricRegistered) return false;
       if (cwmsStatus === 'SYNCED' && !w.it?.cwmsRegistered) return false;
       if (cwmsStatus === 'PENDING' && w.it?.cwmsRegistered) return false;
+    }
+
+    if (reportStage === 'EMPLOYEE_MASTER') {
+      if (cwmsSite !== 'ALL' && String(w.hr?.cwmsSite || '') !== String(cwmsSite)) return false;
+      if (cwmsStatus === 'SYNCED' && w.it?.cwmsSyncStatus !== 'SYNCED' && !w.it?.cwmsRegistered) return false;
+      if (cwmsStatus === 'FAILED' && w.it?.cwmsSyncStatus !== 'FAILED') return false;
+      if (cwmsStatus === 'PENDING' && (w.it?.cwmsSyncStatus === 'SYNCED' || w.it?.cwmsRegistered || w.it?.cwmsSyncStatus === 'FAILED')) return false;
     }
 
     if (reportStage === 'CAMP') {
@@ -752,6 +921,17 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
       csvEscape(w.it?.itAdminSignature),
       csvEscape(w.it?.itDate || formatTimestamp(getStageActivityDate(w, 'IT')))
     ]);
+  } else if (reportStage === 'EMPLOYEE_MASTER') {
+    headers = CWMS_EMPLOYEE_API_COLUMNS;
+    rows = workers.map(w => {
+      const apiRow = buildCwmsEmployeeMasterRow(w);
+      return CWMS_EMPLOYEE_API_COLUMNS.map(col => csvEscape(apiRow[col]));
+    });
+    triggerCsvBlobDownload(
+      [headers.join(','), ...rows.map(e => e.join(','))],
+      `Lloyd_Employee_Master_CWMS_API_Report_${new Date().toISOString().slice(0, 10)}.csv`
+    );
+    return;
   } else if (reportStage === 'CAMP') {
     headers = [
       'System ID', 'Employee ID', 'Worker Full Name', 'Contractor Agency', 'Trade',

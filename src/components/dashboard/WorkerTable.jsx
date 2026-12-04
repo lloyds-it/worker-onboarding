@@ -23,8 +23,7 @@ import {
   X,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown,
-  UploadCloud
+  ArrowDown
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
@@ -35,9 +34,7 @@ import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms } = useWorkers();
-  const [pushingCwmsId, setPushingCwmsId] = useState(null);
-  const [cwmsApiBanner, setCwmsApiBanner] = useState(null);
+  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers } = useWorkers();
   const getDefaultTab = (role) => (
     role === ROLES.MEDICAL || role === ROLES.SAFETY || role === ROLES.IT || role === ROLES.CAMP
       ? 'PENDING'
@@ -389,46 +386,6 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           )}
         </form>
       </div>
-
-      {/* IT CWMS API Push Response Banner */}
-      {currentRole === ROLES.IT && cwmsApiBanner && (
-        <div
-          id="it-cwms-push-result-banner"
-          style={{
-            margin: '0.85rem 1.25rem 0',
-            padding: '0.8rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            border: `1px solid ${cwmsApiBanner.ok ? 'var(--success-border)' : 'var(--danger-border)'}`,
-            backgroundColor: cwmsApiBanner.ok ? 'var(--success-bg)' : 'var(--danger-bg)',
-            color: cwmsApiBanner.ok ? 'var(--success-text)' : 'var(--danger-text)',
-            display: 'flex',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
-            fontSize: '0.82rem'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem' }}>
-            {cwmsApiBanner.ok
-              ? <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
-              : <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '0.1rem' }} />}
-            <div>
-              <div style={{ fontWeight: 800, marginBottom: '0.15rem' }}>
-                CWMS API {cwmsApiBanner.ok ? 'Success' : 'Error'} (Status {cwmsApiBanner.apiStatus || (cwmsApiBanner.ok ? 200 : 500)}) — {cwmsApiBanner.workerName} ({cwmsApiBanner.empCode})
-              </div>
-              <div style={{ fontWeight: 600 }}>{cwmsApiBanner.message}</div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setCwmsApiBanner(null)}
-            aria-label="Dismiss CWMS API result"
-            style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit', padding: '0.15rem' }}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
 
       {/* Stage Queue Tabs: Pending vs Completed Lists */}
       {currentRole !== ROLES.ADMIN && (
@@ -1108,42 +1065,6 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           >
                             <CheckCircle2 size={13} color="var(--success-solid)" />
                             <span>View Record</span>
-                          </button>
-                        )}
-
-                        {/* IT Role Only: Push Employee Master directly to CWMS API */}
-                        {currentRole === ROLES.IT && (
-                          <button
-                            id={`btn-push-cwms-${worker.id}`}
-                            type="button"
-                            className={`btn ${worker.it?.cwmsSyncStatus === 'SYNCED' ? 'btn-secondary' : 'btn-primary'}`}
-                            style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                            disabled={pushingCwmsId === worker.id}
-                            onClick={async () => {
-                              setPushingCwmsId(worker.id);
-                              try {
-                                const res = await pushWorkerToCwms(worker.id);
-                                setCwmsApiBanner({
-                                  ok: Boolean(res?.ok),
-                                  apiStatus: res?.apiStatus || (res?.ok ? 200 : 500),
-                                  workerName: worker.hr?.fullName || worker.id,
-                                  empCode: res?.cwmsResult?.result?.emp_code || res?.cwmsResult?.emp_code || worker.assignedWorkerId || worker.id,
-                                  message: res?.ok
-                                    ? (res.message || 'Employee Record Saved.')
-                                    : (res?.error || 'CWMS API push failed.')
-                                });
-                              } finally {
-                                setPushingCwmsId(null);
-                              }
-                            }}
-                            title="Push worker Employee Master data to CWMS AtTrackPlusAPI"
-                          >
-                            <UploadCloud size={13} />
-                            <span>
-                              {pushingCwmsId === worker.id
-                                ? 'Pushing...'
-                                : (worker.it?.cwmsSyncStatus === 'SYNCED' ? 'Re-Push CWMS' : 'Push CWMS')}
-                            </span>
                           </button>
                         )}
 
