@@ -1,5 +1,5 @@
 // Reporting and Analytics Service for Administrator and Department Leads
-import * as XLSX from 'xlsx';
+import { exportAoaToExcelFile } from './excelExport';
 import { STAGES, CAMPS, PPE_ITEMS } from '../types/constants';
 import { formatTimestamp, formatDuration, isMedicalFitForNextStage } from './validationService';
 
@@ -439,28 +439,6 @@ export const exportWorkersToCSV = (workers) => {
     'Created At'
   ];
 
-  const exportAoaToExcel = (headers, dataRows, sheetName, fileName) => {
-    const cleanRows = (dataRows || []).map(r =>
-      r.map(v => {
-        if (v === null || v === undefined) return '';
-        return v;
-      })
-    );
-    const aoa = [headers, ...cleanRows];
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = headers.map((h, idx) => {
-      let maxLen = String(h || '').length;
-      for (let i = 0; i < Math.min(cleanRows.length, 300); i++) {
-        const len = String(cleanRows[i][idx] ?? '').length;
-        if (len > maxLen) maxLen = len;
-      }
-      return { wch: Math.min(Math.max(maxLen + 2, 10), 42) };
-    });
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, String(sheetName || 'Report').slice(0, 31));
-    XLSX.writeFile(wb, fileName);
-  };
-
   const rawRows = workers.map(w => [
     w.id,
     w.assignedWorkerId || 'PENDING',
@@ -494,7 +472,7 @@ export const exportWorkersToCSV = (workers) => {
     w.createdAt
   ]);
 
-  exportAoaToExcel(
+  exportAoaToExcelFile(
     headers,
     rawRows,
     'Master_Onboarding_Report',
@@ -504,24 +482,7 @@ export const exportWorkersToCSV = (workers) => {
 
 export const exportWorkersToExcel = exportWorkersToCSV;
 
-const exportExcelSheet = (headers, dataRows, sheetName, fileName) => {
-  const cleanRows = (dataRows || []).map(r =>
-    r.map(v => (v === null || v === undefined ? '' : v))
-  );
-  const aoa = [headers, ...cleanRows];
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = headers.map((h, idx) => {
-    let maxLen = String(h || '').length;
-    for (let i = 0; i < Math.min(cleanRows.length, 300); i++) {
-      const len = String(cleanRows[i][idx] ?? '').length;
-      if (len > maxLen) maxLen = len;
-    }
-    return { wch: Math.min(Math.max(maxLen + 2, 10), 42) };
-  });
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, String(sheetName || 'Report').slice(0, 31));
-  XLSX.writeFile(wb, fileName);
-};
+const exportExcelSheet = exportAoaToExcelFile;
 
 const csvEscape = (value) => {
   const s = value === null || value === undefined ? '' : String(value);
