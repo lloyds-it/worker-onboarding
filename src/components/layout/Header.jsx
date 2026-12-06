@@ -19,7 +19,8 @@ import {
   RefreshCw,
   Trash2,
   Briefcase,
-  Menu
+  Menu,
+  Clock
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -33,7 +34,17 @@ import logoInfra from '../../assets/logo_infra.png';
 export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, onToggleMobileSidebar }) => {
   const { currentRole, currentUser, logout } = useAuth();
   const { toggleTheme, isDark } = useTheme();
-  const { searchQuery, setSearchQuery, refreshWorkers, clearLocalCache, isSyncing, fabricStatus } = useWorkers();
+  const {
+    searchQuery,
+    setSearchQuery,
+    refreshWorkers,
+    clearLocalCache,
+    isSyncing,
+    fabricStatus,
+    pendingOutboxCount = 0,
+    isFlushingOutbox = false,
+    retryPendingOutbox
+  } = useWorkers();
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -165,6 +176,31 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
         </div>
 
         <div className="header-right">
+          {pendingOutboxCount > 0 && (
+            <button
+              type="button"
+              onClick={() => retryPendingOutbox && retryPendingOutbox()}
+              disabled={isFlushingOutbox}
+              title="Some submissions timed out and are queued safely in your browser. Click to retry syncing to server."
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.3rem 0.65rem',
+                borderRadius: '999px',
+                border: '1px solid #F59E0B',
+                backgroundColor: '#FEF3C7',
+                color: '#92400E',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: isFlushingOutbox ? 'wait' : 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <Clock size={13} />
+              <span>{isFlushingOutbox ? 'Syncing Queue...' : `Pending Sync (${pendingOutboxCount})`}</span>
+            </button>
+          )}
           {/* Database Connection Health Pill */}
           <div
             className={`db-status-pill ${isFabricOnline ? 'online' : 'fallback'}`}

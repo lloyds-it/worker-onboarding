@@ -481,10 +481,21 @@ const attachEmailNotification = (data, emailNotification) => {
 
 const WRITE_TIMEOUT_MS = 35000;
 
+const makeTransientError = (message) => {
+  const err = new Error(message);
+  err.isTransient = true;
+  return err;
+};
+
 const parseWriteResponse = async (res, fallbackMessage) => {
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.success === false) {
-    throw new Error(json.error || fallbackMessage || `Server rejected request (HTTP ${res.status})`);
+    const err = new Error(json.error || fallbackMessage || `Server rejected request (HTTP ${res.status})`);
+    err.status = res.status;
+    if (res.status >= 500 || res.status === 408 || res.status === 429) {
+      err.isTransient = true;
+    }
+    throw err;
   }
   return attachEmailNotification(json.data, json.emailNotification);
 };
@@ -503,7 +514,7 @@ export const apiRegisterWorker = async (newWorker) => {
     return await parseWriteResponse(res, 'Failed to save worker HR registration.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
-      throw new Error('Server connection timed out or unreachable while saving registration. Please retry.');
+      throw makeTransientError('Server connection timed out or unreachable while saving registration. Saved to local retry queue.');
     }
     throw err;
   }
@@ -536,7 +547,7 @@ export const apiUpdateMedical = async (workerId, medicalData, updatedWorker) => 
     return await parseWriteResponse(res, 'Failed to save medical examination.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
-      throw new Error('Server connection timed out or unreachable while saving medical examination. Please retry.');
+      throw makeTransientError('Server connection timed out or unreachable while saving medical examination. Saved to local retry queue.');
     }
     throw err;
   }
@@ -556,7 +567,7 @@ export const apiUpdateSafety = async (workerId, safetyData, updatedWorker) => {
     return await parseWriteResponse(res, 'Failed to save EHS safety induction.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
-      throw new Error('Server connection timed out or unreachable while saving EHS safety induction. Please retry.');
+      throw makeTransientError('Server connection timed out or unreachable while saving EHS safety induction. Saved to local retry queue.');
     }
     throw err;
   }
@@ -576,7 +587,7 @@ export const apiUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
     return await parseWriteResponse(res, 'Failed to save CWMS data entry.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
-      throw new Error('Server connection timed out or unreachable while saving CWMS data. Please retry.');
+      throw makeTransientError('Server connection timed out or unreachable while saving CWMS data. Saved to local retry queue.');
     }
     throw err;
   }
@@ -596,7 +607,7 @@ export const apiUpdateIT = async (workerId, itData, updatedWorker) => {
     return await parseWriteResponse(res, 'Failed to save IT biometric enrollment.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
-      throw new Error('Server connection timed out or unreachable while saving IT biometrics. Please retry.');
+      throw makeTransientError('Server connection timed out or unreachable while saving IT biometrics. Saved to local retry queue.');
     }
     throw err;
   }
@@ -643,7 +654,7 @@ export const apiUpdateCamp = async (workerId, campData, updatedWorker) => {
     return await parseWriteResponse(res, 'Failed to save camp allocation.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
-      throw new Error('Server connection timed out or unreachable while saving camp allocation. Please retry.');
+      throw makeTransientError('Server connection timed out or unreachable while saving camp allocation. Saved to local retry queue.');
     }
     throw err;
   }

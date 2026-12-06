@@ -1,4 +1,4 @@
-// Self-contained ISO/IEC 18004 QR Code generator (Byte mode, Error Correction M, Versions 1..10)
+// Self-contained ISO/IEC 18004 QR Code generator (Byte mode, Error Correction M, Versions 1..22)
 // Zero external dependencies for reliable offline & server builds.
 
 const EXP_TABLE = new Uint8Array(256);
@@ -89,7 +89,13 @@ const encodeBytes = (text) => {
   const [totalData, ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data] = QR_VERSIONS_M[version];
   const countBits = version <= 9 ? 8 : 16;
   const maxBytes = Math.floor((totalData * 8 - 4 - countBits) / 8);
-  const clipped = bytes.slice(0, maxBytes);
+  const clipUtf8 = (buf, maxLen) => {
+    if (buf.length <= maxLen) return buf;
+    let end = maxLen;
+    while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+    return buf.slice(0, end);
+  };
+  const clipped = clipUtf8(bytes, maxBytes);
 
   const bits = [];
   const pushBits = (val, len) => {
@@ -221,11 +227,11 @@ const buildMatrix = (version, codewords, maskPattern) => {
     setModule(i, 6, i % 2 === 0);
   }
 
-  // Alignment patterns
+  // Alignment patterns (skip only when overlapping the 3 finder patterns; never skip timing intersections at row/col 6)
   const alignCoords = QR_VERSIONS_M[version][6];
   for (const r0 of alignCoords) {
     for (const c0 of alignCoords) {
-      if (reserved[r0][c0]) continue;
+      if ((r0 <= 8 && c0 <= 8) || (r0 <= 8 && c0 >= size - 9) || (r0 >= size - 9 && c0 <= 8)) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const isDark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
@@ -421,7 +427,7 @@ export const buildWorkerQrPayload = (worker, extraMeta = {}) => {
 export const generateQrSvgDataUrl = (text, size = 160) => {
   const matrix = generateQrMatrix(text);
   const n = matrix.length;
-  const quiet = 2;
+  const quiet = 4;
   const total = n + quiet * 2;
   let rects = '';
   for (let r = 0; r < n; r++) {

@@ -29,6 +29,11 @@ import {
   startFabricAuth,
   checkAuthStatus
 } from '../services/apiService';
+import {
+  getOutboxItems,
+  upsertOutboxItem,
+  removeOutboxItem
+} from '../services/outboxService';
 
 const CONTRACTORS_STORAGE_KEY = 'lloyds_contractors_master_v2';
 const LEGACY_CONTRACTORS_STORAGE_KEY = 'lloyds_contractors_master_v1';
@@ -115,9 +120,39 @@ export const WorkerProvider = ({ children }) => {
     }
   });
   const [isSyncing, setIsSyncing] = useState(false);
+  const [pendingOutbox, setPendingOutbox] = useState([]);
+  const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
   const lastMutationAtRef = useRef(0);
   const syncInFlightRef = useRef(false);
   const syncPromiseRef = useRef(null);
+  const flushInFlightRef = useRef(false);
+
+  const mergeWorkersWithOutbox = useCallback((remoteList, outboxList) => {
+    const base = Array.isArray(remoteList) ? [...remoteList] : [];
+    if (!Array.isArray(outboxList) || outboxList.length === 0) return base;
+
+    const outboxByWorkerId = new Map();
+    outboxList.forEach(item => {
+      if (item?.workerSnapshot?.id) {
+        outboxByWorkerId.set(item.workerSnapshot.id, {
+          ...item.workerSnapshot,
+          _pendingLocalSync: true,
+          _outboxQueueId: item.queueId,
+          _outboxError: item.lastError || 'Waiting for server sync'
+        });
+      }
+    });
+
+    const baseIds = new Set(base.map(w => w.id));
+    const unseenLocal = [];
+    outboxByWorkerId.forEach((snap, id) => {
+      if (!baseIds.has(id)) {
+        unseenLocal.push(snap);
+      }
+    });
+
+    return [...unseenLocal, ...base.map(w => outboxByWorkerId.get(w.id) || w)];
+  }, []);
 
   // Background sync worker data with backend
   const syncFabricData = useCallback(async (silent = false, force = false) => {
@@ -167,11 +202,14 @@ export const WorkerProvider = ({ children }) => {
         if (workersRes.status === 'fulfilled') {
           const remoteWorkers = workersRes.value;
           if (Array.isArray(remoteWorkers) && (force || lastMutationAtRef.current <= fetchStartedAt)) {
-            setWorkers(remoteWorkers);
+            const activeOutbox = await getOutboxItems().catch(() => []);
+            setPendingOutbox(activeOutbox);
+            const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, activeOutbox);
+            setWorkers(mergedWorkers);
             setActiveWorker(prev => {
-              if (!prev) return remoteWorkers[0] || null;
-              const match = remoteWorkers.find(w => w.id === prev.id);
-              return match || remoteWorkers[0] || null;
+              if (!prev) return mergedWorkers[0] || null;
+              const match = mergedWorkers.find(w => w.id === prev.id);
+              return match || mergedWorkers[0] || null;
             });
           }
         } else {
@@ -222,7 +260,95 @@ export const WorkerProvider = ({ children }) => {
     const p = runSync();
     syncPromiseRef.current = p;
     await p;
-  }, [isAuthenticated]);
+  }, [isAuthenticated, mergeWorkersWithOutbox]);
+
+  const executeOutboxMutation = async (item) => {
+    switch (item.kind) {
+      case 'REGISTER_HR':
+        return await apiRegisterWorker(item.stepPayload);
+      case 'UPDATE_HR':
+        return await apiRegisterWorker({
+          ...item.workerSnapshot,
+          _isUpdate: true,
+          _acceptReview: Boolean(item.meta?.isAccepting)
+        });
+      case 'MEDICAL':
+        return await apiUpdateMedical(item.workerId, item.stepPayload, item.workerSnapshot);
+      case 'SAFETY':
+        return await apiUpdateSafety(item.workerId, item.stepPayload, item.workerSnapshot);
+      case 'CWMS':
+        return await apiUpdateCwmsData(item.workerId, item.stepPayload, item.workerSnapshot);
+      case 'IT':
+        return await apiUpdateIT(item.workerId, item.stepPayload, item.workerSnapshot);
+      case 'CAMP':
+        return await apiUpdateCamp(item.workerId, item.stepPayload, item.workerSnapshot);
+      default:
+        throw new Error(`Unsupported outbox action: ${item.kind}`);
+    }
+  };
+
+  const flushPendingOutbox = useCallback(async ({ manual = false } = {}) => {
+    if (!isAuthenticated || flushInFlightRef.current) return { synced: 0, remaining: pendingOutbox.length };
+    const queue = await getOutboxItems().catch(() => []);
+    setPendingOutbox(queue);
+    if (!queue.length) return { synced: 0, remaining: 0 };
+
+    flushInFlightRef.current = true;
+    setIsFlushingOutbox(true);
+    let syncedCount = 0;
+
+    try {
+      for (const item of queue) {
+        try {
+          const savedWorker = await executeOutboxMutation(item);
+          await removeOutboxItem(item.queueId);
+          syncedCount += 1;
+
+          if (item.auditEntry) {
+            logAuditEvent(item.auditEntry);
+            apiLogAudit(item.auditEntry);
+          }
+
+          if (savedWorker && savedWorker.id) {
+            lastMutationAtRef.current = Date.now();
+            setWorkers(prev => {
+              const replaced = prev.map(w => (w.id === item.workerId || w.id === savedWorker.id ? savedWorker : w));
+              const exists = replaced.some(w => w.id === savedWorker.id);
+              const next = exists ? replaced : [savedWorker, ...replaced];
+              saveWorkers(next);
+              return next;
+            });
+            setActiveWorker(prev => (prev && (prev.id === item.workerId || prev.id === savedWorker.id) ? savedWorker : prev));
+          }
+        } catch (err) {
+          const isPermanentClientError = err?.status >= 400 && err?.status < 500 && err?.status !== 408 && err?.status !== 429;
+          if (isPermanentClientError) {
+            await removeOutboxItem(item.queueId);
+            showToast(`Pending sync for ${item.workerSnapshot?.hr?.fullName || item.workerId} could not be applied: ${err.message}`, 'danger');
+          } else {
+            await upsertOutboxItem({
+              ...item,
+              attempts: (item.attempts || 1) + 1,
+              lastError: err?.message || 'Server unavailable'
+            });
+          }
+        }
+      }
+
+      const remaining = await getOutboxItems().catch(() => []);
+      setPendingOutbox(remaining);
+      if (syncedCount > 0) {
+        showToast(`Synced ${syncedCount} pending offline/timed-out record(s) to server.`, 'success');
+        void syncFabricData(true, true).catch(() => { });
+      } else if (manual && remaining.length > 0) {
+        showToast(`Server still unreachable — ${remaining.length} record(s) remain safely queued.`, 'warning');
+      }
+      return { synced: syncedCount, remaining: remaining.length };
+    } finally {
+      flushInFlightRef.current = false;
+      setIsFlushingOutbox(false);
+    }
+  }, [isAuthenticated, pendingOutbox.length, syncFabricData]);
 
   // Initial load from storage, live backend sync on login, and periodic/focus auto-refresh
   useEffect(() => {
@@ -232,15 +358,28 @@ export const WorkerProvider = ({ children }) => {
       setContractors([]);
       setLocations(DEFAULT_LOCATIONS_LIST);
       setActiveWorker(null);
+      setPendingOutbox([]);
       return undefined;
     }
 
-    // 1. Instant local load for zero-delay initial rendering
+    // 1. Instant local load for zero-delay initial rendering (including any persisted offline/timeout queue)
     const loaded = getStoredWorkers();
-    if (loaded.length > 0) {
-      setWorkers(loaded);
-      setActiveWorker(loaded[0]);
-    }
+    getOutboxItems().then(outbox => {
+      setPendingOutbox(outbox);
+      const initialMerged = mergeWorkersWithOutbox(loaded, outbox);
+      if (initialMerged.length > 0) {
+        setWorkers(initialMerged);
+        setActiveWorker(initialMerged[0]);
+      }
+      if (outbox.length > 0) {
+        void flushPendingOutbox({ manual: false });
+      }
+    }).catch(() => {
+      if (loaded.length > 0) {
+        setWorkers(loaded);
+        setActiveWorker(loaded[0]);
+      }
+    });
 
     const loadedContractors = getStoredContractors();
     if (loadedContractors.length > 0) {
@@ -276,23 +415,30 @@ export const WorkerProvider = ({ children }) => {
       if (shouldBackgroundRefresh()) {
         syncFabricData(true);
       }
+      void flushPendingOutbox({ manual: false });
     }, 15000);
 
     const handleVisibilityOrFocus = () => {
       if (shouldBackgroundRefresh()) {
         syncFabricData(true);
       }
+      void flushPendingOutbox({ manual: false });
+    };
+    const handleOnline = () => {
+      void flushPendingOutbox({ manual: false });
     };
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       if (quickRetryTimer) clearTimeout(quickRetryTimer);
       clearInterval(pollInterval);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [isAuthenticated, syncFabricData]);
+  }, [isAuthenticated, syncFabricData, mergeWorkersWithOutbox, flushPendingOutbox]);
 
   const refreshFabricStatus = useCallback(async () => {
     try {
@@ -348,12 +494,26 @@ export const WorkerProvider = ({ children }) => {
     saveWorkers(updatedList);
   };
 
-  // Await backend save, surface notification feedback, and refresh live roster immediately
-  const persistStageMutation = async (apiPromise, warningLabel, localWorkerId = null) => {
+  // Await backend save, surface verified confirmation/notification feedback, and protect against timeout loss
+  const persistStageMutation = async (apiPromise, warningLabel, localWorkerId = null, options = {}) => {
+    const { outboxItem = null, successToast = null, auditEntry = null } = options;
     try {
       const savedWorker = await apiPromise;
-      handleEmailFeedback(savedWorker?._emailNotification);
       lastMutationAtRef.current = Date.now();
+
+      if (outboxItem?.queueId) {
+        await removeOutboxItem(outboxItem.queueId).catch(() => { });
+        setPendingOutbox(prev => prev.filter(x => x.queueId !== outboxItem.queueId));
+      }
+
+      if (auditEntry) {
+        logAuditEvent(auditEntry);
+        apiLogAudit(auditEntry);
+      }
+      if (successToast?.message) {
+        showToast(successToast.message, successToast.type || 'success');
+      }
+      handleEmailFeedback(savedWorker?._emailNotification);
 
       if (savedWorker && savedWorker.id) {
         setWorkers(prev => {
@@ -373,6 +533,45 @@ export const WorkerProvider = ({ children }) => {
       return { ok: true, data: savedWorker };
     } catch (err) {
       console.warn(`[Fabric] ${warningLabel} sync error:`, err);
+      const isTransient = Boolean(outboxItem) && (
+        Boolean(err?.isTransient) ||
+        (typeof err?.status === 'number' && (err.status >= 500 || err.status === 408 || err.status === 429))
+      );
+
+      if (isTransient && outboxItem?.workerSnapshot) {
+        const queuedRecord = await upsertOutboxItem({
+          ...outboxItem,
+          auditEntry,
+          lastError: err?.message || 'Timed out waiting for server',
+          attempts: 1
+        }).catch(() => null);
+
+        if (queuedRecord) {
+          const updatedOutbox = await getOutboxItems().catch(() => []);
+          setPendingOutbox(updatedOutbox);
+          const queuedSnapshot = {
+            ...outboxItem.workerSnapshot,
+            _pendingLocalSync: true,
+            _outboxQueueId: queuedRecord.queueId,
+            _outboxError: queuedRecord.lastError
+          };
+          setWorkers(prev => {
+            const targetId = localWorkerId || queuedSnapshot.id;
+            const replaced = prev.map(w => (w.id === targetId || w.id === queuedSnapshot.id ? queuedSnapshot : w));
+            const exists = replaced.some(w => w.id === queuedSnapshot.id);
+            const next = exists ? replaced : [queuedSnapshot, ...replaced];
+            saveWorkers(next);
+            return next;
+          });
+          setActiveWorker(queuedSnapshot);
+          showToast(
+            `${warningLabel} timed out — saved safely in Pending Sync Queue and will auto-retry.`,
+            'warning'
+          );
+          return { ok: true, queuedOffline: true, data: queuedSnapshot };
+        }
+      }
+
       showToast(err?.message || `${warningLabel} could not be saved to server.`, 'danger');
       void syncFabricData(true, true).catch(() => { });
       return { ok: false, error: err?.message };
@@ -441,18 +640,31 @@ export const WorkerProvider = ({ children }) => {
         ? `Contractor submitted candidate (${employeeId}) under ${cleanHrData.contractorName} for HR review.`
         : `Registered profile (${employeeId}) under contractor ${cleanHrData.contractorName}. Auto-routed to Medical Team.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
 
-    showToast(
-      isContractor
+    const successToast = {
+      message: isContractor
         ? `Candidate ${cleanHrData.fullName} (${employeeId}) submitted for HR Review.`
         : `Worker ${cleanHrData.fullName} (${employeeId}) registered and routed to Medical Team.`,
-      'success'
-    );
+      type: 'success'
+    };
 
-    // Sync to Microsoft Fabric, show notification feedback, and refresh live list
-    const saveRes = await persistStageMutation(apiRegisterWorker(newWorker), 'Registration', newWorker.id);
+    // Sync to server, show verified confirmation feedback, or queue safely in outbox on timeout
+    const saveRes = await persistStageMutation(
+      apiRegisterWorker(newWorker),
+      'Registration',
+      newWorker.id,
+      {
+        auditEntry,
+        successToast,
+        outboxItem: {
+          queueId: `REGISTER_HR:${newWorker.id}`,
+          kind: 'REGISTER_HR',
+          workerId: newWorker.id,
+          stepPayload: newWorker,
+          workerSnapshot: newWorker
+        }
+      }
+    );
     return saveRes?.ok === false ? null : (saveRes?.data || newWorker);
   };
 
@@ -506,21 +718,31 @@ export const WorkerProvider = ({ children }) => {
         ? `HR reviewed and accepted contractor submission (${updatedTarget?.assignedWorkerId}). Routed to Medical Team.`
         : `Updated candidate personal and trade information.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
 
-    showToast(
-      isAccepting
+    const successToast = {
+      message: isAccepting
         ? `Candidate ${cleanHrData.fullName || updatedTarget?.hr?.fullName} accepted & routed to Medical Team.`
         : `Worker ${cleanHrData.fullName || 'profile'} updated successfully.`,
-      'success'
-    );
+      type: 'success'
+    };
 
     if (updatedTarget) {
       return await persistStageMutation(
         apiRegisterWorker({ ...updatedTarget, _isUpdate: true, _acceptReview: Boolean(isAccepting) }),
         'HR update',
-        workerId
+        workerId,
+        {
+          auditEntry,
+          successToast,
+          outboxItem: {
+            queueId: `UPDATE_HR:${workerId}`,
+            kind: 'UPDATE_HR',
+            workerId,
+            stepPayload: updatedTarget,
+            workerSnapshot: updatedTarget,
+            meta: { isAccepting: Boolean(isAccepting) }
+          }
+        }
       );
     }
     return { ok: true };
@@ -608,23 +830,36 @@ export const WorkerProvider = ({ children }) => {
           ? `Medical HOLD: ${medicalData.remarks || 'Pending follow-up'}. Held at Medical stage.`
           : `Medical UNFIT: ${medicalData.remarks}. Candidate onboarding halted.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
-
+    let successToast;
     if (medicalData.fitnessStatus === 'FIT_WITH_PRECAUTIONS') {
-      showToast('Medical fitness certified FIT WITH PRECAUTIONS. Routed to EHS Safety Team.', 'info');
+      successToast = { message: 'Medical fitness certified FIT WITH PRECAUTIONS. Routed to EHS Safety Team.', type: 'info' };
     } else if (medicalData.fitnessStatus === 'FIT_WITH_FOLLOW_UP') {
-      showToast(`Medical certified FIT WITH FOLLOW UP (${medicalData.followUpDays}d — due ${medicalData.followUpDate}). Routed to Safety.`, 'info');
+      successToast = { message: `Medical certified FIT WITH FOLLOW UP (${medicalData.followUpDays}d — due ${medicalData.followUpDate}). Routed to Safety.`, type: 'info' };
     } else if (isFit) {
-      showToast('Medical fitness certified FIT. Profile routed to EHS Safety Team.', 'success');
+      successToast = { message: 'Medical fitness certified FIT. Profile routed to EHS Safety Team.', type: 'success' };
     } else if (isHold) {
-      showToast('Worker placed on MEDICAL HOLD at Step 2 for follow-up clearance.', 'warning');
+      successToast = { message: 'Worker placed on MEDICAL HOLD at Step 2 for follow-up clearance.', type: 'warning' };
     } else {
-      showToast('Worker marked UNFIT. Profile halted and flagged with medical remark.', 'danger');
+      successToast = { message: 'Worker marked UNFIT. Profile halted and flagged with medical remark.', type: 'danger' };
     }
 
     if (updatedTarget) {
-      return await persistStageMutation(apiUpdateMedical(workerId, updatedTarget.medical, updatedTarget), 'Medical');
+      return await persistStageMutation(
+        apiUpdateMedical(workerId, updatedTarget.medical, updatedTarget),
+        'Medical',
+        workerId,
+        {
+          auditEntry,
+          successToast,
+          outboxItem: {
+            queueId: `MEDICAL:${workerId}`,
+            kind: 'MEDICAL',
+            workerId,
+            stepPayload: updatedTarget.medical,
+            workerSnapshot: updatedTarget
+          }
+        }
+      );
     }
     return { ok: true };
   };
@@ -670,13 +905,23 @@ export const WorkerProvider = ({ children }) => {
       workerName: updatedTarget?.hr?.fullName,
       details: `EHS briefing completed (${safetyData.topicsCovered.length} topics) & PPE issued (${safetyData.ppeIssued.length} items). Routed to CWMS Data Stage.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
-
-    showToast('Safety briefing & PPE issuance logged. Worker routed to CWMS Data Stage.', 'success');
-
     if (updatedTarget) {
-      return await persistStageMutation(apiUpdateSafety(workerId, updatedTarget.safety, updatedTarget), 'Safety');
+      return await persistStageMutation(
+        apiUpdateSafety(workerId, updatedTarget.safety, updatedTarget),
+        'Safety',
+        workerId,
+        {
+          auditEntry,
+          successToast: { message: 'Safety briefing & PPE issuance logged. Worker routed to CWMS Data Stage.', type: 'success' },
+          outboxItem: {
+            queueId: `SAFETY:${workerId}`,
+            kind: 'SAFETY',
+            workerId,
+            stepPayload: updatedTarget.safety,
+            workerSnapshot: updatedTarget
+          }
+        }
+      );
     }
     return { ok: true };
   };
@@ -732,13 +977,23 @@ export const WorkerProvider = ({ children }) => {
       workerName: updatedTarget?.hr?.fullName,
       details: `CWMS Data entered (Site ${cwmsData.cwmsSite}, Dept ${cwmsData.deptCode}, Desig ${cwmsData.designationCode}). Routed to IT Biometrics.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
-
-    showToast('CWMS Data saved. Worker routed to IT Biometrics.', 'success');
-
     if (updatedTarget) {
-      return await persistStageMutation(apiUpdateCwmsData(workerId, updatedTarget.cwms, updatedTarget), 'CWMS Data');
+      return await persistStageMutation(
+        apiUpdateCwmsData(workerId, updatedTarget.cwms, updatedTarget),
+        'CWMS Data',
+        workerId,
+        {
+          auditEntry,
+          successToast: { message: 'CWMS Data saved. Worker routed to IT Biometrics.', type: 'success' },
+          outboxItem: {
+            queueId: `CWMS:${workerId}`,
+            kind: 'CWMS',
+            workerId,
+            stepPayload: updatedTarget.cwms,
+            workerSnapshot: updatedTarget
+          }
+        }
+      );
     }
     return { ok: true };
   };
@@ -787,13 +1042,23 @@ export const WorkerProvider = ({ children }) => {
       workerName: updatedTarget?.hr?.fullName,
       details: `Face biometric enrolled, CWMS registered, and Worker ID ${updatedTarget.assignedWorkerId} issued. Routed to Camp Team.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
-
-    showToast(`IT Enrollment complete. Worker ID ${updatedTarget.assignedWorkerId} assigned. Routed to Camp Team.`, 'success');
-
     if (updatedTarget) {
-      return await persistStageMutation(apiUpdateIT(workerId, updatedTarget.it, updatedTarget), 'IT');
+      return await persistStageMutation(
+        apiUpdateIT(workerId, updatedTarget.it, updatedTarget),
+        'IT',
+        workerId,
+        {
+          auditEntry,
+          successToast: { message: `IT Enrollment complete. Worker ID ${updatedTarget.assignedWorkerId} assigned. Routed to Camp Team.`, type: 'success' },
+          outboxItem: {
+            queueId: `IT:${workerId}`,
+            kind: 'IT',
+            workerId,
+            stepPayload: updatedTarget.it,
+            workerSnapshot: updatedTarget
+          }
+        }
+      );
     }
     return { ok: true };
   };
@@ -895,13 +1160,23 @@ export const WorkerProvider = ({ children }) => {
       workerName: updatedTarget?.hr?.fullName,
       details: `Accommodation allocated: ${campData.campName}, ${campData.blockNumber}, Room ${campData.roomNumber}, Bed ${campData.bedNumber}. Gate Pass ACTIVATED.`
     };
-    logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
-
-    showToast('Housing allocated! Worker onboarding complete and Gate Pass is ACTIVE.', 'success');
-
     if (updatedTarget) {
-      return await persistStageMutation(apiUpdateCamp(workerId, updatedTarget.camp, updatedTarget), 'Camp');
+      return await persistStageMutation(
+        apiUpdateCamp(workerId, updatedTarget.camp, updatedTarget),
+        'Camp',
+        workerId,
+        {
+          auditEntry,
+          successToast: { message: 'Housing allocated! Worker onboarding complete and Gate Pass is ACTIVE.', type: 'success' },
+          outboxItem: {
+            queueId: `CAMP:${workerId}`,
+            kind: 'CAMP',
+            workerId,
+            stepPayload: updatedTarget.camp,
+            workerSnapshot: updatedTarget
+          }
+        }
+      );
     }
     return { ok: true };
   };
@@ -1098,6 +1373,9 @@ export const WorkerProvider = ({ children }) => {
     startFabricAuth,
     checkAuthStatus,
     isSyncing,
+    pendingOutboxCount: pendingOutbox.length,
+    isFlushingOutbox,
+    retryPendingOutbox: () => flushPendingOutbox({ manual: true }),
     refreshWorkers: syncFabricData,
     refreshContractors: syncFabricData,
     saveContractor,
@@ -1131,6 +1409,9 @@ export const WorkerProvider = ({ children }) => {
     refreshFabricStatus,
     runFabricDiagnostics,
     isSyncing,
+    pendingOutbox.length,
+    isFlushingOutbox,
+    flushPendingOutbox,
     syncFabricData,
     saveContractor,
     deleteContractor,

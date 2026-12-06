@@ -6,6 +6,7 @@ import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAU
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { saveHrFormDraft, loadHrFormDraft, clearHrFormDraft } from '../../services/outboxService';
 
 export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null }) => {
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
@@ -153,8 +154,38 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
 
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasRestoredDraft, setHasRestoredDraft] = useState(false);
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
+
+  // Restore any unsaved new-registration draft (protects against tab closes, timeouts, or refreshes)
+  useEffect(() => {
+    if (initialData || isReadOnly) return;
+    let cancelled = false;
+    loadHrFormDraft().then(draft => {
+      if (cancelled || !draft?.formData || isDirtyRef.current) return;
+      const df = draft.formData;
+      const hasMeaningfulContent = Boolean(df.fullName || df.idProofRef || df.mobileNumber || df.photo);
+      if (!hasMeaningfulContent) return;
+      isDirtyRef.current = true;
+      setHasRestoredDraft(true);
+      setFormData(prev => ({
+        ...prev,
+        ...df,
+        assignedWorkerId: prev.assignedWorkerId || df.assignedWorkerId
+      }));
+    }).catch(() => { });
+    return () => { cancelled = true; };
+  }, [initialData, isReadOnly]);
+
+  // Debounced auto-save of in-progress HR registration form
+  useEffect(() => {
+    if (initialData || isReadOnly || !isDirtyRef.current) return undefined;
+    const timer = setTimeout(() => {
+      void saveHrFormDraft(formData);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [formData, initialData, isReadOnly]);
 
   useEffect(() => {
     const serialized = JSON.stringify(initialData || null);
@@ -289,9 +320,16 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
       return;
     }
     setIsSubmitting(true);
-    isDirtyRef.current = false;
     try {
-      await onSave(formData);
+      const saveResult = await onSave(formData);
+      const isOk = Boolean(saveResult) && saveResult?.ok !== false;
+      if (isOk) {
+        isDirtyRef.current = false;
+        setHasRestoredDraft(false);
+        if (!initialData) {
+          void clearHrFormDraft();
+        }
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -308,6 +346,20 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
           <span className="badge badge-info">Read-Only Mode (Completed by HR)</span>
         ) : initialData ? (
           <span className="badge badge-info">Editable HR Record</span>
+        ) : hasRestoredDraft ? (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
+            onClick={() => {
+              isDirtyRef.current = false;
+              setHasRestoredDraft(false);
+              void clearHrFormDraft();
+              setFormData(buildInitialForm(null));
+            }}
+          >
+            Draft Restored • Clear Draft
+          </button>
         ) : null}
       </div>
 

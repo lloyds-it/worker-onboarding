@@ -1633,6 +1633,12 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         w => w && w.id !== targetIdForMatch && normalizeGovIdServer(w.hr?.idProofRef) === normGovId
       );
       if (dupGov) {
+        if (!_isUpdate && dupGov.id === newWorker.id) {
+          return {
+            status: 200,
+            body: { success: true, data: dupGov, deduplicated: true, emailNotification: null }
+          };
+        }
         return {
           status: 400,
           body: {

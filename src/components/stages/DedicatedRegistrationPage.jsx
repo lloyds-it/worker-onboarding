@@ -1,19 +1,29 @@
-import React, { useState } from 'react';
-import { ArrowLeft, UserPlus, CheckCircle2, QrCode } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ArrowLeft, UserPlus, CheckCircle2, QrCode, Clock, RefreshCw } from 'lucide-react';
 import { Step1HR } from './Step1HR';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 
 export const DedicatedRegistrationPage = ({ onBack }) => {
-  const { registerWorkerHR } = useWorkers();
+  const { registerWorkerHR, workers, retryPendingOutbox, isFlushingOutbox } = useWorkers();
   const [registeredWorker, setRegisteredWorker] = useState(null);
   const [formResetKey, setFormResetKey] = useState(0);
+
+  // Sync confirmation card if a queued offline/timed-out registration uploads cleanly in the background
+  useEffect(() => {
+    if (!registeredWorker?.id) return;
+    const latest = workers.find(w => w.id === registeredWorker.id);
+    if (latest && Boolean(latest._pendingLocalSync) !== Boolean(registeredWorker._pendingLocalSync)) {
+      setRegisteredWorker(latest);
+    }
+  }, [workers, registeredWorker]);
 
   const handleSave = async (hrData) => {
     const saved = await registerWorkerHR(hrData);
     if (saved) {
       setRegisteredWorker(saved);
     }
+    return saved;
   };
 
   return (
@@ -55,7 +65,7 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
           maxWidth: '640px',
           margin: '1.5rem auto',
           backgroundColor: 'var(--bg-surface)',
-          border: '2px solid var(--success-solid, #059669)',
+          border: `2px solid ${registeredWorker._pendingLocalSync ? '#D97706' : 'var(--success-solid, #059669)'}`,
           borderRadius: 'var(--radius-lg)',
           padding: '2rem',
           textAlign: 'center',
@@ -65,22 +75,45 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
             width: '54px',
             height: '54px',
             borderRadius: '50%',
-            backgroundColor: 'var(--success-bg)',
-            color: 'var(--success-solid)',
+            backgroundColor: registeredWorker._pendingLocalSync ? '#FEF3C7' : 'var(--success-bg)',
+            color: registeredWorker._pendingLocalSync ? '#B45309' : 'var(--success-solid)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             margin: '0 auto 1rem'
           }}>
-            <CheckCircle2 size={28} />
+            {registeredWorker._pendingLocalSync ? <Clock size={28} /> : <CheckCircle2 size={28} />}
           </div>
 
           <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
-            Worker Registered &amp; Routed to Medical Team
+            {registeredWorker._pendingLocalSync
+              ? 'Saved in Pending Sync Queue (Server Timed Out)'
+              : 'Worker Registered & Routed to Medical Team'}
           </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>
-            QR Code generated for <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}).
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: registeredWorker._pendingLocalSync ? '1rem' : '1.5rem' }}>
+            {registeredWorker._pendingLocalSync ? (
+              <>
+                <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}) is safely stored in your browser outbox and will auto-upload to the server.
+              </>
+            ) : (
+              <>
+                QR Code generated for <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}).
+              </>
+            )}
           </p>
+          {registeredWorker._pendingLocalSync && (
+            <div style={{ marginBottom: '1.25rem' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={isFlushingOutbox}
+                onClick={() => retryPendingOutbox && retryPendingOutbox()}
+              >
+                <RefreshCw size={15} style={{ animation: isFlushingOutbox ? 'spin 1s linear infinite' : 'none' }} />
+                <span>{isFlushingOutbox ? 'Retrying Server Upload...' : 'Retry Server Upload Now'}</span>
+              </button>
+            </div>
+          )}
 
           <div style={{
             display: 'flex',

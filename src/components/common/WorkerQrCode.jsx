@@ -12,7 +12,7 @@ export const WorkerQrCode = ({
 }) => {
   const payload = useMemo(() => buildWorkerQrPayload(worker, extraMeta || {}), [worker, extraMeta]);
   const matrix = useMemo(() => generateQrMatrix(payload), [payload]);
-  const quiet = 2;
+  const quiet = 4;
   const total = matrix.length + quiet * 2;
 
   const handleDownload = () => {
@@ -29,10 +29,10 @@ export const WorkerQrCode = ({
     <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: frameless ? '0.2rem' : '0.5rem' }}>
       <div
         style={frameless ? {
-          padding: '2px',
+          padding: '3px',
           backgroundColor: '#FFFFFF',
-          border: '1px solid #000000',
-          borderRadius: '3px',
+          border: '1px solid #CBD5E1',
+          borderRadius: '4px',
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center'
