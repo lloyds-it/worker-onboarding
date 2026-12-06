@@ -168,7 +168,6 @@ export const WorkerProvider = ({ children }) => {
           const remoteWorkers = workersRes.value;
           if (Array.isArray(remoteWorkers) && (force || lastMutationAtRef.current <= fetchStartedAt)) {
             setWorkers(remoteWorkers);
-            saveWorkers(remoteWorkers);
             setActiveWorker(prev => {
               if (!prev) return remoteWorkers[0] || null;
               const match = remoteWorkers.find(w => w.id === prev.id);
@@ -333,6 +332,8 @@ export const WorkerProvider = ({ children }) => {
     const roleLabel = (emailNotification.nextRoles || []).join(', ');
     if (emailNotification.status === 'SENT') {
       showToast(`Notification email sent to ${roleLabel}: ${emailNotification.recipients.join(', ')}`, 'info');
+    } else if (emailNotification.status === 'DISPATCHING_ASYNC' && Array.isArray(emailNotification.recipients) && emailNotification.recipients.length > 0) {
+      showToast(`Notification queued in background for ${roleLabel}: ${emailNotification.recipients.join(', ')}`, 'info');
     } else if (emailNotification.status === 'QUEUED_NO_SMTP') {
       showToast(`Email queued for ${roleLabel} (${emailNotification.recipients.join(', ')}) — configure SMTP in .env to deliver.`, 'info');
     } else if (emailNotification.status === 'NO_ACTIVE_RECIPIENTS') {
@@ -366,15 +367,14 @@ export const WorkerProvider = ({ children }) => {
         setActiveWorker(savedWorker);
       }
 
-      await syncFabricData(true, true);
       setSearchQuery('');
+      // Refresh live roster cleanly in the background without blocking form submission
+      void syncFabricData(true, true).catch(() => { });
       return { ok: true, data: savedWorker };
     } catch (err) {
       console.warn(`[Fabric] ${warningLabel} sync error:`, err);
       showToast(err?.message || `${warningLabel} could not be saved to server.`, 'danger');
-      try {
-        await syncFabricData(true, true);
-      } catch (e) { }
+      void syncFabricData(true, true).catch(() => { });
       return { ok: false, error: err?.message };
     }
   };
@@ -825,7 +825,7 @@ export const WorkerProvider = ({ children }) => {
         details: `CWMS API Push Success: ${res?.message || 'Employee Record Saved.'}`
       });
       showToast(`CWMS Push Success: ${res?.message || 'Employee Record Saved.'}`, 'success');
-      await syncFabricData(true, true);
+      void syncFabricData(true, true).catch(() => { });
       return {
         ok: true,
         apiStatus: res?.apiStatus || 200,

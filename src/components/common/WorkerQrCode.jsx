@@ -1,9 +1,16 @@
 import React, { useMemo } from 'react';
-import { QrCode, Download, Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { generateQrMatrix, buildWorkerQrPayload, generateQrSvgDataUrl } from '../../services/qrService';
 
-export const WorkerQrCode = ({ worker, size = 148, showActions = false }) => {
-  const payload = useMemo(() => buildWorkerQrPayload(worker), [worker]);
+export const WorkerQrCode = ({
+  worker,
+  extraMeta = null,
+  size = 148,
+  showActions = false,
+  showCaption = true,
+  frameless = false
+}) => {
+  const payload = useMemo(() => buildWorkerQrPayload(worker, extraMeta || {}), [worker, extraMeta]);
   const matrix = useMemo(() => generateQrMatrix(payload), [payload]);
   const quiet = 2;
   const total = matrix.length + quiet * 2;
@@ -19,9 +26,17 @@ export const WorkerQrCode = ({ worker, size = 148, showActions = false }) => {
   };
 
   return (
-    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}>
+    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: frameless ? '0.2rem' : '0.5rem' }}>
       <div
-        style={{
+        style={frameless ? {
+          padding: '2px',
+          backgroundColor: '#FFFFFF',
+          border: '1px solid #000000',
+          borderRadius: '3px',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        } : {
           padding: '0.5rem',
           backgroundColor: '#FFFFFF',
           border: '1px solid var(--border-medium, #CBD5E1)',
@@ -52,7 +67,7 @@ export const WorkerQrCode = ({ worker, size = 148, showActions = false }) => {
                   y={r + quiet}
                   width={1}
                   height={1}
-                  fill="#0F172A"
+                  fill="#000000"
                 />
               ) : null
             )
@@ -60,14 +75,16 @@ export const WorkerQrCode = ({ worker, size = 148, showActions = false }) => {
         </svg>
       </div>
 
-      <div style={{ textAlign: 'center', fontSize: '0.72rem', lineHeight: 1.35 }}>
-        <div style={{ fontWeight: 800, fontFamily: 'var(--font-family-mono)', color: 'var(--brand-primary)' }}>
-          {worker?.assignedWorkerId || worker?.id}
+      {showCaption && (
+        <div style={{ textAlign: 'center', fontSize: '0.72rem', lineHeight: 1.35 }}>
+          <div style={{ fontWeight: 800, fontFamily: 'var(--font-family-mono)', color: 'var(--brand-primary)' }}>
+            {worker?.assignedWorkerId || worker?.id}
+          </div>
+          {worker?.hr?.fullName && (
+            <div style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{worker.hr.fullName}</div>
+          )}
         </div>
-        {worker?.hr?.fullName && (
-          <div style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{worker.hr.fullName}</div>
-        )}
-      </div>
+      )}
 
       {showActions && (
         <div style={{ display: 'flex', gap: '0.4rem' }}>

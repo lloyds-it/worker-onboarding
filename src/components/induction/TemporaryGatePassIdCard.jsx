@@ -26,10 +26,12 @@ import { useAuth } from '../../context/AuthContext';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
+import { WorkerQrCode } from '../common/WorkerQrCode';
+import { CWMS_CATEGORIES } from '../../types/cwmsMasters';
 import { getWorkerMissingDetails } from '../../services/validationService';
 
 export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
-  const { workers = [], updateWorkerPhoto } = useWorkers();
+  const { workers = [], dropdownMasters = {}, updateWorkerPhoto } = useWorkers();
   const { currentUser, users = [] } = useAuth();
 
   const issuingSignature = currentUser?.signature || users.find(u => u.role === 'ADMIN' || u.role === 'HR')?.signature || null;
@@ -61,8 +63,26 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
 
   // Safe object references
   const hr = currentWorker?.hr || {};
+  const cwms = currentWorker?.cwms || {};
   const medical = currentWorker?.medical || {};
   const workerPhoto = String(hr?.photo || currentWorker?.photo || '').trim();
+
+  const categoryCode = String(cwms.categoryCode || hr.categoryCode || '').trim();
+  const categoryLabel = useMemo(() => {
+    if (!categoryCode) return '';
+    const list = Array.isArray(dropdownMasters?.cwmsCategories) && dropdownMasters.cwmsCategories.length > 0
+      ? dropdownMasters.cwmsCategories
+      : CWMS_CATEGORIES;
+    const siteCode = String(cwms.cwmsSite || hr.cwmsSite || '').trim();
+    const match =
+      list.find(c => String(c.value) === categoryCode && (!siteCode || !c.site || String(c.site) === siteCode)) ||
+      list.find(c => String(c.value) === categoryCode);
+    return match?.label || '';
+  }, [dropdownMasters, categoryCode, cwms.cwmsSite, hr.cwmsSite]);
+
+  const categoryDisplay = categoryCode
+    ? (categoryLabel ? `${categoryCode} — ${categoryLabel}` : categoryCode)
+    : '';
 
   // View modes: 'both' (side-by-side), 'flip' (3D flip card), 'front', 'back'
   const [viewMode, setViewMode] = useState('both');
@@ -71,11 +91,16 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
 
-  // Editable fields with default calculated values
+  // Editable fields with default 3-month validity
   const defaultDates = useMemo(() => {
     const today = new Date();
-    const nextYear = new Date();
-    nextYear.setFullYear(today.getFullYear() + 1);
+    const targetMonthDate = new Date(today.getFullYear(), today.getMonth() + 3, 1);
+    const maxDay = new Date(targetMonthDate.getFullYear(), targetMonthDate.getMonth() + 1, 0).getDate();
+    const threeMonthsLater = new Date(
+      targetMonthDate.getFullYear(),
+      targetMonthDate.getMonth(),
+      Math.min(today.getDate(), maxDay)
+    );
 
     const formatDate = (d) => {
       const day = String(d.getDate()).padStart(2, '0');
@@ -86,7 +111,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
 
     return {
       validFrom: formatDate(today),
-      validTo: formatDate(nextYear)
+      validTo: formatDate(threeMonthsLater)
     };
   }, []);
 
@@ -280,10 +305,10 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
           </span>
         </div>
 
-        {/* Agency */}
+        {/* Contractor */}
         <div className="id-field-row">
           <span className="id-field-label id-front-label">
-            <span>Agency</span>
+            <span>Contractor</span>
             <span>:</span>
           </span>
           <span className="id-field-line">
@@ -416,9 +441,38 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         </span>
       </div>
 
-      {/* Bottom Disclaimer Note */}
-      <div className="id-back-disclaimer">
-        *The Temporary Gatepass is valid inside LMEL Premises Only.
+      {/* Category */}
+      <div className="id-field-row id-back-row">
+        <span className="id-field-label id-back-label">Category :</span>
+        <span className="id-field-line">
+          {!isBlankTemplate ? categoryDisplay : ''}
+        </span>
+      </div>
+
+      {/* Bottom QR Code & Disclaimer Note */}
+      <div className="id-back-qr-footer">
+        {!isBlankTemplate && currentWorker && (
+          <div className="id-back-qr-box">
+            <WorkerQrCode
+              worker={currentWorker}
+              extraMeta={{
+                validFrom,
+                validTo,
+                categoryLabel,
+                companyName,
+                workingLocation,
+                activity,
+                address: customAddress
+              }}
+              size={130}
+              showCaption={false}
+              frameless={true}
+            />
+          </div>
+        )}
+        <div className="id-back-disclaimer">
+          *The Temporary Gatepass is valid inside LMEL Premises Only.
+        </div>
       </div>
     </div>
   );
@@ -618,32 +672,34 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             </div>
 
             {/* Validity Dates */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-              <div className="form-group" style={{ minWidth: 0 }}>
-                <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
-                  Valid From
-                </label>
-                <input
-                  type="text"
-                  className="form-input"
-                  style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
-                  value={validFrom}
-                  onChange={(e) => setValidFrom(e.target.value)}
-                  placeholder="DD/MM/YYYY"
-                />
-              </div>
-              <div className="form-group" style={{ minWidth: 0 }}>
-                <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
-                  Valid To
-                </label>
-                <input
-                  type="text"
-                  className="form-input"
-                  style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
-                  value={validTo}
-                  onChange={(e) => setValidTo(e.target.value)}
-                  placeholder="DD/MM/YYYY"
-                />
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                <div className="form-group" style={{ minWidth: 0 }}>
+                  <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                    Valid From
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
+                    value={validFrom}
+                    onChange={(e) => setValidFrom(e.target.value)}
+                    placeholder="DD/MM/YYYY"
+                  />
+                </div>
+                <div className="form-group" style={{ minWidth: 0 }}>
+                  <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                    Valid To (3 Months)
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
+                    value={validTo}
+                    onChange={(e) => setValidTo(e.target.value)}
+                    placeholder="DD/MM/YYYY"
+                  />
+                </div>
               </div>
             </div>
 

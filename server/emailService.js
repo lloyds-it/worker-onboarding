@@ -60,9 +60,9 @@ const createTransporter = () => {
     host: smtp.host,
     port: smtp.port,
     secure,
-    connectionTimeout: 6000,
-    greetingTimeout: 6000,
-    socketTimeout: 8000,
+    connectionTimeout: 4000,
+    greetingTimeout: 4000,
+    socketTimeout: 6000,
     auth: {
       user: smtp.user,
       pass: process.env.SMTP_PASS
@@ -235,13 +235,16 @@ const sendTrackedMail = async ({ recipients = [], subject, text, html, meta = {}
 
   try {
     const transporter = createTransporter();
-    const info = await transporter.sendMail({
-      from: smtp.from,
-      to: cleanRecipients.join(', '),
-      subject,
-      text,
-      html
-    });
+    const info = await Promise.race([
+      transporter.sendMail({
+        from: smtp.from,
+        to: cleanRecipients.join(', '),
+        subject,
+        text,
+        html
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP send timed out after 10s')), 10000))
+    ]);
     logEntry.status = 'SENT';
     logEntry.messageId = info.messageId || null;
     console.log(`[Email] Sent (${meta.transitionKey || 'MAIL'}) -> ${cleanRecipients.join(', ')} | MessageId: ${info.messageId}`);

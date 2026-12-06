@@ -222,23 +222,42 @@ const ensureDataDir = () => {
   }
 };
 
+let userStoreCache = null;
+let userStoreMtimeMs = -1;
+let accountsSyncedVersion = -1;
+let userStoreVersion = 0;
+
 const loadUserStore = () => {
   try {
     ensureDataDir();
     if (fs.existsSync(USERS_STORE_PATH)) {
+      const stat = fs.statSync(USERS_STORE_PATH);
+      if (userStoreCache && stat.mtimeMs === userStoreMtimeMs) {
+        return userStoreCache;
+      }
       const content = fs.readFileSync(USERS_STORE_PATH, 'utf8');
-      return JSON.parse(content);
+      userStoreCache = JSON.parse(content);
+      userStoreMtimeMs = stat.mtimeMs;
+      userStoreVersion += 1;
+      return userStoreCache;
     }
   } catch (e) {
     console.warn('[Store] Could not read user store:', e.message);
   }
-  return {};
+  return userStoreCache || {};
 };
 
 const saveUserStore = (store) => {
   try {
     ensureDataDir();
     fs.writeFileSync(USERS_STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    userStoreCache = store;
+    try {
+      userStoreMtimeMs = fs.statSync(USERS_STORE_PATH).mtimeMs;
+    } catch (e) {
+      userStoreMtimeMs = Date.now();
+    }
+    userStoreVersion += 1;
   } catch (e) {
     console.error('[Store] Failed to write user store:', e.message);
   }
@@ -401,6 +420,9 @@ const getUserMasterConfig = () => {
 
 const syncAccountsWithStore = () => {
   const store = loadUserStore();
+  if (accountsSyncedVersion === userStoreVersion) {
+    return;
+  }
   let modified = false;
 
   // 1. Sync custom passwords, signatures, status, and editable profile overrides for seed accounts
@@ -465,6 +487,7 @@ const syncAccountsWithStore = () => {
   if (modified) {
     saveUserStore(store);
   }
+  accountsSyncedVersion = userStoreVersion;
 };
 
 // Initial sync on startup
@@ -516,12 +539,51 @@ export const requireRole = (allowedRoles) => {
   };
 };
 
+/**
+ * Dispatch next-stage notification without blocking HTTP writes on slow SMTP servers.
+ * Waits up to 800ms so instant local/disabled SMTP status is still returned immediately.
+ */
+const dispatchStageNotification = async (payload, fastWaitMs = 800) => {
+  const nextRoles = Array.isArray(payload?.nextRoles)
+    ? payload.nextRoles
+    : [payload?.nextRoles].filter(Boolean);
+  const recipients = (payload?.accounts || [])
+    .filter(acc => acc && acc.status !== 'INACTIVE' && acc.receiveEmails !== false && nextRoles.includes(acc.role) && acc.email)
+    .map(acc => acc.email.toLowerCase());
+
+  let settled = false;
+  const mailPromise = notifyNextStageUsers(payload)
+    .then((result) => {
+      settled = true;
+      return result;
+    })
+    .catch((err) => {
+      settled = true;
+      console.warn(`[Email] Background dispatch error (${payload?.transitionKey || 'STAGE'}):`, err.message);
+      return { status: 'FAILED', error: err.message, nextRoles, recipients };
+    });
+
+  return Promise.race([
+    mailPromise,
+    new Promise((resolve) => setTimeout(() => {
+      if (!settled) {
+        resolve({
+          status: 'DISPATCHING_ASYNC',
+          nextRoles,
+          recipients,
+          message: 'Email notification dispatched in background.'
+        });
+      }
+    }, fastWaitMs))
+  ]);
+};
+
 // ============================================================================
 // AUTHENTICATION ENDPOINTS
 // ============================================================================
 
 // Secure Multi-Department Authentication Endpoint (Validates credentials server-side)
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   syncAccountsWithStore();
   const ip = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
   const now = Date.now();
@@ -543,7 +605,13 @@ app.post('/api/auth/login', (req, res) => {
     acc.aliases.map(a => a.toLowerCase()).includes(cleanUser)
   );
 
-  if (matched && isPasswordValid(password, matched.passwordHash)) {
+  const passwordMatched = matched
+    ? (String(matched.passwordHash || '').startsWith('$2a$') || String(matched.passwordHash || '').startsWith('$2b$')
+      ? await bcrypt.compare(password || '', matched.passwordHash)
+      : (password && password === matched.passwordHash))
+    : false;
+
+  if (matched && passwordMatched) {
     if (matched.status === 'INACTIVE') {
       return res.status(403).json({
         success: false,
@@ -1621,33 +1689,37 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
 
       const saved = await dbRegisterWorkerHR(newWorker);
 
+      return {
+        status: _isUpdate ? 200 : 201,
+        saved,
+        body: { success: true, data: saved, emailNotification: null }
+      };
+    });
+
+    if (txResult?.saved) {
       let emailNotification = null;
       syncAccountsWithStore();
       if (isContractorUser && !_isUpdate) {
-        emailNotification = await notifyNextStageUsers({
+        emailNotification = await dispatchStageNotification({
           transitionKey: 'CONTRACTOR_TO_HR_REVIEW',
           nextRoles: ['HR'],
-          worker: saved,
+          worker: txResult.saved,
           accounts: SYSTEM_ACCOUNTS,
           actor: req.user,
-          extraDetails: `Submitted by Contractor (${req.user.name}) | Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
+          extraDetails: `Submitted by Contractor (${req.user.name}) | Contractor: ${txResult.saved.hr?.contractorName || 'N/A'} | Trade: ${txResult.saved.hr?.trade || 'N/A'}`
         });
-      } else if ((!_isUpdate || _acceptReview) && saved.stage === 2) {
-        emailNotification = await notifyNextStageUsers({
+      } else if ((!_isUpdate || _acceptReview) && txResult.saved.stage === 2) {
+        emailNotification = await dispatchStageNotification({
           transitionKey: 'STEP_1_TO_MEDICAL',
           nextRoles: ['MEDICAL'],
-          worker: saved,
+          worker: txResult.saved,
           accounts: SYSTEM_ACCOUNTS,
           actor: req.user,
-          extraDetails: `Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
+          extraDetails: `Contractor: ${txResult.saved.hr?.contractorName || 'N/A'} | Trade: ${txResult.saved.hr?.trade || 'N/A'}`
         });
       }
-
-      return {
-        status: _isUpdate ? 200 : 201,
-        body: { success: true, data: saved, emailNotification }
-      };
-    });
+      txResult.body.emailNotification = emailNotification;
+    }
 
     res.status(txResult.status).json(txResult.body);
   } catch (err) {
@@ -1695,7 +1767,7 @@ app.patch('/api/workers/:id/medical', authenticateToken, requireRole(['ADMIN', '
     const followUpNote = medical.fitnessStatus === 'FIT_WITH_FOLLOW_UP' && medical.followUpDate
       ? ` | Follow-Up: ${medical.followUpDays} day(s) (Due ${medical.followUpDate})`
       : '';
-    const emailNotification = await notifyNextStageUsers({
+    const emailNotification = await dispatchStageNotification({
       transitionKey: isFit ? 'STEP_2_TO_SAFETY' : (isHold ? 'STEP_2_HOLD_ALERT' : 'STEP_2_UNFIT_ALERT'),
       nextRoles: isFit ? ['SAFETY'] : ['ADMIN', 'HR'],
       worker: updated,
@@ -1720,7 +1792,7 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
     }
     const updated = await dbUpdateSafety(id, safety, worker);
     syncAccountsWithStore();
-    const emailNotification = await notifyNextStageUsers({
+    const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_3_TO_CWMS',
       nextRoles: ['CWMS'],
       worker: updated,
@@ -1745,7 +1817,7 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
     }
     const updated = await dbUpdateCwmsData(id, cwms, worker);
     syncAccountsWithStore();
-    const emailNotification = await notifyNextStageUsers({
+    const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_4_CWMS_TO_IT',
       nextRoles: ['IT'],
       worker: updated,
@@ -1838,7 +1910,7 @@ app.patch('/api/workers/:id/it', authenticateToken, requireRole(['ADMIN', 'IT'])
     }
     const updated = await dbUpdateIT(id, it, worker);
     syncAccountsWithStore();
-    const emailNotification = await notifyNextStageUsers({
+    const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_4_TO_CAMP',
       nextRoles: ['CAMP'],
       worker: updated,
@@ -1872,7 +1944,7 @@ app.patch('/api/workers/:id/camp', authenticateToken, requireRole(['ADMIN', 'CAM
     }
     const updated = await dbUpdateCamp(id, camp, worker);
     syncAccountsWithStore();
-    const emailNotification = await notifyNextStageUsers({
+    const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_5_COMPLETED',
       nextRoles: ['ADMIN', 'HR'],
       worker: updated,

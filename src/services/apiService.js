@@ -53,6 +53,17 @@ export const getAuthHeaders = (extraHeaders = {}) => {
   return headers;
 };
 
+const isRequestTimeoutOrNetworkError = (err) => {
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    err?.name === 'AbortError' ||
+    err?.name === 'TimeoutError' ||
+    err instanceof TypeError ||
+    msg.includes('timed out') ||
+    msg.includes('failed to fetch')
+  );
+};
+
 /**
  * Authenticate credentials against backend
  */
@@ -61,14 +72,17 @@ export const apiLogin = async (username, password) => {
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password }),
+      signal: AbortSignal.timeout(15000)
     });
     const data = await res.json();
     return data;
   } catch (err) {
     return {
       success: false,
-      error: 'Unable to connect to authentication server. Please check your network connection.'
+      error: isRequestTimeoutOrNetworkError(err)
+        ? 'Authentication request timed out or server unreachable. Please check your connection and retry.'
+        : 'Unable to connect to authentication server. Please check your network connection.'
     };
   }
 };
@@ -98,7 +112,8 @@ export const apiSSOLogin = async (provider, email, token, tenantId = 'lloyds.in'
     const res = await fetch(`${API_BASE}/auth/sso`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, email, token, tenantId })
+      body: JSON.stringify({ provider, email, token, tenantId }),
+      signal: AbortSignal.timeout(15000)
     });
     const data = await res.json();
     return data;
@@ -464,7 +479,7 @@ const attachEmailNotification = (data, emailNotification) => {
   return data;
 };
 
-const WRITE_TIMEOUT_MS = 20000;
+const WRITE_TIMEOUT_MS = 35000;
 
 const parseWriteResponse = async (res, fallbackMessage) => {
   const json = await res.json().catch(() => ({}));
@@ -487,7 +502,7 @@ export const apiRegisterWorker = async (newWorker) => {
     });
     return await parseWriteResponse(res, 'Failed to save worker HR registration.');
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
+    if (isRequestTimeoutOrNetworkError(err)) {
       throw new Error('Server connection timed out or unreachable while saving registration. Please retry.');
     }
     throw err;
@@ -520,7 +535,7 @@ export const apiUpdateMedical = async (workerId, medicalData, updatedWorker) => 
     });
     return await parseWriteResponse(res, 'Failed to save medical examination.');
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
+    if (isRequestTimeoutOrNetworkError(err)) {
       throw new Error('Server connection timed out or unreachable while saving medical examination. Please retry.');
     }
     throw err;
@@ -540,8 +555,8 @@ export const apiUpdateSafety = async (workerId, safetyData, updatedWorker) => {
     });
     return await parseWriteResponse(res, 'Failed to save EHS safety induction.');
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
-      throw new Error('Server connection timed out or unreachable while saving safety induction. Please retry.');
+    if (isRequestTimeoutOrNetworkError(err)) {
+      throw new Error('Server connection timed out or unreachable while saving EHS safety induction. Please retry.');
     }
     throw err;
   }
@@ -560,7 +575,7 @@ export const apiUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
     });
     return await parseWriteResponse(res, 'Failed to save CWMS data entry.');
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
+    if (isRequestTimeoutOrNetworkError(err)) {
       throw new Error('Server connection timed out or unreachable while saving CWMS data. Please retry.');
     }
     throw err;
@@ -580,7 +595,7 @@ export const apiUpdateIT = async (workerId, itData, updatedWorker) => {
     });
     return await parseWriteResponse(res, 'Failed to save IT biometric enrollment.');
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
+    if (isRequestTimeoutOrNetworkError(err)) {
       throw new Error('Server connection timed out or unreachable while saving IT biometrics. Please retry.');
     }
     throw err;
@@ -607,7 +622,7 @@ export const apiPushWorkerToCwms = async (workerId) => {
     }
     return json;
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
+    if (isRequestTimeoutOrNetworkError(err)) {
       throw new Error('Request to local/CWMS API server timed out or failed to connect.');
     }
     throw err;
@@ -627,7 +642,7 @@ export const apiUpdateCamp = async (workerId, campData, updatedWorker) => {
     });
     return await parseWriteResponse(res, 'Failed to save camp allocation.');
   } catch (err) {
-    if (err?.name === 'AbortError' || err instanceof TypeError) {
+    if (isRequestTimeoutOrNetworkError(err)) {
       throw new Error('Server connection timed out or unreachable while saving camp allocation. Please retry.');
     }
     throw err;

@@ -81,10 +81,13 @@ let pool = null;
 let liveAccessToken = null;
 let tokenExpiresAt = 0;
 let lastFabricFailureAt = 0;
+let activeFabricCooldownMs = 60000;
+let lastLoggedFailureMsg = '';
 let connectInFlightPromise = null;
 let reconciliationDone = false;
 let schemaEnsured = false;
-const FABRIC_RETRY_COOLDOWN_MS = 15000;
+const FABRIC_RETRY_COOLDOWN_MS = 60000;
+const FABRIC_DISABLED_COOLDOWN_MS = 300000;
 
 const WORKERS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'workers_store.json');
 const AUDIT_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'audit_store.json');
@@ -110,11 +113,50 @@ const loadJsonStore = (filePath, fallbackValue) => {
   return fallbackValue;
 };
 
+const asyncWriteState = new Map();
+
+const saveLargeJsonStoreAsync = (filePath, data) => {
+  let state = asyncWriteState.get(filePath);
+  if (!state) {
+    state = { writing: false, pending: false, latestData: null };
+    asyncWriteState.set(filePath, state);
+  }
+  state.latestData = data;
+  state.pending = true;
+  if (state.writing) return;
+
+  const drain = async () => {
+    state.writing = true;
+    try {
+      while (state.pending) {
+        state.pending = false;
+        const snapshot = state.latestData;
+        const dir = path.dirname(filePath);
+        if (!fs.existsSync(dir)) {
+          await fs.promises.mkdir(dir, { recursive: true });
+        }
+        const tmpPath = `${filePath}.tmp`;
+        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), 'utf8');
+        await fs.promises.rename(tmpPath, filePath);
+      }
+    } catch (e) {
+      console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
+    } finally {
+      state.writing = false;
+    }
+  };
+  void drain();
+};
+
 const saveJsonStore = (filePath, data) => {
   try {
+    if (filePath === WORKERS_STORE_PATH) {
+      saveLargeJsonStoreAsync(filePath, data);
+      return;
+    }
     const dir = path.dirname(filePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify(data), 'utf8');
   } catch (e) {
     console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
   }
@@ -506,17 +548,17 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
 };
 
 const runFabricWriteWithRetry = async (label, writeFn) => {
-  await connectToFabric();
-  if (!pool || !pool.connected) return false;
+  const activePool = await connectToFabricFast(2000);
+  if (!activePool || !activePool.connected) return false;
   try {
-    await writeFn(pool);
+    await writeFn(activePool);
     return true;
   } catch (err) {
     console.error(`[Microsoft Fabric] ${label} error:`, err.message);
     if (String(err.message || '').includes('Invalid column') || String(err.message || '').includes('Invalid object')) {
       try {
-        await ensureFabricSchema(pool, true);
-        await writeFn(pool);
+        await ensureFabricSchema(activePool, true);
+        await writeFn(activePool);
         return true;
       } catch (retryErr) {
         console.error(`[Microsoft Fabric] ${label} retry error:`, retryErr.message);
@@ -538,8 +580,8 @@ const getSqlConfig = (token = null) => {
       encrypt: true,
       trustServerCertificate: false,
       enableArithAbort: true,
-      connectTimeout: 15000,
-      requestTimeout: 30000
+      connectTimeout: 8000,
+      requestTimeout: 20000
     },
     pool: {
       max: 10,
@@ -601,7 +643,7 @@ export const acquireDirectToken = async (tenantId, clientId, clientSecret) => {
         'Content-Length': Buffer.byteLength(postData),
         'User-Agent': 'LloydsWorkerOnboarding/1.0'
       },
-      timeout: 15000
+      timeout: 8000
     };
 
     const req = https.request(options, (res) => {
@@ -626,7 +668,7 @@ export const acquireDirectToken = async (tenantId, clientId, clientSecret) => {
 
     req.on('timeout', () => {
       req.destroy();
-      reject(new Error('Microsoft Entra ID token request timed out after 15s'));
+      reject(new Error('Microsoft Entra ID token request timed out after 8s'));
     });
 
     req.on('error', (err) => {
@@ -636,6 +678,44 @@ export const acquireDirectToken = async (tenantId, clientId, clientSecret) => {
     req.write(postData);
     req.end();
   });
+};
+
+const recordFabricFailure = (err) => {
+  const msg = String(err?.message || err || 'Unable to connect to Microsoft Fabric');
+  const isPersistent =
+    msg.includes('has been disabled') ||
+    msg.includes('password is a required parameter') ||
+    msg.includes('Cannot open server') ||
+    msg.includes('Login failed');
+  lastFabricFailureAt = Date.now();
+  activeFabricCooldownMs = isPersistent ? FABRIC_DISABLED_COOLDOWN_MS : FABRIC_RETRY_COOLDOWN_MS;
+  connectionStatus = {
+    isConnected: false,
+    server: FABRIC_SERVER,
+    database: FABRIC_DATABASE,
+    lastChecked: new Date().toISOString(),
+    error: msg,
+    mode: 'FALLBACK_MODE'
+  };
+  if (lastLoggedFailureMsg !== msg) {
+    lastLoggedFailureMsg = msg;
+    console.warn(`[Microsoft Fabric] Notice: Could not connect to Fabric live database (${msg}). Activating Hybrid Local Fallback mode.`);
+  }
+  return null;
+};
+
+const markFabricConnected = (mode = 'FABRIC_ONLINE') => {
+  lastFabricFailureAt = 0;
+  activeFabricCooldownMs = FABRIC_RETRY_COOLDOWN_MS;
+  lastLoggedFailureMsg = '';
+  connectionStatus = {
+    isConnected: true,
+    server: FABRIC_SERVER,
+    database: FABRIC_DATABASE,
+    lastChecked: new Date().toISOString(),
+    error: null,
+    mode
+  };
 };
 
 /**
@@ -662,24 +742,12 @@ export const connectWithToken = async (token) => {
       reconcileWorkersInFabric(pool).catch(err => console.warn('[Microsoft Fabric] Background reconciliation notice:', err.message));
     }
 
-    connectionStatus = {
-      isConnected: true,
-      server: FABRIC_SERVER,
-      database: FABRIC_DATABASE,
-      lastChecked: new Date().toISOString(),
-      error: null,
-      mode: 'FABRIC_ONLINE_SPN'
-    };
+    markFabricConnected('FABRIC_ONLINE_SPN');
     console.log('[Microsoft Fabric] Connected successfully to live database via Entra ID Token!');
     return pool;
   } catch (err) {
-    console.error('[Microsoft Fabric] Token connection error:', err.message);
-    connectionStatus.error = err.message;
-    connectionStatus.isConnected = false;
-    connectionStatus.lastChecked = new Date().toISOString();
-    connectionStatus.mode = 'FALLBACK_MODE';
     pool = null;
-    return null;
+    return recordFabricFailure(err);
   }
 };
 
@@ -754,7 +822,7 @@ export const connectToFabric = async (force = false) => {
   if (connectInFlightPromise) {
     return await connectInFlightPromise;
   }
-  if (!force && lastFabricFailureAt && Date.now() - lastFabricFailureAt < FABRIC_RETRY_COOLDOWN_MS) {
+  if (!force && lastFabricFailureAt && Date.now() - lastFabricFailureAt < activeFabricCooldownMs) {
     return null;
   }
 
@@ -800,7 +868,10 @@ export const connectToFabric = async (force = false) => {
             process.env.AZURE_CLIENT_ID,
             process.env.AZURE_CLIENT_SECRET
           );
-          const tokenResp = await credential.getToken('https://database.windows.net/.default');
+          const tokenResp = await Promise.race([
+            credential.getToken('https://database.windows.net/.default'),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Service Principal token timed out after 6s')), 6000))
+          ]);
           if (tokenResp && tokenResp.token) {
             liveAccessToken = tokenResp.token;
             tokenExpiresAt = tokenResp.expiresOnTimestamp || (Date.now() + 3600000);
@@ -808,7 +879,7 @@ export const connectToFabric = async (force = false) => {
             return await connectWithToken(tokenResp.token);
           }
         } catch (spErr) {
-          console.warn('[Microsoft Fabric] Service Principal fallback notice:', spErr.message);
+          return recordFabricFailure(spErr);
         }
       }
     }
@@ -844,28 +915,12 @@ export const connectToFabric = async (force = false) => {
         reconcileWorkersInFabric(pool).catch(err => console.warn('[Microsoft Fabric] Background reconciliation notice:', err.message));
       }
 
-      connectionStatus = {
-        isConnected: true,
-        server: FABRIC_SERVER,
-        database: FABRIC_DATABASE,
-        lastChecked: new Date().toISOString(),
-        error: null,
-        mode: 'FABRIC_ONLINE'
-      };
+      markFabricConnected('FABRIC_ONLINE');
       console.log(`[Microsoft Fabric] Connected successfully to ${FABRIC_SERVER} / ${FABRIC_DATABASE}`);
       return pool;
     } catch (err) {
-      lastFabricFailureAt = Date.now();
-      connectionStatus = {
-        isConnected: false,
-        server: FABRIC_SERVER,
-        database: FABRIC_DATABASE,
-        lastChecked: new Date().toISOString(),
-        error: err.message,
-        mode: 'FALLBACK_MODE'
-      };
-      console.warn(`[Microsoft Fabric] Notice: Could not connect to Fabric live database (${err.message}). Activating Hybrid Local Fallback mode.`);
-      return null;
+      pool = null;
+      return recordFabricFailure(err);
     }
   })();
 
@@ -874,6 +929,19 @@ export const connectToFabric = async (force = false) => {
   } finally {
     connectInFlightPromise = null;
   }
+};
+
+const connectToFabricFast = async (timeoutMs = 2000) => {
+  if (pool && pool.connected) {
+    return pool;
+  }
+  if (lastFabricFailureAt && Date.now() - lastFabricFailureAt < activeFabricCooldownMs) {
+    return null;
+  }
+  return Promise.race([
+    connectToFabric(false).catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(pool && pool.connected ? pool : null), timeoutMs))
+  ]);
 };
 
 export const getConnectionStatus = () => connectionStatus;
@@ -1008,12 +1076,9 @@ export const flushPendingSyncToFabric = async () => {
 export const dbGetAllWorkers = async () => {
   if (!pool || !pool.connected) {
     if (Array.isArray(fallbackWorkersCache) && fallbackWorkersCache.length > 0) {
-      await Promise.race([
-        connectToFabric().catch(() => null),
-        new Promise((resolve) => setTimeout(resolve, 4000))
-      ]);
+      await connectToFabricFast(2000);
     } else {
-      await connectToFabric();
+      await connectToFabricFast(4000);
     }
   }
 
@@ -1744,7 +1809,7 @@ export const dbGetAuditLogs = async () => {
  * Fetch all contractors from dbo.ContractorsMaster (or local JSON store)
  */
 export const dbGetAllContractors = async () => {
-  await connectToFabric();
+  await connectToFabricFast(fallbackContractorsCache.length > 0 ? 1500 : 3000);
   if (pool && pool.connected) {
     try {
       const result = await pool.request().query('SELECT * FROM dbo.ContractorsMaster ORDER BY createdAt DESC');
@@ -1788,7 +1853,7 @@ export const dbSaveContractor = async (contractor) => {
     createdAt: contractor.createdAt || now
   };
 
-  await connectToFabric();
+  await connectToFabricFast(2000);
   if (pool && pool.connected) {
     try {
       const request = new sql.Request(pool);
@@ -1874,7 +1939,7 @@ export const dbSaveContractor = async (contractor) => {
  * Permanently remove a contractor from dbo.ContractorsMaster (and local JSON store)
  */
 export const dbDeleteContractor = async (id) => {
-  await connectToFabric();
+  await connectToFabricFast(2000);
   if (pool && pool.connected) {
     try {
       const request = new sql.Request(pool);
@@ -1897,7 +1962,7 @@ export const dbDeleteContractor = async (id) => {
 // ============================================================================
 
 export const dbGetAllLocations = async () => {
-  await connectToFabric();
+  await connectToFabricFast(fallbackLocationsCache.length > 0 ? 1500 : 3000);
   if (pool && pool.connected) {
     try {
       const result = await pool.request().query('SELECT * FROM dbo.LocationsMaster ORDER BY locationCode ASC');
@@ -1927,7 +1992,7 @@ export const dbSaveLocation = async (loc) => {
     createdAt: loc.createdAt || now
   };
 
-  await connectToFabric();
+  await connectToFabricFast(2000);
   if (pool && pool.connected) {
     try {
       const request = new sql.Request(pool);
@@ -1970,7 +2035,7 @@ export const dbSaveLocation = async (loc) => {
 };
 
 export const dbDeleteLocation = async (id) => {
-  await connectToFabric();
+  await connectToFabricFast(2000);
   if (pool && pool.connected) {
     try {
       const request = new sql.Request(pool);
@@ -1990,7 +2055,7 @@ export const dbDeleteLocation = async (id) => {
 // ============================================================================
 
 export const dbGetDropdownMasters = async () => {
-  await connectToFabric();
+  await connectToFabricFast(fallbackDropdownMastersCache ? 1500 : 3000);
   if (pool && pool.connected) {
     try {
       const result = await pool

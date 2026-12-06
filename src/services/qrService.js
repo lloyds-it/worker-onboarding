@@ -45,7 +45,8 @@ const rsEncode = (data, ecLen) => {
   return res.slice(data.length);
 };
 
-// Version table for Error Correction Level M: [totalDataCodewords, ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data, alignments]
+// Version table for Error Correction Level M (ISO/IEC 18004 Versions 1..20):
+// [totalDataCodewords, ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data, alignments]
 const QR_VERSIONS_M = [
   null,
   [16, 10, 1, 16, 0, 0, []],
@@ -57,7 +58,19 @@ const QR_VERSIONS_M = [
   [124, 18, 4, 31, 0, 0, [6, 22, 38]],
   [154, 22, 2, 38, 2, 39, [6, 24, 42]],
   [182, 22, 3, 36, 2, 37, [6, 26, 46]],
-  [216, 26, 4, 43, 1, 44, [6, 28, 50]]
+  [216, 26, 4, 43, 1, 44, [6, 28, 50]],
+  [254, 30, 1, 50, 4, 51, [6, 30, 54]],
+  [290, 22, 6, 36, 2, 37, [6, 32, 58]],
+  [334, 22, 8, 37, 1, 38, [6, 34, 62]],
+  [365, 24, 4, 40, 5, 41, [6, 26, 46, 66]],
+  [415, 24, 5, 41, 5, 42, [6, 26, 48, 70]],
+  [453, 28, 7, 45, 3, 46, [6, 26, 50, 74]],
+  [507, 28, 10, 46, 1, 47, [6, 30, 54, 78]],
+  [563, 26, 9, 43, 4, 44, [6, 30, 56, 82]],
+  [627, 26, 3, 44, 11, 45, [6, 30, 58, 86]],
+  [669, 26, 3, 41, 13, 42, [6, 34, 62, 90]],
+  [714, 26, 17, 42, 0, 0, [6, 28, 50, 72, 94]],
+  [782, 28, 17, 46, 0, 0, [6, 26, 50, 74, 98]]
 ];
 
 const pickVersion = (byteLen) => {
@@ -67,7 +80,7 @@ const pickVersion = (byteLen) => {
     const maxBits = QR_VERSIONS_M[v][0] * 8;
     if (totalBits <= maxBits) return v;
   }
-  return 10;
+  return QR_VERSIONS_M.length - 1;
 };
 
 const encodeBytes = (text) => {
@@ -144,7 +157,19 @@ const VERSION_INFO_BITS = {
   7: 0x07c94,
   8: 0x085bc,
   9: 0x09a99,
-  10: 0x0a4d3
+  10: 0x0a4d3,
+  11: 0x0bbf6,
+  12: 0x0c762,
+  13: 0x0d847,
+  14: 0x0e60d,
+  15: 0x0f928,
+  16: 0x10b78,
+  17: 0x1145d,
+  18: 0x12a17,
+  19: 0x13532,
+  20: 0x149a6,
+  21: 0x15683,
+  22: 0x168c9
 };
 
 const isMaskDark = (mask, r, c) => {
@@ -323,12 +348,74 @@ export const generateQrMatrix = (text) => {
   return bestMat;
 };
 
-export const buildWorkerQrPayload = (worker) => {
+export const buildWorkerQrPayload = (worker, extraMeta = {}) => {
+  const hr = worker?.hr || {};
+  const med = worker?.medical || {};
+  const saf = worker?.safety || {};
+  const cwms = worker?.cwms || {};
+  const it = worker?.it || {};
+  const camp = worker?.camp || {};
+
   const empId = worker?.assignedWorkerId || worker?.id || '';
-  const name = worker?.hr?.fullName || '';
   const ref = worker?.id || '';
-  const portalUrl = `https://taskai.lloyds.in/onboarding/#process/${ref}`;
-  return `${portalUrl}|${empId}|${name}`;
+  const portalUrl = ref ? `https://taskai.lloyds.in/onboarding/#process/${ref}` : '';
+
+  const siteCode = cwms.cwmsSite || hr.cwmsSite || '';
+  const catCode = cwms.categoryCode || hr.categoryCode || '';
+  const catDisplay = extraMeta.categoryLabel
+    ? (catCode && !String(extraMeta.categoryLabel).includes(catCode) ? `${catCode} (${extraMeta.categoryLabel})` : extraMeta.categoryLabel)
+    : catCode;
+  const deptCode = cwms.deptCode || hr.deptCode || '';
+  const divCode = cwms.divisionCode || hr.divisionCode || '';
+  const desigCode = cwms.designationCode || hr.designationCode || '';
+
+  const lines = [
+    empId ? `Emp ID: ${empId}${ref && ref !== empId ? ` (${ref})` : ''}` : null,
+    hr.tokenNumber ? `Token: ${hr.tokenNumber}` : null,
+    hr.fullName ? `Name: ${hr.fullName}` : null,
+    hr.fatherHusbandName ? `S/o: ${hr.fatherHusbandName}` : null,
+    (hr.dob || hr.gender || med.bloodGroup)
+      ? `DOB/Sex/BG: ${[hr.dob, hr.gender, med.bloodGroup].filter(Boolean).join(' | ')}`
+      : null,
+    hr.idProofRef ? `${hr.idProofType || 'Aadhaar'}: ${hr.idProofRef}` : null,
+    (hr.mobileNumber || hr.emergencyMobile)
+      ? `Mobile: ${hr.mobileNumber || '—'}${hr.emergencyMobile ? ` | Emg: ${hr.emergencyMobile}` : ''}`
+      : null,
+    (hr.contractorName || hr.contractorCode)
+      ? `Contractor: ${hr.contractorName || '—'}${hr.contractorCode ? ` (${hr.contractorCode})` : ''}`
+      : null,
+    catDisplay ? `Category: ${catDisplay}` : null,
+    (hr.trade || desigCode)
+      ? `Designation: ${hr.trade || desigCode}${hr.trade && desigCode ? ` (${desigCode})` : ''}`
+      : null,
+    (siteCode || deptCode || divCode)
+      ? `CWMS: ${[siteCode && `Site ${siteCode}`, deptCode && `Dept ${deptCode}`, divCode && `Div ${divCode}`].filter(Boolean).join(' / ')}`
+      : null,
+    (extraMeta.workingLocation || hr.workingLocation)
+      ? `Work Loc: ${extraMeta.workingLocation || hr.workingLocation}`
+      : null,
+    (extraMeta.activity || hr.activity)
+      ? `Activity: ${extraMeta.activity || hr.activity}`
+      : null,
+    (extraMeta.address || hr.address)
+      ? `Address: ${extraMeta.address || hr.address}`
+      : null,
+    (extraMeta.validFrom || extraMeta.validTo)
+      ? `Valid: ${extraMeta.validFrom || '—'} to ${extraMeta.validTo || '—'}`
+      : null,
+    (worker?.status || med.fitnessStatus || saf.briefingDone || it.faceBiometricRegistered || camp.campName)
+      ? `Status: ${[
+          worker?.status,
+          med.fitnessStatus && `Med:${med.fitnessStatus}`,
+          saf.briefingDone ? 'Safety:OK' : null,
+          it.faceBiometricRegistered ? 'Bio:OK' : null,
+          camp.campName ? `Camp:${camp.campName}${camp.bedNumber ? `(${camp.bedNumber})` : ''}` : null
+        ].filter(Boolean).join(' | ')}`
+      : null,
+    portalUrl ? `Link: ${portalUrl}` : null
+  ].filter(Boolean);
+
+  return lines.join('\n');
 };
 
 export const generateQrSvgDataUrl = (text, size = 160) => {

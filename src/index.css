@@ -1764,7 +1764,7 @@ a {
 }
 
 .id-card-back {
-  gap: 11px;
+  gap: 8px;
 }
 
 /* FRONT SIDE STYLING */
@@ -2047,14 +2047,36 @@ a {
   margin-bottom: 2px;
 }
 
+.id-back-qr-footer {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.id-back-qr-box {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.id-back-qr-box svg {
+  width: 130px;
+  height: 130px;
+  display: block;
+}
+
 .id-back-disclaimer {
   font-weight: 800;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   color: #000000;
   text-align: center;
-  margin-top: auto;
-  padding-top: 8px;
-  line-height: 1.32;
+  width: 100%;
+  line-height: 1.28;
   white-space: normal;
   word-break: break-word;
 }
@@ -2167,7 +2189,7 @@ a {
   }
 
   .id-card-back {
-    gap: 2.8mm !important;
+    gap: 2mm !important;
   }
 
   .id-card-title-red {
@@ -2286,11 +2308,28 @@ a {
     word-break: break-word !important;
   }
 
-  .id-back-disclaimer {
+  .id-back-qr-footer {
     margin-top: auto !important;
-    font-size: 7.8pt !important;
+    padding-top: 1.5mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 1.5mm !important;
+  }
+
+  .id-back-qr-box svg {
+    width: 31mm !important;
+    height: 31mm !important;
+  }
+
+  .id-back-disclaimer {
+    margin-top: 0 !important;
+    font-size: 7.4pt !important;
     font-weight: 800 !important;
-    padding-top: 2mm !important;
+    text-align: center !important;
+    width: 100% !important;
+    padding-top: 0 !important;
     white-space: normal !important;
     word-break: break-word !important;
   }
