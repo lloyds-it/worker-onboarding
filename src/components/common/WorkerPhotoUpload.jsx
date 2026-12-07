@@ -631,9 +631,11 @@ export const WorkerPhotoUpload = ({
           <div style={{
             backgroundColor: '#FFFFFF',
             borderRadius: '12px',
-            padding: '1.35rem',
+            padding: '1.15rem',
             maxWidth: '480px',
             width: '100%',
+            maxHeight: '92vh',
+            overflowY: 'auto',
             boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
@@ -819,9 +821,11 @@ export const WorkerPhotoUpload = ({
           <div style={{
             backgroundColor: '#FFFFFF',
             borderRadius: '14px',
-            padding: '1.35rem',
+            padding: '1.15rem',
             maxWidth: '460px',
             width: '100%',
+            maxHeight: '92vh',
+            overflowY: 'auto',
             boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
@@ -853,8 +857,9 @@ export const WorkerPhotoUpload = ({
               onPointerCancel={handleCropPointerUp}
               onWheel={handleCropWheel}
               style={{
-                width: `${CROP_VIEW_W}px`,
-                height: `${CROP_VIEW_H}px`,
+                width: '100%',
+                maxWidth: `${CROP_VIEW_W}px`,
+                aspectRatio: `${CROP_VIEW_W} / ${CROP_VIEW_H}`,
                 margin: '0 auto',
                 position: 'relative',
                 border: '2px solid #0F172A',

@@ -932,7 +932,7 @@ export const ContractorMaster = () => {
                             borderTop: '1px solid var(--border-light)',
                             borderBottom: '2px solid var(--brand-primary)',
                             display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                             gap: '1.25rem'
                           }}>
                             {/* Legal Section */}

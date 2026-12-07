@@ -497,14 +497,14 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>Back to Workspace</span>
           </button>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', flex: '1 1 220px' }}>
             <label htmlFor="worker-picker-idcard" style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)' }}>
               Select Worker:
             </label>
             <SearchableSelect
               id="worker-picker-idcard"
               className="form-select"
-              style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem', width: '260px' }}
+              style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem', width: 'min(100%, 260px)' }}
               value={selectedWorkerId || ''}
               onChange={handleWorkerChange}
               searchPlaceholder="Search worker name or ID..."

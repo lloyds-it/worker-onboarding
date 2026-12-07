@@ -426,7 +426,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           onSubmit={handleStageSearchSubmit}
           style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
         >
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 200px', maxWidth: '100%' }}>
             <Search
               size={15}
               style={{ position: 'absolute', left: '0.7rem', color: 'var(--text-muted)', pointerEvents: 'none' }}
@@ -435,7 +435,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               id="stage-worker-search-input"
               type="text"
               className="form-control"
-              style={{ paddingLeft: '2.1rem', paddingRight: '0.75rem', width: '255px', fontSize: '0.82rem' }}
+              style={{ paddingLeft: '2.1rem', paddingRight: '0.75rem', width: 'min(100%, 255px)', fontSize: '0.82rem' }}
               placeholder="Name, Token, Emp ID, Aadhaar..."
               value={searchInput}
               onChange={(e) => {
@@ -1529,7 +1529,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
 
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
                 gap: '0.65rem',
                 padding: '0.85rem',
                 borderRadius: 'var(--radius-md)',

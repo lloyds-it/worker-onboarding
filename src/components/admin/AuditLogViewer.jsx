@@ -96,7 +96,7 @@ export const AuditLogViewer = () => {
         gap: '1rem',
         flexWrap: 'wrap'
       }}>
-        <div style={{ flex: 1, minWidth: '260px' }}>
+        <div style={{ flex: 1, minWidth: 'min(100%, 260px)' }}>
           <input
             type="text"
             className="form-input"

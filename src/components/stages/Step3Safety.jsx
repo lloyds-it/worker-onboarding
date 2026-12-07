@@ -236,7 +236,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: '0.5rem' }}>
           {ppeItemOptions.map((item) => {
             const isChecked = ppeIssued.includes(item.id);
             return (

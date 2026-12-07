@@ -240,9 +240,9 @@ export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
         {/* Equal Medium Aligned Header Logos */}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: '120px 1fr 120px',
+          gridTemplateColumns: 'minmax(64px, 120px) 1fr minmax(64px, 120px)',
           alignItems: 'center',
-          gap: '10px',
+          gap: '8px',
           borderBottom: '2px solid #0F172A',
           paddingBottom: '0.45rem',
           marginBottom: '0.5rem'

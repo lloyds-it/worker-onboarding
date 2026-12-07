@@ -257,13 +257,13 @@ export const ContractorReviewPage = ({ onBack }) => {
             <h2>Contractor Submitted Candidates</h2>
             <p>Showing {filteredWorkers.length} record(s)</p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', maxWidth: '100%' }}>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 200px' }}>
               <Search size={15} style={{ position: 'absolute', left: '0.7rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
               <input
                 type="text"
                 className="form-control"
-                style={{ paddingLeft: '2.1rem', width: '270px', fontSize: '0.82rem' }}
+                style={{ paddingLeft: '2.1rem', width: 'min(100%, 270px)', fontSize: '0.82rem' }}
                 placeholder="Name, Token No., Emp ID, Aadhaar..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}

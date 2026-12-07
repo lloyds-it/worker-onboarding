@@ -264,7 +264,7 @@ export const DropdownMastersTab = ({ onNotify }) => {
   const stages = [...new Set(MASTER_DEFINITIONS.map(d => d.stage))];
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 300px) 1fr', gap: '1.25rem', alignItems: 'start' }}>
+    <div className="responsive-split-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 300px) 1fr', gap: '1.25rem', alignItems: 'start' }}>
       {/* Left Navigation: Stage Dropdown Categories */}
       <div className="table-card" style={{ padding: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.85rem', paddingBottom: '0.6rem', borderBottom: '1px solid var(--border-light)' }}>

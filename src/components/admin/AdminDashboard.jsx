@@ -583,7 +583,7 @@ export const AdminDashboard = ({
       {/* Interactive Pipeline Funnel + 14-Day Trend Bar Chart */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
         gap: '1.25rem',
         marginBottom: '1.5rem'
       }}>
@@ -715,7 +715,7 @@ export const AdminDashboard = ({
       {/* Stage-Wise Average Submission Time & Date-Wise Registrations */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
         gap: '1.25rem',
         marginBottom: '1.5rem'
       }}>
@@ -840,7 +840,7 @@ export const AdminDashboard = ({
       {/* Dynamic Contractor Leaderboard & Site / Trade Breakdown */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
         gap: '1.25rem',
         marginBottom: '1.75rem'
       }}>
@@ -1004,7 +1004,7 @@ export const AdminDashboard = ({
 
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
         gap: '1.25rem',
         marginBottom: '2rem'
       }}>

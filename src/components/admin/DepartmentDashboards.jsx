@@ -374,7 +374,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
               <h4 style={{ fontWeight: 700, fontSize: '0.95rem' }}>Mandatory PPE Equipment Issuance Ledger</h4>
             </div>
             <div style={{ padding: '1.25rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '1rem' }}>
                 {activePpeItems.map(item => {
                   const issuedCount = workers.filter(w => Array.isArray(w.safety?.ppeIssued) && w.safety.ppeIssued.includes(item.id)).length;
                   return (

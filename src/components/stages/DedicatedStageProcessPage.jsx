@@ -240,7 +240,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
                 style={{
                   fontSize: '0.8rem',
                   padding: '0.35rem 0.65rem',
-                  width: '275px',
+                  width: 'min(100%, 275px)',
                   fontWeight: 600
                 }}
                 searchPlaceholder="Search worker name or ID..."

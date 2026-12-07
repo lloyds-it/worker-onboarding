@@ -304,7 +304,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
                 position: 'absolute',
                 top: 'calc(100% + 8px)',
                 right: 0,
-                width: '260px',
+                width: 'min(260px, calc(100vw - 1.5rem))',
                 backgroundColor: 'var(--bg-surface)',
                 border: '1px solid var(--border-medium)',
                 borderRadius: '12px',
