@@ -8,6 +8,19 @@ import nodemailer from 'nodemailer';
 import fs from 'fs';
 import path from 'path';
 
+const escapeHtml = (val) =>
+  String(val === null || val === undefined ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sanitizeHref = (url) => {
+  const s = String(url || '').trim();
+  return /^https?:\/\//i.test(s) ? escapeHtml(s) : '#';
+};
+
 const EMAIL_LOG_PATH = path.join(process.cwd(), 'server', 'data', 'email_logs.json');
 
 const loadEmailLogs = () => {
@@ -26,7 +39,7 @@ const saveEmailLogs = (logs) => {
   try {
     const dir = path.dirname(EMAIL_LOG_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(EMAIL_LOG_PATH, JSON.stringify(logs.slice(0, 200), null, 2), 'utf8');
+    fs.writeFileSync(EMAIL_LOG_PATH, JSON.stringify(logs.slice(0, 200), null, 2), { encoding: 'utf8', mode: 0o600 });
   } catch (e) {
     console.warn('[Email] Notice writing email_logs.json:', e.message);
   }
@@ -68,7 +81,7 @@ const createTransporter = () => {
       pass: process.env.SMTP_PASS
     },
     tls: {
-      rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false'
+      rejectUnauthorized: process.env.NODE_ENV === 'production' ? true : process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false'
     }
   });
 };
@@ -176,22 +189,22 @@ const buildEmailContent = ({ transitionKey, worker, nextRoles, actor, extraDetai
         <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #94A3B8; font-weight: 700;">
           Lloyds Metals &amp; Energy • Worker Onboarding Portal
         </div>
-        <h2 style="margin: 6px 0 0 0; font-size: 18px; color: #FFFFFF;">${meta.nextLabel}</h2>
+        <h2 style="margin: 6px 0 0 0; font-size: 18px; color: #FFFFFF;">${escapeHtml(meta.nextLabel)}</h2>
       </div>
       <div style="padding: 22px 24px; color: #1E293B; font-size: 14px; line-height: 1.55;">
-        <p style="margin-top: 0;">${meta.actionSummary}</p>
+        <p style="margin-top: 0;">${escapeHtml(meta.actionSummary)}</p>
         <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700; width: 36%;">Employee ID</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0; font-weight: 700; color: #DC2626;">${empId}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Worker Name</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${fullName}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Reference ID</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${refId}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Trade / Skill</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${trade}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Contractor</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${contractor}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Completed Step</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${meta.completedLabel}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Processed By</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${actor?.name || 'System'} (${actor?.email || actor?.role || 'Staff'})</td></tr>
-          ${extraDetails ? `<tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Details</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${extraDetails}</td></tr>` : ''}
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700; width: 36%;">Employee ID</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0; font-weight: 700; color: #DC2626;">${escapeHtml(empId)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Worker Name</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(fullName)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Reference ID</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(refId)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Trade / Skill</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(trade)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Contractor</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(contractor)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Completed Step</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(meta.completedLabel)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Processed By</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(actor?.name || 'System')} (${escapeHtml(actor?.email || actor?.role || 'Staff')})</td></tr>
+          ${extraDetails ? `<tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Details</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(extraDetails)}</td></tr>` : ''}
         </table>
         <div style="margin-top: 20px;">
-          <a href="${portalUrl}" style="display: inline-block; padding: 10px 18px; background: ${accentColor}; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px;">
+          <a href="${sanitizeHref(portalUrl)}" style="display: inline-block; padding: 10px 18px; background: ${accentColor}; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px;">
             Open Worker Onboarding Portal →
           </a>
         </div>
@@ -346,25 +359,25 @@ export const sendAccountCreatedEmail = async ({ user, rawPassword, portalUrl, re
         <h2 style="margin: 6px 0 0 0; font-size: 18px; color: #FFFFFF;">Welcome! Your Staff Account Is Ready</h2>
       </div>
       <div style="padding: 22px 24px; color: #1E293B; font-size: 14px; line-height: 1.55;">
-        <p style="margin-top: 0;">Hello <strong>${user?.name || 'Team Member'}</strong>,</p>
-        <p>Your portal account has been authorized by <strong>${createdBy || 'Administrator'}</strong>. Below are your login credentials and password reset link:</p>
+        <p style="margin-top: 0;">Hello <strong>${escapeHtml(user?.name || 'Team Member')}</strong>,</p>
+        <p>Your portal account has been authorized by <strong>${escapeHtml(createdBy || 'Administrator')}</strong>. Below are your login credentials and password reset link:</p>
         <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700; width: 38%;">Portal URL</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;"><a href="${cleanPortal}" style="color: #2563EB; font-weight: 600;">${cleanPortal}</a></td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Username (Work Email)</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0; font-weight: 700;">${user?.email}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Short Username</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${usernameAlias}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Password</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0; font-family: monospace; font-weight: 700; color: #DC2626;">${rawPassword}</td></tr>
-          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Role / Department</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${user?.department || user?.role} (${user?.role})</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700; width: 38%;">Portal URL</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;"><a href="${sanitizeHref(cleanPortal)}" style="color: #2563EB; font-weight: 600;">${escapeHtml(cleanPortal)}</a></td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Username (Work Email)</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0; font-weight: 700;">${escapeHtml(user?.email)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Short Username</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(usernameAlias)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Password</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0; font-family: monospace; font-weight: 700; color: #DC2626;">${escapeHtml(rawPassword)}</td></tr>
+          <tr><td style="padding: 8px 10px; border: 1px solid #E2E8F0; background: #F8FAFC; font-weight: 700;">Role / Department</td><td style="padding: 8px 10px; border: 1px solid #E2E8F0;">${escapeHtml(user?.department || user?.role)} (${escapeHtml(user?.role)})</td></tr>
         </table>
         <div style="margin-top: 20px; display: flex; gap: 10px; flex-wrap: wrap;">
-          <a href="${cleanPortal}" style="display: inline-block; padding: 10px 18px; background: #E82329; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px; margin-right: 8px;">
+          <a href="${sanitizeHref(cleanPortal)}" style="display: inline-block; padding: 10px 18px; background: #E82329; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px; margin-right: 8px;">
             Open Onboarding Portal →
           </a>
-          <a href="${resetUrl}" style="display: inline-block; padding: 10px 18px; background: #0F172A; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px;">
+          <a href="${sanitizeHref(resetUrl)}" style="display: inline-block; padding: 10px 18px; background: #0F172A; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px;">
             Reset / Change Password →
           </a>
         </div>
         <p style="margin-top: 16px; font-size: 12px; color: #64748B;">
-          Password Reset Link (valid 24 hours): <a href="${resetUrl}" style="color: #2563EB; word-break: break-all;">${resetUrl}</a>
+          Password Reset Link (valid 24 hours): <a href="${sanitizeHref(resetUrl)}" style="color: #2563EB; word-break: break-all;">${escapeHtml(resetUrl)}</a>
         </p>
       </div>
     </div>
@@ -415,16 +428,16 @@ export const sendPasswordResetEmail = async ({ user, portalUrl, resetUrl, reques
         <h2 style="margin: 6px 0 0 0; font-size: 18px; color: #FFFFFF;">Password Reset Request</h2>
       </div>
       <div style="padding: 22px 24px; color: #1E293B; font-size: 14px; line-height: 1.55;">
-        <p style="margin-top: 0;">Hello <strong>${user?.name || 'Team Member'}</strong>,</p>
-        <p>${requestedBy ? `An administrator (<strong>${requestedBy}</strong>) generated a password reset link for your account.` : 'Use the secure link below to reset your portal password.'}</p>
-        <p style="font-size: 13px; color: #475569;"><strong>Username:</strong> ${user?.email}<br/><strong>Portal URL:</strong> <a href="${cleanPortal}" style="color: #2563EB;">${cleanPortal}</a></p>
+        <p style="margin-top: 0;">Hello <strong>${escapeHtml(user?.name || 'Team Member')}</strong>,</p>
+        <p>${requestedBy ? `An administrator (<strong>${escapeHtml(requestedBy)}</strong>) generated a password reset link for your account.` : 'Use the secure link below to reset your portal password.'}</p>
+        <p style="font-size: 13px; color: #475569;"><strong>Username:</strong> ${escapeHtml(user?.email)}<br/><strong>Portal URL:</strong> <a href="${sanitizeHref(cleanPortal)}" style="color: #2563EB;">${escapeHtml(cleanPortal)}</a></p>
         <div style="margin: 20px 0;">
-          <a href="${resetUrl}" style="display: inline-block; padding: 11px 20px; background: #E82329; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px;">
+          <a href="${sanitizeHref(resetUrl)}" style="display: inline-block; padding: 11px 20px; background: #E82329; color: #FFFFFF; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px;">
             Reset Your Password →
           </a>
         </div>
         <p style="font-size: 12px; color: #64748B;">
-          This link expires in <strong>1 hour</strong>. Direct URL: <a href="${resetUrl}" style="color: #2563EB; word-break: break-all;">${resetUrl}</a>
+          This link expires in <strong>1 hour</strong>. Direct URL: <a href="${sanitizeHref(resetUrl)}" style="color: #2563EB; word-break: break-all;">${escapeHtml(resetUrl)}</a>
         </p>
       </div>
     </div>

@@ -116,7 +116,7 @@ export const UserManagement = () => {
       department: formData.department || tpl.department,
       locationCode: formData.locationCode || 'ALL',
       receiveEmails: formData.receiveEmails !== false,
-      password: formData.password || userMasterConfig?.defaultPassword || 'Lloyds@2026#'
+      password: formData.password || userMasterConfig?.defaultPassword || ''
     });
 
     if (created) {
@@ -651,7 +651,7 @@ export const UserManagement = () => {
                       id="staff-password"
                       type={showPassword ? 'text' : 'password'}
                       className="form-input"
-                      placeholder={`Leave blank for default (${userMasterConfig?.defaultPassword || 'Lloyds@2026#'})`}
+                      placeholder={userMasterConfig?.defaultPassword ? `Leave blank for default (${userMasterConfig.defaultPassword})` : 'Leave blank to use server default password'}
                       value={formData.password}
                       onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                       style={{ paddingRight: '2.5rem' }}

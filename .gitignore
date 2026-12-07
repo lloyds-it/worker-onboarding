@@ -24,6 +24,9 @@ dist-ssr/
 .env.development.local
 .env.test.local
 .env.production.local
+server/data/*.json
+server/data/.jwt_secret
+server/data/.store_key
 
 # Editor directories and files
 .vscode/*

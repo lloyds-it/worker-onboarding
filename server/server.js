@@ -67,19 +67,49 @@ import { pushWorkerToCwms } from './cwmsService.js';
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
-const JWT_SECRET = process.env.JWT_SECRET || 'lloyds-enterprise-workforce-jwt-sec-2026';
+
+const resolveJwtSecret = () => {
+  const fromEnv = (process.env.JWT_SECRET || '').trim();
+  if (fromEnv && fromEnv.length >= 32) return fromEnv;
+  if (process.env.NODE_ENV === 'production' && !fromEnv) {
+    throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
+  }
+  if (fromEnv) return fromEnv;
+  const secretPath = path.join(process.cwd(), 'server', 'data', '.jwt_secret');
+  try {
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const dir = path.dirname(secretPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const generated = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(secretPath, generated, { mode: 0o600 });
+    return generated;
+  } catch (e) {
+    return crypto.randomBytes(48).toString('hex');
+  }
+};
+const JWT_SECRET = resolveJwtSecret();
 
 // 1. Enterprise Security Headers (Helmet)
+const isProdEnv = process.env.NODE_ENV === 'production';
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
       imgSrc: ["'self'", "data:", "blob:", "https:"],
-      connectSrc: ["'self'", "https:", "http:"],
+      connectSrc: isProdEnv
+        ? ["'self'", process.env.APP_URL].filter(Boolean)
+        : ["'self'", "http://localhost:5173", "http://127.0.0.1:5173", "ws://localhost:5173"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'none'"],
       upgradeInsecureRequests: null
     }
   },
@@ -92,14 +122,19 @@ const allowedOrigins = [
   'https://taskai.lloyds.in',
   'http://localhost:5000',
   'http://127.0.0.1:5000',
+  'http://localhost:5050',
+  'http://127.0.0.1:5050',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   process.env.APP_URL
 ].filter(Boolean);
 
+const isLocalDevOrigin = (origin) =>
+  !isProdEnv && /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01]|52)\.\d+\.\d+|192\.168\.\d+\.\d+)(:\d+)?$/i.test(String(origin || ''));
+
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin) || process.env.NODE_ENV !== 'production') {
+    if (!origin || allowedOrigins.includes(origin) || isLocalDevOrigin(origin)) {
       return callback(null, true);
     }
     return callback(new Error('Blocked by CORS policy.'));
@@ -108,6 +143,46 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true
 }));
+
+// Bounded sliding-window rate limiter (prevents brute force, email flooding & DoS)
+const createRateLimiter = ({ windowMs = 15 * 60 * 1000, max = 60, message = 'Too many requests. Please slow down and try again shortly.' }) => {
+  const buckets = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = req.ip || '127.0.0.1';
+    if (buckets.size > 5000) {
+      for (const [k, v] of buckets.entries()) {
+        if (now - v.start >= windowMs) buckets.delete(k);
+      }
+    }
+    const entry = buckets.get(key);
+    if (!entry || now - entry.start >= windowMs) {
+      buckets.set(key, { count: 1, start: now });
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      return res.status(429).json({ success: false, error: message });
+    }
+    next();
+  };
+};
+
+const resetRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  message: 'Too many password reset requests. Please wait 15 minutes before trying again.'
+});
+const workersReadLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 120,
+  message: 'Worker roster refresh rate limit exceeded. Please wait a moment.'
+});
+const adminHeavyLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 30,
+  message: 'Too many heavy sync requests. Please wait before retrying.'
+});
 
 app.use(express.json({ limit: '10mb' }));
 
@@ -250,7 +325,7 @@ const loadUserStore = () => {
 const saveUserStore = (store) => {
   try {
     ensureDataDir();
-    fs.writeFileSync(USERS_STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    fs.writeFileSync(USERS_STORE_PATH, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
     userStoreCache = store;
     try {
       userStoreMtimeMs = fs.statSync(USERS_STORE_PATH).mtimeMs;
@@ -518,7 +593,30 @@ export const authenticateToken = (req, res, next) => {
         error: 'Invalid or expired session token. Please log in again.'
       });
     }
-    req.user = decodedUser;
+    syncAccountsWithStore();
+    const matchedAcc = SYSTEM_ACCOUNTS.find(
+      acc => acc.id === decodedUser.id || (decodedUser.email && acc.email.toLowerCase() === String(decodedUser.email).toLowerCase())
+    );
+    if (matchedAcc) {
+      if (matchedAcc.status === 'INACTIVE') {
+        return res.status(401).json({
+          success: false,
+          error: 'Session revoked: this user account has been deactivated.'
+        });
+      }
+      req.user = {
+        ...decodedUser,
+        role: matchedAcc.role,
+        locationCode: matchedAcc.locationCode || 'ALL'
+      };
+    } else if (decodedUser.authMethod !== 'SSO') {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid session: user account no longer exists.'
+      });
+    } else {
+      req.user = decodedUser;
+    }
     next();
   });
 };
@@ -585,8 +683,13 @@ const dispatchStageNotification = async (payload, fastWaitMs = 800) => {
 // Secure Multi-Department Authentication Endpoint (Validates credentials server-side)
 app.post('/api/auth/login', async (req, res) => {
   syncAccountsWithStore();
-  const ip = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
+  const ip = req.ip || '127.0.0.1';
   const now = Date.now();
+  if (loginAttempts.size > 5000) {
+    for (const [k, v] of loginAttempts.entries()) {
+      if (now - v.lastAttempt >= 15 * 60 * 1000) loginAttempts.delete(k);
+    }
+  }
 
   const attempt = loginAttempts.get(ip) || { count: 0, lastAttempt: now };
   if (attempt.count >= 10 && now - attempt.lastAttempt < 15 * 60 * 1000) {
@@ -693,10 +796,10 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
   syncAccountsWithStore();
   const { username, currentPassword, newPassword, isAdminReset, targetUserId } = req.body || {};
 
-  if (!newPassword || newPassword.trim().length < 6) {
+  if (!newPassword || String(newPassword).trim().length < 8) {
     return res.status(400).json({
       success: false,
-      error: 'New password must be at least 6 characters long.'
+      error: 'New password must be at least 8 characters long.'
     });
   }
 
@@ -867,10 +970,11 @@ app.post('/api/auth/users/:id/signature', authenticateToken, (req, res) => {
   });
 });
 
-// Get User Directory with Signatures & Status (Authenticated)
-app.get('/api/auth/users', authenticateToken, (req, res) => {
+// Get User Directory with Signatures & Status (Restricted to internal staff; full directory/config strictly ADMIN)
+app.get('/api/auth/users', authenticateToken, requireRole(['ADMIN', 'HR', 'LEADERSHIP', 'MEDICAL', 'SAFETY', 'CWMS', 'IT', 'CAMP']), (req, res) => {
   syncAccountsWithStore();
-  const safeUsers = SYSTEM_ACCOUNTS.map(acc => ({
+  const isAdmin = req.user.role === 'ADMIN';
+  const safeUsers = SYSTEM_ACCOUNTS.map(acc => isAdmin ? ({
     id: acc.id,
     name: acc.name,
     email: acc.email,
@@ -882,12 +986,23 @@ app.get('/api/auth/users', authenticateToken, (req, res) => {
     receiveEmails: acc.receiveEmails !== false,
     signature: acc.signature || null,
     status: acc.status || 'ACTIVE'
+  }) : ({
+    id: acc.id,
+    name: acc.name,
+    role: acc.role,
+    designation: acc.designation,
+    department: acc.department,
+    signature: acc.signature || null,
+    status: acc.status || 'ACTIVE'
   }));
+  if (!isAdmin) {
+    return res.json({ success: true, users: safeUsers });
+  }
   return res.json({ success: true, users: safeUsers, config: getUserMasterConfig() });
 });
 
-// Get & Update User Master Configuration
-app.get('/api/auth/user-config', authenticateToken, (req, res) => {
+// Get & Update User Master Configuration (Strictly ADMIN)
+app.get('/api/auth/user-config', authenticateToken, requireRole(['ADMIN']), (req, res) => {
   return res.json({ success: true, config: getUserMasterConfig() });
 });
 
@@ -1114,7 +1229,7 @@ app.post('/api/auth/users/:id/send-reset-link', authenticateToken, async (req, r
 });
 
 // Public Request Password Reset Link (Forgot Password on Login Page)
-app.post('/api/auth/request-password-reset', async (req, res) => {
+app.post('/api/auth/request-password-reset', resetRateLimiter, async (req, res) => {
   syncAccountsWithStore();
   const { identifier, email, username } = req.body || {};
   const cleanInput = String(identifier || email || username || '').trim().toLowerCase();
@@ -1163,11 +1278,11 @@ app.get('/api/auth/reset-token/:token', (req, res) => {
 });
 
 // Complete Password Reset Using Email Token
-app.post('/api/auth/reset-password-with-token', (req, res) => {
+app.post('/api/auth/reset-password-with-token', resetRateLimiter, (req, res) => {
   syncAccountsWithStore();
   const { token, newPassword } = req.body || {};
-  if (!newPassword || String(newPassword).trim().length < 6) {
-    return res.status(400).json({ success: false, error: 'New password must be at least 6 characters long.' });
+  if (!newPassword || String(newPassword).trim().length < 8) {
+    return res.status(400).json({ success: false, error: 'New password must be at least 8 characters long.' });
   }
 
   const found = findValidResetToken(token);
@@ -1302,27 +1417,66 @@ app.post('/api/auth/users/:id/receive-emails', authenticateToken, (req, res) => 
   return res.json({ success: true, receiveEmails: nextVal });
 });
 
-// Enterprise SSO Authentication Endpoint (Exclusive to Google Workspace @lloyds.in)
-app.post('/api/auth/sso', (req, res) => {
-  const { provider, email, token, tenantId } = req.body || {};
-  const cleanEmail = (email || '').trim().toLowerCase();
-
-  if (!cleanEmail) {
-    return res.status(400).json({ success: false, error: 'Email claim is required from Identity Provider.' });
-  }
-
-  // Strict domain validation: Only official @lloyds.in Google Workspace allowed
-  if (!cleanEmail.endsWith('@lloyds.in')) {
+// Enterprise SSO Authentication Endpoint (Cryptographically verified Google OIDC ID Token required)
+app.post('/api/auth/sso', resetRateLimiter, async (req, res) => {
+  if (process.env.ENABLE_GOOGLE_SSO !== 'true' || !process.env.GOOGLE_CLIENT_ID) {
     return res.status(403).json({
       success: false,
-      error: `Access restricted: Single Sign-On is exclusively permitted for @lloyds.in Google Workspace accounts (received: ${cleanEmail}).`
+      error: 'Enterprise Single Sign-On is disabled or not configured by the site administrator.'
     });
   }
 
-  // Check against known system accounts first (by email or aliases)
+  const { email, token } = req.body || {};
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const idToken = String(token || '').trim();
+
+  if (!idToken || idToken.startsWith('token_')) {
+    return res.status(401).json({
+      success: false,
+      error: 'A valid cryptographic Identity Provider ID token is required.'
+    });
+  }
+
+  // Verify Google OIDC ID Token signature & claims against Google tokeninfo endpoint
+  let verifiedClaims = null;
+  try {
+    const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    const info = await verifyRes.json().catch(() => ({}));
+    if (
+      !verifyRes.ok ||
+      info.aud !== process.env.GOOGLE_CLIENT_ID ||
+      String(info.email_verified) !== 'true' ||
+      !info.email ||
+      info.hd !== 'lloyds.in'
+    ) {
+      return res.status(401).json({
+        success: false,
+        error: 'OIDC ID token verification failed or email is outside verified @lloyds.in domain.'
+      });
+    }
+    if (cleanEmail && String(info.email).toLowerCase() !== cleanEmail) {
+      return res.status(401).json({
+        success: false,
+        error: 'Email claim mismatch against verified Identity Provider token.'
+      });
+    }
+    verifiedClaims = info;
+  } catch (verifyErr) {
+    return res.status(502).json({
+      success: false,
+      error: 'Unable to reach Identity Provider to verify SSO token.'
+    });
+  }
+
+  const verifiedEmail = String(verifiedClaims.email).toLowerCase();
+  syncAccountsWithStore();
+
+  // Check against provisioned system accounts (never grant ADMIN via email substring)
   const matched = SYSTEM_ACCOUNTS.find(acc =>
-    acc.email.toLowerCase() === cleanEmail ||
-    acc.aliases.map(a => a.toLowerCase()).includes(cleanEmail)
+    acc.email.toLowerCase() === verifiedEmail ||
+    acc.aliases.map(a => a.toLowerCase()).includes(verifiedEmail)
   );
 
   if (matched) {
@@ -1337,7 +1491,7 @@ app.post('/api/auth/sso', (req, res) => {
       {
         id: matched.id,
         name: matched.name,
-        email: cleanEmail,
+        email: verifiedEmail,
         role: matched.role,
         designation: matched.designation,
         department: matched.department,
@@ -1356,7 +1510,7 @@ app.post('/api/auth/sso', (req, res) => {
       user: {
         id: matched.id,
         name: matched.name,
-        email: cleanEmail,
+        email: verifiedEmail,
         role: matched.role,
         designation: matched.designation,
         department: matched.department,
@@ -1368,22 +1522,21 @@ app.post('/api/auth/sso', (req, res) => {
     });
   }
 
-  // JIT Provisioning for verified @lloyds.in corporate staff
-  const namePart = cleanEmail.split('@')[0].replace(/[._]/g, ' ');
-  const formattedName = namePart.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  if (process.env.SSO_ALLOW_JIT !== 'true') {
+    return res.status(403).json({
+      success: false,
+      error: 'Your @lloyds.in account has not been provisioned by an Administrator yet.'
+    });
+  }
 
-  const role = cleanEmail.includes('admin') ? 'ADMIN' :
-    cleanEmail.includes('medical') ? 'MEDICAL' :
-      cleanEmail.includes('safe') ? 'SAFETY' :
-        cleanEmail.includes('cwms') ? 'CWMS' :
-          cleanEmail.includes('it') ? 'IT' :
-            cleanEmail.includes('camp') ? 'CAMP' : 'HR';
-
+  // Least-privilege JIT provisioning (HR intake role only; never ADMIN)
+  const namePart = verifiedEmail.split('@')[0].replace(/[._]/g, ' ');
+  const formattedName = verifiedClaims.name || namePart.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   const jitUser = {
     id: `USR-SSO-${Date.now().toString().slice(-4)}`,
     name: formattedName,
-    email: cleanEmail,
-    role: role,
+    email: verifiedEmail,
+    role: 'HR',
     designation: 'Enterprise Staff (Google SSO Verified)',
     department: 'Corporate Operations',
     authMethod: 'SSO',
@@ -1443,8 +1596,8 @@ app.post('/api/notifications/test-email', authenticateToken, requireRole(['ADMIN
   }
 });
 
-// Fabric Live Status & Realtime Diagnostic Ping (Guarded to authenticated staff)
-app.get('/api/fabric-status', authenticateToken, async (req, res) => {
+// Fabric Live Status & Realtime Diagnostic Ping (Restricted to ADMIN)
+app.get('/api/fabric-status', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
   try {
     const testResult = await testFabricConnection();
     res.json(testResult);
@@ -1474,19 +1627,52 @@ app.get('/api/fabric/auth/status', authenticateToken, requireRole(['ADMIN']), (r
 // WORKFORCE ONBOARDING WORKFLOW ENDPOINTS (AUTHENTICATED & RBAC ENFORCED)
 // ============================================================================
 
-// GET all workers (Authenticated)
-app.get('/api/workers', authenticateToken, async (req, res) => {
+const sanitizeWorkerForRole = (worker, role) => {
+  if (!worker || typeof worker !== 'object') return worker;
+  if (role === 'ADMIN' || role === 'LEADERSHIP' || role === 'HR' || role === 'MEDICAL') {
+    return worker;
+  }
+  // Redact clinical measurements/remarks/history for non-medical operational & contractor roles
+  const sanitizedMedical = worker.medical ? {
+    bloodGroup: worker.medical.bloodGroup || '',
+    fitnessStatus: worker.medical.fitnessStatus || '',
+    examinedAt: worker.medical.examinedAt || null
+  } : null;
+  if (role === 'CONTRACTOR') {
+    return {
+      ...worker,
+      medical: sanitizedMedical
+    };
+  }
+  return {
+    ...worker,
+    medical: sanitizedMedical
+  };
+};
+
+// GET all workers (Authenticated + Role-Scoped Tenant/PHI Protection)
+app.get('/api/workers', authenticateToken, workersReadLimiter, async (req, res) => {
   try {
-    const workers = await dbGetAllWorkers();
-    res.json({ success: true, count: workers.length, data: workers });
+    const allWorkers = await dbGetAllWorkers();
+    let visibleWorkers = allWorkers;
+    if (req.user.role === 'CONTRACTOR') {
+      const userEmail = String(req.user.email || '').toLowerCase();
+      visibleWorkers = allWorkers.filter(w => {
+        const subEmail = String(w?.hr?.submittedByEmail || '').toLowerCase();
+        if (subEmail) return subEmail === userEmail;
+        return w?.hr?.submittedByRole === 'CONTRACTOR';
+      });
+    }
+    const scoped = visibleWorkers.map(w => sanitizeWorkerForRole(w, req.user.role));
+    res.json({ success: true, count: scoped.length, data: scoped });
   } catch (err) {
     console.error('[API /api/workers] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to retrieve worker roster from database.' });
   }
 });
 
-// POST Reconcile & Repair Missing / Out-of-Sync Worker Stage Records in Database
-app.post('/api/workers/reconcile', authenticateToken, async (req, res) => {
+// POST Reconcile & Repair Missing / Out-of-Sync Worker Stage Records in Database (Restricted to ADMIN)
+app.post('/api/workers/reconcile', authenticateToken, requireRole(['ADMIN']), adminHeavyLimiter, async (req, res) => {
   try {
     const pendingFlushed = await flushPendingSyncToFabric();
     const report = await reconcileWorkersInFabric();
@@ -1839,7 +2025,7 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
 });
 
 // POST Push Worker Employee Master to CWMS (Strictly Restricted to IT Login)
-app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), async (req, res) => {
+app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), adminHeavyLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const workers = await dbGetAllWorkers();
@@ -1996,13 +2182,21 @@ app.get('/api/audit-logs', authenticateToken, requireRole(['ADMIN', 'LEADERSHIP'
   }
 });
 
-// POST Audit Trail Event (Authenticated)
+// POST Audit Trail Event (Authenticated - strictly whitelisted schema)
 app.post('/api/audit-logs', authenticateToken, async (req, res) => {
   try {
-    const entry = req.body;
-    entry.ipAddress = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
-    entry.userId = req.user.id;
-    entry.userEmail = req.user.email;
+    const raw = req.body && typeof req.body === 'object' ? req.body : {};
+    const clip = (val, n) => String(val === null || val === undefined ? '' : val).slice(0, n);
+    const entry = {
+      role: req.user.role,
+      action: clip(raw.action || 'USER_ACTION', 80),
+      workerId: clip(raw.workerId || 'N/A', 50),
+      workerName: clip(raw.workerName || '', 200),
+      details: clip(raw.details || '', 1000),
+      ipAddress: req.ip || '127.0.0.1',
+      userId: req.user.id,
+      userEmail: req.user.email
+    };
     const logged = await dbLogAudit(entry);
     res.status(201).json({ success: true, data: logged });
   } catch (err) {

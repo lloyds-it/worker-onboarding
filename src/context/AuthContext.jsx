@@ -27,7 +27,7 @@ const SSO_SETTINGS_KEY = 'lloyd_sso_settings_v1';
 const USER_MASTER_CONFIG_KEY = 'lloyd_user_master_config_v1';
 
 export const DEFAULT_USER_MASTER_CONFIG = {
-  defaultPassword: 'Lloyds@2026#',
+  defaultPassword: '',
   enforceDepartmentIsolation: true,
   allowSelfSignatureUpload: true,
   roles: {
@@ -145,7 +145,6 @@ export const HARDCODED_ADMIN = {
   email: 'hmk@lloyds.in',
   alias: 'admin',
   aliases: ['admin', 'hmk@lloyds.in', 'hmk', 'kolli', 'kolli.hemanth', 'admin@lloyds.in'],
-  password: 'Lloyds@2026#',
   role: ROLES.ADMIN,
   department: 'Site Administration & Master Control',
   status: 'ACTIVE',
@@ -159,7 +158,6 @@ export const HARDCODED_LEADERSHIP = {
   email: 'leadership@lloyds.in',
   alias: 'leadership',
   aliases: ['leadership', 'president', 'director', 'leadership@lloyds.in', 'president@lloyds.in', 'director@lloyds.in'],
-  password: 'Lloyds@2026#',
   role: ROLES.LEADERSHIP,
   department: 'Leadership',
   status: 'ACTIVE',
@@ -174,7 +172,6 @@ export const HARDCODED_CONTRACTOR = {
   email: 'contractor@lloyds.in',
   alias: 'contractor',
   aliases: ['contractor', 'contractor@lloyds.in', 'agency', 'vendor'],
-  password: 'Lloyds@2026#',
   role: ROLES.CONTRACTOR,
   department: 'Contractor Agency Intake',
   status: 'ACTIVE',
@@ -189,7 +186,6 @@ export const HARDCODED_CWMS = {
   email: 'cwms@lloyds.in',
   alias: 'cwms',
   aliases: ['cwms', 'cwms@lloyds.in', 'cwms.data'],
-  password: 'Lloyds@2026#',
   role: ROLES.CWMS,
   department: 'CWMS Data Operations',
   status: 'ACTIVE',
@@ -328,7 +324,8 @@ export const AuthProvider = ({ children }) => {
             ssoTenant: parsed.ssoTenant || null
           };
         }
-        return HARDCODED_ADMIN;
+        localStorage.removeItem(AUTH_SESSION_KEY);
+        return null;
       }
       return null;
     } catch {
@@ -379,96 +376,50 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Login with remote gateway verification and local fallback
+  // Login strictly via server-side bcrypt + JWT authentication (no client-side password bypass)
   const login = async (roleOrEmail, password) => {
     const input = (roleOrEmail || '').toString().trim();
-    
-    // 1. Attempt backend API authentication first
+    if (!input || !password) {
+      return { success: false, error: 'Username/email and password are required.' };
+    }
+
     try {
       const apiRes = await apiLogin(input, password);
-      if (apiRes && apiRes.success && apiRes.user) {
-        setCurrentRole(apiRes.user.role || ROLES.ADMIN);
+      if (apiRes && apiRes.success && apiRes.user && apiRes.token) {
+        setCurrentRole(apiRes.user.role || ROLES.HR);
         setCurrentUser(apiRes.user);
         setIsAuthenticated(true);
         localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
-          role: apiRes.user.role || ROLES.ADMIN,
+          role: apiRes.user.role || ROLES.HR,
           email: apiRes.user.email,
           token: apiRes.token
         }));
 
         logAuditEvent({
-          role: apiRes.user.role || ROLES.ADMIN,
+          role: apiRes.user.role || ROLES.HR,
           action: 'USER_LOGIN',
           workerId: 'N/A',
           workerName: apiRes.user.name,
           details: `${apiRes.user.name} (${apiRes.user.designation || ROLE_LABELS[apiRes.user.role]}) authenticated into system.`
         });
         return { success: true, user: apiRes.user };
-      } else if (apiRes && apiRes.error) {
-        return { success: false, error: apiRes.error };
       }
+      return {
+        success: false,
+        error: apiRes?.error || 'Authentication failed. Please check your credentials and retry.'
+      };
     } catch (apiErr) {
-      console.warn('[Auth] Remote gateway authentication error, evaluating fallback:', apiErr);
+      return {
+        success: false,
+        error: 'Unable to reach authentication server. Please verify backend connectivity.'
+      };
     }
-
-    // 2. Resilient local fallback if backend connection drops
-    const lowerInput = input.toLowerCase();
-    const candidate = (users || []).find(u => 
-      u.email.toLowerCase() === lowerInput ||
-      u.role.toLowerCase() === lowerInput ||
-      (u.alias && u.alias.toLowerCase() === lowerInput) ||
-      (Array.isArray(u.aliases) && u.aliases.map(a => a.toLowerCase()).includes(lowerInput)) ||
-      (lowerInput === 'admin' && u.role === ROLES.ADMIN)
-    ) || INITIAL_SYSTEM_USERS.find(u => 
-      u.email.toLowerCase() === lowerInput ||
-      u.role.toLowerCase() === lowerInput ||
-      (u.alias && u.alias.toLowerCase() === lowerInput) ||
-      (Array.isArray(u.aliases) && u.aliases.map(a => a.toLowerCase()).includes(lowerInput)) ||
-      (lowerInput === 'admin' && u.role === ROLES.ADMIN)
-    );
-
-    if (candidate) {
-      if (candidate.status === 'INACTIVE') {
-        return {
-          success: false,
-          error: 'This account has been deactivated. Please contact the Chief Administrator.'
-        };
-      }
-
-      if (ssoSettings?.enabled && ssoSettings?.enforceSSO && candidate.role !== ROLES.ADMIN && (candidate.email.endsWith('@lloydsprojects.in') || candidate.email.endsWith('@lloyds.in'))) {
-        return { 
-          success: false, 
-          error: 'Corporate Security Enforcement: Single Sign-On (SSO) is mandatory for corporate accounts. Please click "Sign in with SSO" below.' 
-        };
-      }
-
-      if (candidate.password && password && password !== candidate.password) {
-        return { success: false, error: 'Invalid password. Please check your credentials.' };
-      }
-
-      setCurrentRole(candidate.role);
-      setCurrentUser(candidate);
-      setIsAuthenticated(true);
-      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ role: candidate.role, email: candidate.email, authMethod: 'PASSWORD' }));
-
-      logAuditEvent({
-        role: candidate.role,
-        action: 'USER_LOGIN',
-        workerId: 'N/A',
-        workerName: candidate.name,
-        details: `${candidate.name} (${candidate.designation}) authenticated.`
-      });
-      return { success: true, user: candidate };
-    }
-
-    return { success: false, error: 'Invalid credentials. Please check your username and password.' };
   };
 
-  // Single Sign-On (SSO) Enterprise Federation Authentication (Google Workspace @lloyds.in)
-  const loginWithSSO = async ({ provider = 'GOOGLE', email, name, role, designation, department, tenantId = 'lloyds.in' }) => {
+  // Single Sign-On (SSO) Enterprise Federation Authentication (Requires backend OIDC ID Token verification)
+  const loginWithSSO = async ({ provider = 'GOOGLE', email, token, tenantId = 'lloyds.in' }) => {
     const cleanEmail = (email || '').trim().toLowerCase();
-    
-    // Strict Domain Validation: Only @lloyds.in permitted
+
     if (!cleanEmail.endsWith('@lloyds.in')) {
       return {
         success: false,
@@ -476,21 +427,20 @@ export const AuthProvider = ({ children }) => {
       };
     }
 
-    // 1. Attempt API verification first
     try {
-      const apiRes = await apiSSOLogin('GOOGLE', cleanEmail, `token_${Date.now()}`, tenantId);
-      if (apiRes && apiRes.success && apiRes.user) {
+      const apiRes = await apiSSOLogin(provider, cleanEmail, token || '', tenantId);
+      if (apiRes && apiRes.success && apiRes.user && apiRes.token) {
         const authedUser = {
           ...apiRes.user,
           authMethod: 'SSO',
           ssoProvider: 'GOOGLE',
           ssoTenant: 'lloyds.in'
         };
-        setCurrentRole(authedUser.role || ROLES.ADMIN);
+        setCurrentRole(authedUser.role || ROLES.HR);
         setCurrentUser(authedUser);
         setIsAuthenticated(true);
         localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
-          role: authedUser.role || ROLES.ADMIN,
+          role: authedUser.role || ROLES.HR,
           email: authedUser.email,
           authMethod: 'SSO',
           ssoProvider: 'GOOGLE',
@@ -499,7 +449,7 @@ export const AuthProvider = ({ children }) => {
         }));
 
         logAuditEvent({
-          role: authedUser.role || ROLES.ADMIN,
+          role: authedUser.role || ROLES.HR,
           action: 'SSO_LOGIN',
           workerId: 'N/A',
           workerName: authedUser.name,
@@ -507,70 +457,16 @@ export const AuthProvider = ({ children }) => {
         });
         return { success: true, user: authedUser };
       }
-    } catch (apiErr) {
-      console.warn('[Auth] Remote SSO gateway check fallback:', apiErr);
-    }
-
-    // 2. Local resilient federation & directory claims matching
-    let targetUser = (users || []).find(u => u.email.toLowerCase() === cleanEmail) || 
-                     INITIAL_SYSTEM_USERS.find(u => u.email.toLowerCase() === cleanEmail);
-
-    // If user not yet in local users list, auto-provision via JIT for @lloyds.in
-    if (!targetUser) {
-      const inferredName = name || cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-      const inferredRole = role || (
-        cleanEmail.includes('admin') ? ROLES.ADMIN :
-        cleanEmail.includes('medical') ? ROLES.MEDICAL :
-        cleanEmail.includes('safe') ? ROLES.SAFETY :
-        cleanEmail.includes('it') ? ROLES.IT :
-        cleanEmail.includes('camp') ? ROLES.CAMP : ROLES.HR
-      );
-
-      targetUser = {
-        id: `USR-SSO-${Date.now().toString().slice(-4)}`,
-        name: inferredName,
-        email: cleanEmail,
-        role: inferredRole,
-        designation: designation || (ROLE_LABELS[inferredRole] ? `${ROLE_LABELS[inferredRole]} (SSO)` : 'Enterprise Staff'),
-        department: department || 'Operations',
-        status: 'ACTIVE',
-        authMethod: 'SSO',
-        ssoProvider: 'GOOGLE',
-        ssoTenant: 'lloyds.in',
-        createdAt: new Date().toISOString()
+      return {
+        success: false,
+        error: apiRes?.error || 'Enterprise Single Sign-On is disabled or requires a verified OIDC token.'
       };
-
-      const updatedUsers = [...(users || []), targetUser];
-      commitUsers(updatedUsers);
+    } catch (apiErr) {
+      return {
+        success: false,
+        error: 'Enterprise Single Sign-On verification unavailable.'
+      };
     }
-
-    const authedUser = {
-      ...targetUser,
-      authMethod: 'SSO',
-      ssoProvider: 'GOOGLE',
-      ssoTenant: 'lloyds.in'
-    };
-
-    setCurrentRole(authedUser.role);
-    setCurrentUser(authedUser);
-    setIsAuthenticated(true);
-    localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
-      role: authedUser.role,
-      email: authedUser.email,
-      authMethod: 'SSO',
-      ssoProvider: 'GOOGLE',
-      ssoTenant: 'lloyds.in'
-    }));
-
-    logAuditEvent({
-      role: authedUser.role,
-      action: 'SSO_LOGIN',
-      workerId: 'N/A',
-      workerName: authedUser.name,
-      details: `${authedUser.name} authenticated via Google Workspace Single Sign-On (@lloyds.in).`
-    });
-
-    return { success: true, user: authedUser };
   };
 
   // Update SSO configuration
@@ -637,7 +533,7 @@ export const AuthProvider = ({ children }) => {
     }
 
     const roleCfg = userMasterConfig?.roles?.[role] || DEFAULT_USER_MASTER_CONFIG.roles[role] || {};
-    const rawPassword = (password || '').trim() || userMasterConfig?.defaultPassword || 'Lloyds@2026#';
+    const rawPassword = (password || '').trim() || userMasterConfig?.defaultPassword || '';
     const dept = (department || '').trim() || roleCfg.department || 'Operations';
     const cleanDesignation = (designation || '').trim() || roleCfg.defaultDesignation || 'Department Specialist';
     const cleanLocation = String(locationCode || 'ALL').trim().toUpperCase() || 'ALL';
@@ -933,10 +829,9 @@ export const AuthProvider = ({ children }) => {
                 merged.push({
                   id: ru.id,
                   name: ru.name,
-                  email: ru.email,
-                  alias: ru.email.split('@')[0],
-                  aliases: [ru.email.toLowerCase(), ru.email.split('@')[0].toLowerCase()],
-                  password: 'Lloyds@2026#',
+                  email: ru.email || '',
+                  alias: (ru.email || ru.name || ru.id).split('@')[0],
+                  aliases: ru.email ? [ru.email.toLowerCase(), ru.email.split('@')[0].toLowerCase()] : [],
                   role: ru.role,
                   designation: ru.designation,
                   department: ru.department,

@@ -136,7 +136,7 @@ const saveLargeJsonStoreAsync = (filePath, data) => {
           await fs.promises.mkdir(dir, { recursive: true });
         }
         const tmpPath = `${filePath}.tmp`;
-        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), 'utf8');
+        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 });
         await fs.promises.rename(tmpPath, filePath);
       }
     } catch (e) {
@@ -156,7 +156,7 @@ const saveJsonStore = (filePath, data) => {
     }
     const dir = path.dirname(filePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data), 'utf8');
+    fs.writeFileSync(filePath, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
   } catch (e) {
     console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
   }

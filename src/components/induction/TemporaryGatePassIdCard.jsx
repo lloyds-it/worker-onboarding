@@ -666,7 +666,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
                   onClick={() => setShowPhotoModal(true)}
                 >
                   <Camera size={12} />
-                  <span>{workerPhoto ? 'Change Photo' : 'Upload Photo'}</span>
+                  <span>{workerPhoto ? 'Change / Crop Photo' : 'Upload / Take Photo'}</span>
                 </button>
               </div>
             </div>

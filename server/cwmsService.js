@@ -5,20 +5,22 @@
 
 const CWMS_BASE_URL = (process.env.CWMS_BASE_URL || 'https://cwms.lloyds.in/AtTrackPlusAPI').replace(/\/$/, '');
 
-const DEFAULT_SITE_CREDENTIALS = {
-  '5500': {
-    userid: process.env.CWMS_USER_5500 || 'Hedri-admin',
-    password: process.env.CWMS_PASS_5500 || 'Hedriadmin#'
-  },
-  '2207': {
-    userid: process.env.CWMS_USER_2207 || 'admin-aldandi',
-    password: process.env.CWMS_PASS_2207 || 'Aldadmin#'
-  },
-  '2050': {
-    userid: process.env.CWMS_USER_2050 || 'mp-admin',
-    password: process.env.CWMS_PASS_2050 || 'mp-admin'
-  }
-};
+const DEFAULT_SITE_CREDENTIALS = process.env.NODE_ENV === 'production'
+  ? {}
+  : {
+      '5500': {
+        userid: process.env.CWMS_USER_5500 || 'Hedri-admin',
+        password: process.env.CWMS_PASS_5500 || 'Hedriadmin#'
+      },
+      '2207': {
+        userid: process.env.CWMS_USER_2207 || 'admin-aldandi',
+        password: process.env.CWMS_PASS_2207 || 'Aldadmin#'
+      },
+      '2050': {
+        userid: process.env.CWMS_USER_2050 || 'mp-admin',
+        password: process.env.CWMS_PASS_2050 || 'mp-admin'
+      }
+    };
 
 const tokenCache = new Map();
 const TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
