@@ -352,7 +352,13 @@ export const WorkerProvider = ({ children }) => {
             setActiveWorker(prev => (prev && (prev.id === item.workerId || prev.id === savedWorker.id) ? (preserveWorkerPhotos([prev], [savedWorker])[0] || savedWorker) : prev));
           }
         } catch (err) {
-          const isPermanentClientError = err?.status >= 400 && err?.status < 500 && err?.status !== 408 && err?.status !== 429;
+          const isPermanentClientError =
+            err?.status >= 400 &&
+            err?.status < 500 &&
+            err?.status !== 401 &&
+            err?.status !== 403 &&
+            err?.status !== 408 &&
+            err?.status !== 429;
           if (isPermanentClientError) {
             await removeOutboxItem(item.queueId);
             showToast(`Pending sync for ${item.workerSnapshot?.hr?.fullName || item.workerId} could not be applied: ${err.message}`, 'danger');
