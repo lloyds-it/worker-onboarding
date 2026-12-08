@@ -136,16 +136,32 @@ const saveLargeJsonStoreAsync = (filePath, data) => {
           await fs.promises.mkdir(dir, { recursive: true });
         }
         const tmpPath = `${filePath}.tmp`;
-        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o600 });
+        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o660 });
         await fs.promises.rename(tmpPath, filePath);
       }
     } catch (e) {
+      state.lastError = e;
       console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
     } finally {
       state.writing = false;
     }
   };
   void drain();
+};
+
+const assertWorkersStoreWritable = () => {
+  const dir = path.dirname(WORKERS_STORE_PATH);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+  if (fs.existsSync(WORKERS_STORE_PATH)) {
+    fs.accessSync(WORKERS_STORE_PATH, fs.constants.W_OK);
+  }
+  const tmpPath = `${WORKERS_STORE_PATH}.tmp`;
+  if (fs.existsSync(tmpPath)) {
+    fs.accessSync(tmpPath, fs.constants.W_OK);
+  }
 };
 
 const saveJsonStore = (filePath, data) => {
@@ -156,7 +172,7 @@ const saveJsonStore = (filePath, data) => {
     }
     const dir = path.dirname(filePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(filePath, JSON.stringify(data), { encoding: 'utf8', mode: 0o660 });
   } catch (e) {
     console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
   }
@@ -169,7 +185,7 @@ export const flushJsonStoresSync = () => {
       const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const tmpPath = `${filePath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(state.latestData), { encoding: 'utf8', mode: 0o600 });
+      fs.writeFileSync(tmpPath, JSON.stringify(state.latestData), { encoding: 'utf8', mode: 0o660 });
       fs.renameSync(tmpPath, filePath);
       state.pending = false;
     } catch (e) {
@@ -214,6 +230,10 @@ let fallbackDropdownMastersCache = (() => {
 })();
 
 const upsertFallbackWorker = (workerId, updatedWorker, isPendingSync = false) => {
+  if (isPendingSync) {
+    // When Fabric write failed, fail loudly if disk fallback store is also unwritable so client queues into IndexedDB outbox instead of losing data in RAM
+    assertWorkersStoreWritable();
+  }
   const cleanRecord = { ...updatedWorker };
   if (isPendingSync) {
     cleanRecord._fabricPendingSync = true;
