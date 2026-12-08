@@ -244,10 +244,32 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
     });
   }, [availableContractors, availableLocations, initialData, isIdManuallyEdited, workers]);
 
+  const UPPERCASE_HR_FIELDS = new Set([
+    'assignedWorkerId',
+    'locationCode',
+    'locationName',
+    'tokenNumber',
+    'fullName',
+    'fatherHusbandName',
+    'idProofRef',
+    'contractorCode',
+    'contractorLicense',
+    'trade',
+    'address',
+    'workingLocation',
+    'activity',
+    'emergencyPerson',
+    'emergencyRelationship',
+    'esicNo',
+    'uanNo',
+    'functionCode',
+    'leaveGroup'
+  ]);
+
   const handleChange = (field, value) => {
     if (isReadOnly) return;
     isDirtyRef.current = true;
-    const normalizedValue = (field === 'assignedWorkerId' || field === 'locationCode')
+    const normalizedValue = (typeof value === 'string' && UPPERCASE_HR_FIELDS.has(field))
       ? value.toUpperCase()
       : value;
 

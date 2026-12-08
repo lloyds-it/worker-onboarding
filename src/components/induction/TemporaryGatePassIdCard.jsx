@@ -15,11 +15,10 @@ import {
   Camera, 
   Check, 
   Edit3,
-  AlertTriangle,
-  XCircle,
-  CheckCircle2,
-  Lock,
-  ShieldAlert
+  Users,
+  Search,
+  CheckSquare,
+  Square
 } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { useAuth } from '../../context/AuthContext';
@@ -27,10 +26,50 @@ import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 import { WorkerQrCode } from '../common/WorkerQrCode';
-import { CWMS_CATEGORIES } from '../../types/cwmsMasters';
+import { CWMS_CATEGORIES, CWMS_DIVISIONS } from '../../types/cwmsMasters';
+import { STAGES } from '../../types/constants';
 import { getWorkerMissingDetails } from '../../services/validationService';
 
-export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
+const toUpperSafe = (val, fallback = '') => String(val || fallback).trim().toUpperCase();
+
+const resolveWorkerDivisionWorkLocation = (targetWorker, dropdownMasters = {}) => {
+  const hrData = targetWorker?.hr || {};
+  const cwmsData = targetWorker?.cwms || {};
+  const divisionCode = String(cwmsData.divisionCode || hrData.divisionCode || '').trim();
+  const divisionList = Array.isArray(dropdownMasters?.cwmsDivisions) && dropdownMasters.cwmsDivisions.length > 0
+    ? dropdownMasters.cwmsDivisions
+    : CWMS_DIVISIONS;
+  const matchedDivision = divisionCode
+    ? divisionList.find(d => String(d.value) === divisionCode)
+    : null;
+  const divisionLabel = String(matchedDivision?.label || cwmsData.divisionLabel || hrData.divisionLabel || '').trim();
+  if (divisionLabel) {
+    return divisionLabel.toUpperCase();
+  }
+  return toUpperSafe(hrData.workingLocation || hrData.locationName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+};
+
+const formatWorkerDob = (dob) => {
+  if (!dob) return '';
+  try {
+    const parts = String(dob).split('-');
+    if (parts.length === 3) {
+      return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    }
+  } catch { }
+  return String(dob || '');
+};
+
+const extractAadharDigits = (idProofRef) => {
+  const raw = String(idProofRef || '').replace(/\D/g, '');
+  const digits = [];
+  for (let i = 0; i < 12; i++) {
+    digits.push(raw[i] || '');
+  }
+  return digits;
+};
+
+export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], onBack }) => {
   const { workers = [], dropdownMasters = {}, updateWorkerPhoto } = useWorkers();
   const { currentUser, users = [] } = useAuth();
 
@@ -40,6 +79,29 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
   const [selectedWorkerId, setSelectedWorkerId] = useState(() => {
     return initialWorker?.id || (workers.length > 0 ? workers[0].id : null);
   });
+
+  // View modes: 'both' (side-by-side), 'batch' (multi-card print), 'flip' (3D flip card), 'front', 'back'
+  const [viewMode, setViewMode] = useState(() => (
+    Array.isArray(initialBatchIds) && initialBatchIds.length > 0 ? 'batch' : 'both'
+  ));
+  const [batchSelectedIds, setBatchSelectedIds] = useState(() => {
+    if (Array.isArray(initialBatchIds) && initialBatchIds.length > 0) return initialBatchIds;
+    return initialWorker?.id ? [initialWorker.id] : [];
+  });
+  const [batchSearch, setBatchSearch] = useState('');
+  const [batchFilterMode, setBatchFilterMode] = useState('ALL');
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [isBlankTemplate, setIsBlankTemplate] = useState(false);
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
+
+  // Sync batch IDs when navigated from Worker Table selection
+  useEffect(() => {
+    if (Array.isArray(initialBatchIds) && initialBatchIds.length > 0) {
+      setBatchSelectedIds(initialBatchIds);
+      setViewMode('batch');
+    }
+  }, [initialBatchIds]);
 
   // Keep selectedWorkerId in sync with props/data changes
   useEffect(() => {
@@ -63,33 +125,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
 
   // Safe object references
   const hr = currentWorker?.hr || {};
-  const cwms = currentWorker?.cwms || {};
-  const medical = currentWorker?.medical || {};
   const workerPhoto = String(hr?.photo || currentWorker?.photo || '').trim();
-
-  const categoryCode = String(cwms.categoryCode || hr.categoryCode || '').trim();
-  const categoryLabel = useMemo(() => {
-    if (!categoryCode) return '';
-    const list = Array.isArray(dropdownMasters?.cwmsCategories) && dropdownMasters.cwmsCategories.length > 0
-      ? dropdownMasters.cwmsCategories
-      : CWMS_CATEGORIES;
-    const siteCode = String(cwms.cwmsSite || hr.cwmsSite || '').trim();
-    const match =
-      list.find(c => String(c.value) === categoryCode && (!siteCode || !c.site || String(c.site) === siteCode)) ||
-      list.find(c => String(c.value) === categoryCode);
-    return match?.label || '';
-  }, [dropdownMasters, categoryCode, cwms.cwmsSite, hr.cwmsSite]);
-
-  const categoryDisplay = categoryCode
-    ? (categoryLabel ? `${categoryCode} — ${categoryLabel}` : categoryCode)
-    : '';
-
-  // View modes: 'both' (side-by-side), 'flip' (3D flip card), 'front', 'back'
-  const [viewMode, setViewMode] = useState('both');
-  const [isFlipped, setIsFlipped] = useState(false);
-  const [isBlankTemplate, setIsBlankTemplate] = useState(false);
-  const [showPhotoModal, setShowPhotoModal] = useState(false);
-  const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
 
   // Editable fields with default 3-month validity
   const defaultDates = useMemo(() => {
@@ -124,14 +160,15 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
     'LLOYDS METALS AND ENERGY LIMITED HEDRI'
   );
 
-  // Synchronize location, activity, address when worker changes
+  // Synchronize division-mapped working location, activity, address when worker or division changes
+  const currentWorkerDivisionCode = String(currentWorker?.cwms?.divisionCode || currentWorker?.hr?.divisionCode || '').trim();
   useEffect(() => {
     if (currentWorker?.hr) {
-      setWorkingLocation(currentWorker.hr.workingLocation || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
-      setActivity(currentWorker.hr.activity || currentWorker.hr.trade || 'Welding & Structural Fabrication');
-      setCustomAddress(currentWorker.hr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+      setWorkingLocation(resolveWorkerDivisionWorkLocation(currentWorker, dropdownMasters));
+      setActivity(toUpperSafe(currentWorker.hr.activity || currentWorker.hr.trade || 'WELDING & STRUCTURAL FABRICATION'));
+      setCustomAddress(toUpperSafe(currentWorker.hr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'));
     }
-  }, [currentWorker?.id]);
+  }, [currentWorker?.id, currentWorkerDivisionCode, dropdownMasters]);
 
   // When worker selection dropdown changes
   const handleWorkerChange = (e) => {
@@ -139,75 +176,98 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
     setSelectedWorkerId(newId);
     const worker = workers.find(w => w.id === newId);
     if (worker?.hr) {
-      if (worker.hr.workingLocation) setWorkingLocation(worker.hr.workingLocation);
-      if (worker.hr.activity || worker.hr.trade) setActivity(worker.hr.activity || worker.hr.trade);
-      setCustomAddress(worker.hr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+      setWorkingLocation(resolveWorkerDivisionWorkLocation(worker, dropdownMasters));
+      setActivity(toUpperSafe(worker.hr.activity || worker.hr.trade || 'WELDING & STRUCTURAL FABRICATION'));
+      setCustomAddress(toUpperSafe(worker.hr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'));
     }
   };
 
-  // Extract Aadhaar 12 digits
-  const aadharDigits = useMemo(() => {
-    const raw = (hr?.idProofRef || '').replace(/\D/g, '');
-    const digits = [];
-    for (let i = 0; i < 12; i++) {
-      digits.push(raw[i] || '');
-    }
-    return digits;
-  }, [hr?.idProofRef]);
+  // Filtered list for Batch Print Multiple selector
+  const batchCandidatePool = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    return workers.filter(w => {
+      if (batchFilterMode === 'COMPLETED' && w.stage !== STAGES.COMPLETED) return false;
+      if (batchFilterMode === 'WITH_PHOTO' && !String(w?.hr?.photo || w?.photo || '').trim()) return false;
+      if (!q) return true;
+      const divLoc = resolveWorkerDivisionWorkLocation(w, dropdownMasters);
+      const haystack = `${w.id || ''} ${w.assignedWorkerId || ''} ${w.hr?.fullName || ''} ${w.hr?.contractorName || ''} ${w.hr?.trade || ''} ${divLoc}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [workers, batchSearch, batchFilterMode, dropdownMasters]);
 
-  // Format DOB to DD/MM/YYYY
-  const formattedDob = useMemo(() => {
-    if (!hr?.dob) return '';
-    try {
-      const parts = String(hr.dob).split('-');
-      if (parts.length === 3) {
-        return `${parts[2]}/${parts[1]}/${parts[0]}`;
-      }
-    } catch {}
-    return hr.dob || '';
-  }, [hr?.dob]);
+  const batchWorkersToRender = useMemo(() => {
+    if (batchSelectedIds.length === 0) return [];
+    const byId = new Map(workers.map(w => [w.id, w]));
+    return batchSelectedIds.map(id => byId.get(id)).filter(Boolean);
+  }, [workers, batchSelectedIds]);
 
-  // Split address over 5 horizontal lines
-  const addressLines = useMemo(() => {
-    if (isBlankTemplate) return ['', '', '', '', ''];
-    const addr = customAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI';
-    
-    // Support explicit line breaks if user typed multiple lines in the textarea
-    if (addr.includes('\n')) {
-      const explicit = addr.split('\n').map(s => s.trim()).filter(Boolean);
-      const lines = ['', '', '', '', ''];
-      for (let i = 0; i < Math.min(explicit.length, 5); i++) {
-        lines[i] = explicit[i];
-      }
-      return lines;
-    }
+  const toggleBatchWorkerId = (workerId) => {
+    setBatchSelectedIds(prev => (
+      prev.includes(workerId) ? prev.filter(id => id !== workerId) : [...prev, workerId]
+    ));
+  };
 
-    // Split neatly into up to 5 lines of ~30-36 characters
-    const words = addr.split(' ');
-    const lines = ['', '', '', '', ''];
-    let currentLine = 0;
+  const selectAllFilteredBatch = () => {
+    const visibleIds = batchCandidatePool.map(w => w.id);
+    setBatchSelectedIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+  };
 
-    for (const word of words) {
-      if (currentLine >= 5) break;
-      const maxLen = currentLine === 0 ? 32 : 36;
-      if ((lines[currentLine] + ' ' + word).trim().length <= maxLen) {
-        lines[currentLine] = (lines[currentLine] + ' ' + word).trim();
-      } else {
-        currentLine++;
-        if (currentLine < 5) {
-          lines[currentLine] = word;
-        }
-      }
-    }
-    return lines;
-  }, [customAddress, isBlankTemplate]);
+  const clearBatchSelection = () => {
+    setBatchSelectedIds([]);
+  };
+
+  const getWorkerCardFields = (targetWorker, useLiveSingleState = true) => {
+    const tHr = targetWorker?.hr || {};
+    const tCwms = targetWorker?.cwms || {};
+    const tMed = targetWorker?.medical || {};
+    const photo = String(tHr?.photo || targetWorker?.photo || '').trim();
+    const catCode = String(tCwms.categoryCode || tHr.categoryCode || '').trim();
+    const catList = Array.isArray(dropdownMasters?.cwmsCategories) && dropdownMasters.cwmsCategories.length > 0
+      ? dropdownMasters.cwmsCategories
+      : CWMS_CATEGORIES;
+    const siteCode = String(tCwms.cwmsSite || tHr.cwmsSite || '').trim();
+    const catMatch = catCode
+      ? (catList.find(c => String(c.value) === catCode && (!siteCode || !c.site || String(c.site) === siteCode)) ||
+        catList.find(c => String(c.value) === catCode))
+      : null;
+    const catLabel = toUpperSafe(catMatch?.label || '');
+    const catDisplay = catCode
+      ? (catLabel ? `${toUpperSafe(catCode)} — ${catLabel}` : toUpperSafe(catCode))
+      : '';
+
+    const resolvedWorkLocation = useLiveSingleState
+      ? toUpperSafe(workingLocation || resolveWorkerDivisionWorkLocation(targetWorker, dropdownMasters))
+      : resolveWorkerDivisionWorkLocation(targetWorker, dropdownMasters);
+
+    const resolvedActivity = useLiveSingleState
+      ? toUpperSafe(activity || tHr.activity || tHr.trade || 'WELDING & STRUCTURAL FABRICATION')
+      : toUpperSafe(tHr.activity || tHr.trade || 'WELDING & STRUCTURAL FABRICATION');
+
+    const resolvedAddress = useLiveSingleState
+      ? toUpperSafe(customAddress || tHr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI')
+      : toUpperSafe(tHr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+
+    return {
+      hr: tHr,
+      medical: tMed,
+      photo,
+      companyDisplay: toUpperSafe(companyName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'),
+      workingLocationDisplay: resolvedWorkLocation,
+      activityDisplay: resolvedActivity,
+      addressDisplay: resolvedAddress,
+      categoryLabel: catLabel,
+      categoryDisplay: catDisplay,
+      aadharDigits: extractAadharDigits(tHr?.idProofRef),
+      formattedDob: formatWorkerDob(tHr?.dob)
+    };
+  };
 
   const handlePrint = () => {
     window.print();
   };
 
   // Fallback view if no candidate is available
-  if (!currentWorker) {
+  if (!currentWorker && viewMode !== 'batch') {
     return (
       <div style={{ padding: '3rem', textAlign: 'center', backgroundColor: 'var(--bg-surface)', borderRadius: '12px', border: '1px solid var(--border-medium)' }}>
         <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.75rem', color: 'var(--text-primary)' }}>
@@ -224,21 +284,18 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
     );
   }
 
-  // Validate onboarding completeness across all 5 steps
-  const completion = getWorkerMissingDetails(currentWorker);
-
-
-
   // ==========================================
-  // RENDER CARD FRONT (EXACT MATCH TO IMAGE 2)
+  // RENDER CARD FRONT (SHARED FOR SINGLE & BATCH)
   // ==========================================
-  const renderCardFront = () => (
+  const renderCardFrontFor = (targetWorker, useLiveSingleState = true) => {
+    const f = getWorkerCardFields(targetWorker, useLiveSingleState);
+    return (
     <div className="id-card-face id-card-front">
       {/* Top Header */}
       <div className="id-card-header">
         <h2 className="id-card-title-red">TEMPORARY GATE PASS</h2>
         <div className="id-card-subtitle-working">Working at</div>
-        <div className="id-card-company-name">{companyName}</div>
+        <div className="id-card-company-name">{f.companyDisplay}</div>
       </div>
 
       {/* Worker Photo Frame */}
@@ -246,17 +303,18 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         <div 
           className="id-photo-box"
           onClick={() => {
-            if (!isBlankTemplate && workerPhoto) {
+            if (targetWorker?.id) setSelectedWorkerId(targetWorker.id);
+            if (!isBlankTemplate && f.photo) {
               setShowPhotoLightbox(true);
             } else {
               setShowPhotoModal(true);
             }
           }}
-          style={{ cursor: !isBlankTemplate && workerPhoto ? 'zoom-in' : 'pointer' }}
-          title={!isBlankTemplate && workerPhoto ? "Click to view larger photo, download by Worker ID, or change photo" : "Click to upload worker photo"}
+          style={{ cursor: !isBlankTemplate && f.photo ? 'zoom-in' : 'pointer' }}
+          title={!isBlankTemplate && f.photo ? "Click to view larger photo, download by Worker ID, or change photo" : "Click to upload worker photo"}
         >
-          {!isBlankTemplate && workerPhoto ? (
-            <img src={workerPhoto} alt={hr?.fullName || 'Worker'} className="id-worker-img" />
+          {!isBlankTemplate && f.photo ? (
+            <img src={f.photo} alt={f.hr?.fullName || 'Worker'} className="id-worker-img" />
           ) : (
             <div className="id-photo-placeholder">
               {/* Blue pen dot in center matching Image 2 */}
@@ -275,7 +333,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line">
-            {!isBlankTemplate ? (currentWorker.assignedWorkerId || currentWorker.id || '') : ''}
+            {!isBlankTemplate ? toUpperSafe(targetWorker?.assignedWorkerId || targetWorker?.id || '') : ''}
           </span>
         </div>
 
@@ -286,11 +344,11 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line id-line-short">
-            {!isBlankTemplate ? validFrom : ''}
+            {!isBlankTemplate ? toUpperSafe(validFrom) : ''}
           </span>
           <span className="id-field-label id-label-inline">To:</span>
           <span className="id-field-line id-line-short">
-            {!isBlankTemplate ? validTo : ''}
+            {!isBlankTemplate ? toUpperSafe(validTo) : ''}
           </span>
         </div>
 
@@ -301,7 +359,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line">
-            {!isBlankTemplate ? (hr?.fullName || '') : ''}
+            {!isBlankTemplate ? toUpperSafe(f.hr?.fullName || '') : ''}
           </span>
         </div>
 
@@ -312,7 +370,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line">
-            {!isBlankTemplate ? (hr?.contractorName || '') : ''}
+            {!isBlankTemplate ? toUpperSafe(f.hr?.contractorName || '') : ''}
           </span>
         </div>
 
@@ -323,7 +381,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line">
-            {!isBlankTemplate ? (hr?.trade || 'Worker') : ''}
+            {!isBlankTemplate ? toUpperSafe(f.hr?.trade || 'WORKER') : ''}
           </span>
         </div>
 
@@ -334,7 +392,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line">
-            {!isBlankTemplate ? (medical?.bloodGroup || 'B+') : ''}
+            {!isBlankTemplate ? toUpperSafe(f.medical?.bloodGroup || 'B+') : ''}
           </span>
         </div>
 
@@ -345,7 +403,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             <span>:</span>
           </span>
           <span className="id-field-line">
-            {!isBlankTemplate ? formattedDob : ''}
+            {!isBlankTemplate ? f.formattedDob : ''}
           </span>
         </div>
       </div>
@@ -369,21 +427,24 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
           />
         )}
         <div className="id-issuing-red">Issuing Authority</div>
-        <div className="id-issuing-company">{companyName}</div>
+        <div className="id-issuing-company">{f.companyDisplay}</div>
       </div>
     </div>
-  );
+    );
+  };
 
   // =========================================
-  // RENDER CARD BACK (EXACT MATCH TO IMAGE 1)
+  // RENDER CARD BACK (SHARED FOR SINGLE & BATCH)
   // =========================================
-  const renderCardBack = () => (
+  const renderCardBackFor = (targetWorker, useLiveSingleState = true) => {
+    const f = getWorkerCardFields(targetWorker, useLiveSingleState);
+    return (
     <div className="id-card-face id-card-back">
       {/* Top Row: Aadhar No. with 12 Square Boxes */}
       <div className="id-aadhar-row">
         <span className="id-field-label id-aadhar-label">Aadhar No. :</span>
         <div className="id-aadhar-grid">
-          {aadharDigits.map((digit, idx) => (
+          {f.aadharDigits.map((digit, idx) => (
             <div key={idx} className="id-aadhar-box">
               {!isBlankTemplate ? digit : ''}
             </div>
@@ -396,7 +457,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         <div className="id-address-first-row">
           <span className="id-field-label id-address-label">Address. :</span>
           <span className="id-field-line id-address-first-line">
-            {!isBlankTemplate ? (customAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI') : ''}
+            {!isBlankTemplate ? f.addressDisplay : ''}
           </span>
         </div>
         {isBlankTemplate && (
@@ -413,15 +474,15 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Contact No. :</span>
         <span className="id-field-line">
-          {!isBlankTemplate ? (hr?.mobileNumber || '') : ''}
+          {!isBlankTemplate ? (f.hr?.mobileNumber || '') : ''}
         </span>
       </div>
 
-      {/* Working Location */}
+      {/* Working Location (Resolved from Division Master) */}
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Working Location:</span>
         <span className="id-field-line">
-          {!isBlankTemplate ? workingLocation : ''}
+          {!isBlankTemplate ? f.workingLocationDisplay : ''}
         </span>
       </div>
 
@@ -429,7 +490,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Activity :</span>
         <span className="id-field-line">
-          {!isBlankTemplate ? activity : ''}
+          {!isBlankTemplate ? f.activityDisplay : ''}
         </span>
       </div>
 
@@ -437,7 +498,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Emergency Contact No. :</span>
         <span className="id-field-line">
-          {!isBlankTemplate ? (hr?.emergencyMobile || '') : ''}
+          {!isBlankTemplate ? (f.hr?.emergencyMobile || '') : ''}
         </span>
       </div>
 
@@ -445,24 +506,24 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Category :</span>
         <span className="id-field-line">
-          {!isBlankTemplate ? categoryDisplay : ''}
+          {!isBlankTemplate ? f.categoryDisplay : ''}
         </span>
       </div>
 
       {/* Bottom QR Code & Disclaimer Note */}
       <div className="id-back-qr-footer">
-        {!isBlankTemplate && currentWorker && (
+        {!isBlankTemplate && targetWorker && (
           <div className="id-back-qr-box">
             <WorkerQrCode
-              worker={currentWorker}
+              worker={targetWorker}
               extraMeta={{
                 validFrom,
                 validTo,
-                categoryLabel,
-                companyName,
-                workingLocation,
-                activity,
-                address: customAddress
+                categoryLabel: f.categoryLabel,
+                companyName: f.companyDisplay,
+                workingLocation: f.workingLocationDisplay,
+                activity: f.activityDisplay,
+                address: f.addressDisplay
               }}
               size={130}
               showCaption={false}
@@ -475,7 +536,11 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         </div>
       </div>
     </div>
-  );
+    );
+  };
+
+  const renderCardFront = () => renderCardFrontFor(currentWorker, true);
+  const renderCardBack = () => renderCardBackFor(currentWorker, true);
 
   return (
     <div>
@@ -524,6 +589,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         {/* Center: View Switcher */}
         <div style={{
           display: 'flex',
+          flexWrap: 'wrap',
           backgroundColor: 'var(--bg-surface)',
           padding: '0.25rem',
           borderRadius: 'var(--radius-md)',
@@ -539,6 +605,23 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
           >
             <Layers size={14} />
             <span>Dual Sheet View</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-idcard-mode-batch"
+            className={`btn ${viewMode === 'batch' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '0.35rem 0.7rem', fontSize: '0.75rem' }}
+            onClick={() => {
+              if (batchSelectedIds.length === 0 && currentWorker?.id) {
+                setBatchSelectedIds([currentWorker.id]);
+              }
+              setViewMode('batch');
+            }}
+            title="Select and print multiple Gate Pass ID Cards at once"
+          >
+            <Users size={14} />
+            <span>Batch Print ({batchSelectedIds.length})</span>
           </button>
 
           <button
@@ -572,7 +655,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         </div>
 
         {/* Right: Blank Template Toggle & Print Action */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           <button
             type="button"
             className={`btn ${isBlankTemplate ? 'btn-warning' : 'btn-secondary'}`}
@@ -588,11 +671,16 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
             type="button"
             id="btn-print-gate-pass"
             className="btn btn-primary"
+            disabled={viewMode === 'batch' && batchWorkersToRender.length === 0}
             style={{ padding: '0.45rem 1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}
             onClick={handlePrint}
           >
             <Printer size={16} />
-            <span>Print Official ID Card</span>
+            <span>
+              {viewMode === 'batch'
+                ? `Print ${batchWorkersToRender.length} ID Card${batchWorkersToRender.length === 1 ? '' : 's'}`
+                : 'Print Official ID Card'}
+            </span>
           </button>
         </div>
       </div>
@@ -711,9 +799,9 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
               <input
                 type="text"
                 className="form-input"
-                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
+                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem', textTransform: 'uppercase' }}
                 value={companyName}
-                onChange={(e) => setCompanyName(e.target.value)}
+                onChange={(e) => setCompanyName(e.target.value.toUpperCase())}
                 placeholder="LLOYDS METALS AND ENERGY LIMITED HEDRI"
               />
               <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.3rem' }}>
@@ -736,20 +824,28 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
               </div>
             </div>
 
-            {/* Working Location */}
+            {/* Working Location (Auto-filled from Division) */}
             <div className="form-group" style={{ width: '100%' }}>
               <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
-                Working Location
+                Working Location (From Division)
               </label>
               <input
                 type="text"
                 className="form-input"
-                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
+                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem', textTransform: 'uppercase' }}
                 value={workingLocation}
-                onChange={(e) => setWorkingLocation(e.target.value)}
-                placeholder="LLOYDS METALS AND ENERGY LIMITED HEDRI"
+                onChange={(e) => setWorkingLocation(e.target.value.toUpperCase())}
+                placeholder="DIVISION / WORK LOCATION"
               />
-              <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.3rem' }}>
+              <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.3rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.15rem 0.45rem', fontSize: '0.68rem' }}
+                  onClick={() => setWorkingLocation(resolveWorkerDivisionWorkLocation(currentWorker, dropdownMasters))}
+                >
+                  Use Division
+                </button>
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -762,7 +858,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
                   type="button"
                   className="btn btn-secondary"
                   style={{ padding: '0.15rem 0.45rem', fontSize: '0.68rem' }}
-                  onClick={() => setWorkingLocation('Hedri Plant Site')}
+                  onClick={() => setWorkingLocation('HEDRI PLANT SITE')}
                 >
                   Hedri Site
                 </button>
@@ -777,10 +873,10 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
               <input
                 type="text"
                 className="form-input"
-                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem' }}
+                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem', textTransform: 'uppercase' }}
                 value={activity}
-                onChange={(e) => setActivity(e.target.value)}
-                placeholder="Welding & Structural Fabrication"
+                onChange={(e) => setActivity(e.target.value.toUpperCase())}
+                placeholder="WELDING & STRUCTURAL FABRICATION"
               />
             </div>
 
@@ -791,9 +887,9 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
               </label>
               <textarea
                 className="form-input"
-                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.45rem 0.55rem', fontSize: '0.8rem', minHeight: '65px', resize: 'vertical', lineHeight: 1.45 }}
+                style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.45rem 0.55rem', fontSize: '0.8rem', minHeight: '65px', resize: 'vertical', lineHeight: 1.45, textTransform: 'uppercase' }}
                 value={customAddress}
-                onChange={(e) => setCustomAddress(e.target.value)}
+                onChange={(e) => setCustomAddress(e.target.value.toUpperCase())}
                 placeholder="LLOYDS METALS AND ENERGY LIMITED HEDRI"
               />
               <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.3rem' }}>
@@ -810,7 +906,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
                     type="button"
                     className="btn btn-secondary"
                     style={{ padding: '0.15rem 0.45rem', fontSize: '0.68rem' }}
-                    onClick={() => setCustomAddress(hr.address)}
+                    onClick={() => setCustomAddress(toUpperSafe(hr.address))}
                   >
                     Worker Home Addr
                   </button>
@@ -831,7 +927,164 @@ export const TemporaryGatePassIdCard = ({ initialWorker, onBack }) => {
         </div>
 
         {/* Right Side: The Rendered Gate Pass ID Cards */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', minWidth: 0 }}>
+          {/* VIEW MODE: BATCH MULTI-CARD PRINT */}
+          {viewMode === 'batch' && (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '1.25rem', alignItems: 'center' }}>
+              <div
+                className="no-print"
+                style={{
+                  width: '100%',
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border-light)',
+                  borderRadius: 'var(--radius-lg)',
+                  padding: '1rem 1.15rem',
+                  boxShadow: 'var(--shadow-sm)'
+                }}
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                  <div>
+                    <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                      Multi-Card Batch Print Queue ({batchWorkersToRender.length} Selected)
+                    </h4>
+                    <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      Select multiple workers below to print Front &amp; Back ID cards together (2 dual cards per A4 page).
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-secondary" style={{ padding: '0.32rem 0.65rem', fontSize: '0.74rem' }} onClick={selectAllFilteredBatch}>
+                      <CheckSquare size={13} />
+                      <span>Select Filtered ({batchCandidatePool.length})</span>
+                    </button>
+                    <button type="button" className="btn btn-secondary" style={{ padding: '0.32rem 0.65rem', fontSize: '0.74rem' }} onClick={clearBatchSelection}>
+                      <Square size={13} />
+                      <span>Clear Selection</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                  <div style={{ position: 'relative', flex: '1 1 220px' }}>
+                    <Search size={14} style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                    <input
+                      id="idcard-batch-search"
+                      type="text"
+                      className="form-input"
+                      style={{ width: '100%', padding: '0.38rem 0.65rem 0.38rem 2rem', fontSize: '0.78rem', textTransform: 'uppercase' }}
+                      placeholder="Filter workers by Name, Emp ID, Contractor, Division..."
+                      value={batchSearch}
+                      onChange={(e) => setBatchSearch(e.target.value.toUpperCase())}
+                    />
+                  </div>
+                  {[
+                    { id: 'ALL', label: `All (${workers.length})` },
+                    { id: 'WITH_PHOTO', label: 'With Photo' },
+                    { id: 'COMPLETED', label: 'Completed' }
+                  ].map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`btn ${batchFilterMode === tab.id ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem' }}
+                      onClick={() => setBatchFilterMode(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{
+                  maxHeight: '220px',
+                  overflowY: 'auto',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
+                  gap: '0.45rem',
+                  padding: '0.25rem'
+                }}>
+                  {batchCandidatePool.slice(0, 120).map(w => {
+                    const isChecked = batchSelectedIds.includes(w.id);
+                    const wPhoto = String(w?.hr?.photo || w?.photo || '').trim();
+                    const wLoc = resolveWorkerDivisionWorkLocation(w, dropdownMasters);
+                    return (
+                      <label
+                        key={w.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          padding: '0.42rem 0.55rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: `1.5px solid ${isChecked ? 'var(--brand-primary)' : 'var(--border-medium)'}`,
+                          backgroundColor: isChecked ? 'rgba(14, 165, 233, 0.08)' : 'var(--bg-surface-subtle)',
+                          cursor: 'pointer',
+                          minWidth: 0
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleBatchWorkerId(w.id)}
+                          style={{ width: '15px', height: '15px', flexShrink: 0, accentColor: 'var(--brand-primary)' }}
+                        />
+                        <div style={{ width: '28px', height: '32px', borderRadius: '3px', border: '1px solid #cbd5e1', backgroundColor: '#fff', overflow: 'hidden', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {wPhoto ? (
+                            <img src={wPhoto} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          ) : (
+                            <User size={14} color="#94a3b8" />
+                          )}
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {toUpperSafe(w.hr?.fullName || w.id)}
+                          </div>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {w.assignedWorkerId || w.id} • {wLoc}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                {batchCandidatePool.length > 120 && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.4rem' }}>
+                    Showing first 120 matching workers. Narrow search above to locate specific candidates.
+                  </div>
+                )}
+              </div>
+
+              {batchWorkersToRender.length === 0 ? (
+                <div className="no-print" style={{ padding: '2rem', textAlign: 'center', backgroundColor: 'var(--bg-surface)', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border-medium)', width: '100%' }}>
+                  Select one or more workers above to preview and print their Gate Pass ID Cards together.
+                </div>
+              ) : (
+                <div className="id-batch-print-grid">
+                  {batchWorkersToRender.map((workerItem, index) => (
+                    <div key={workerItem.id} className="id-batch-print-item">
+                      <div className="no-print" style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                        Card #{index + 1} — {toUpperSafe(workerItem.hr?.fullName || workerItem.id)} ({workerItem.assignedWorkerId || workerItem.id}) • Work Location: {resolveWorkerDivisionWorkLocation(workerItem, dropdownMasters)}
+                      </div>
+                      <div className="id-dual-print-sheet">
+                        <div className="id-card-wrapper">
+                          <div className="id-badge-label no-print">FRONT SIDE</div>
+                          {renderCardFrontFor(workerItem, false)}
+                        </div>
+
+                        <div className="id-print-fold-line">
+                          <span className="no-print">✂ Fold / Cut Line</span>
+                        </div>
+
+                        <div className="id-card-wrapper">
+                          <div className="id-badge-label no-print">BACK SIDE</div>
+                          {renderCardBackFor(workerItem, false)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* VIEW MODE 1: DUAL SHEET (Both sides side-by-side with cut & fold guidelines) */}
           {viewMode === 'both' && (
             <div className="id-dual-print-sheet">

@@ -25,7 +25,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
     hasSubmittedIT ? Boolean(initialData?.campusMasterUploaded) : false
   );
   const [itAdminSignature, setItAdminSignature] = useState(
-    initialData?.itAdminSignature || loggedInIT
+    (initialData?.itAdminSignature || loggedInIT || '').toUpperCase()
   );
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,7 +50,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
 
   useEffect(() => {
     if (!initialData?.itAdminSignature && loggedInIT && !isDirtyRef.current) {
-      setItAdminSignature(prev => prev || loggedInIT);
+      setItAdminSignature(prev => prev || loggedInIT.toUpperCase());
     }
   }, [loggedInIT, initialData]);
 
@@ -449,7 +449,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
           value={itAdminSignature}
           onChange={(e) => {
             isDirtyRef.current = true;
-            setItAdminSignature(e.target.value);
+            setItAdminSignature(e.target.value.toUpperCase());
           }}
           disabled={isReadOnly}
         />

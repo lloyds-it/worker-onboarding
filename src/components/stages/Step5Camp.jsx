@@ -39,7 +39,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
     bedNumber: data?.bedNumber || bedOptions[0]?.value || 'Bed 1',
     contractorSupervisor: data?.contractorSupervisor || '',
     supervisorMobile: data?.supervisorMobile || '',
-    allocatedBy: data?.allocatedBy || officer,
+    allocatedBy: (data?.allocatedBy || officer || '').toUpperCase(),
     allocationDate: data?.allocationDate || new Date().toISOString().slice(0, 10)
   });
 
@@ -62,14 +62,17 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
 
   useEffect(() => {
     if (!initialData?.allocatedBy && loggedInCampOfficer && !isDirtyRef.current) {
-      setFormData(prev => (prev.allocatedBy ? prev : { ...prev, allocatedBy: loggedInCampOfficer }));
+      setFormData(prev => (prev.allocatedBy ? prev : { ...prev, allocatedBy: loggedInCampOfficer.toUpperCase() }));
     }
   }, [loggedInCampOfficer, initialData]);
 
   const handleChange = (field, val) => {
     if (isReadOnly) return;
     isDirtyRef.current = true;
-    setFormData(prev => ({ ...prev, [field]: val }));
+    const normalizedVal = (typeof val === 'string' && ['roomNumber', 'contractorSupervisor', 'allocatedBy'].includes(field))
+      ? val.toUpperCase()
+      : val;
+    setFormData(prev => ({ ...prev, [field]: normalizedVal }));
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: null }));
     }

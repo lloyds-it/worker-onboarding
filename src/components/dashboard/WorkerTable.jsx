@@ -48,6 +48,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   );
   const [stageQueueTab, setStageQueueTab] = useState(() => getDefaultTab(currentRole));
   const [searchInput, setSearchInput] = useState(searchQuery || '');
+  const [selectedIdCardIds, setSelectedIdCardIds] = useState([]);
   const [qrModalWorker, setQrModalWorker] = useState(null);
   const [drawerWorker, setDrawerWorker] = useState(null);
   const [lightboxWorker, setLightboxWorker] = useState(null);
@@ -374,7 +375,35 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     [ROLES.IT]: STAGES.IT,
     [ROLES.CAMP]: STAGES.CAMP
   };
-  const tableColCount = currentRole === ROLES.HR ? 8 : 9;
+  const canPrintIdCards = currentRole === ROLES.ADMIN || currentRole === ROLES.HR;
+  const tableColCount = (currentRole === ROLES.HR ? 8 : 9) + (canPrintIdCards ? 1 : 0);
+
+  const toggleSelectIdCardWorker = (workerId) => {
+    setSelectedIdCardIds(prev => (
+      prev.includes(workerId) ? prev.filter(id => id !== workerId) : [...prev, workerId]
+    ));
+  };
+
+  const pageWorkerIds = paginatedWorkers.map(w => w.id);
+  const allPageSelected = canPrintIdCards && pageWorkerIds.length > 0 && pageWorkerIds.every(id => selectedIdCardIds.includes(id));
+
+  const toggleSelectPageIdCards = () => {
+    if (!canPrintIdCards) return;
+    if (allPageSelected) {
+      setSelectedIdCardIds(prev => prev.filter(id => !pageWorkerIds.includes(id)));
+    } else {
+      setSelectedIdCardIds(prev => Array.from(new Set([...prev, ...pageWorkerIds])));
+    }
+  };
+
+  const handleOpenBatchIdCards = () => {
+    if (!canPrintIdCards || !onGenerateIdCard) return;
+    const targetIds = selectedIdCardIds.length > 0
+      ? selectedIdCardIds
+      : paginatedWorkers.map(w => w.id);
+    const firstWorker = workers.find(w => w.id === targetIds[0]) || paginatedWorkers[0] || workers[0] || null;
+    onGenerateIdCard(firstWorker, targetIds);
+  };
 
   const handleRowCwmsPush = async (worker) => {
     if (!worker?.id || pushingCwmsId || currentRole !== ROLES.IT || !pushWorkerToCwms) return;
@@ -467,6 +496,36 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             >
               Clear
             </button>
+          )}
+          {canPrintIdCards && (
+            <>
+              <button
+                type="button"
+                id="btn-batch-print-id-cards"
+                className={`btn ${selectedIdCardIds.length > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '0.45rem 0.8rem', fontSize: '0.78rem', fontWeight: 700 }}
+                onClick={handleOpenBatchIdCards}
+                title={selectedIdCardIds.length > 0 ? `Print ${selectedIdCardIds.length} selected Gate Pass ID Cards` : 'Open Multi-Card Batch ID Print View'}
+              >
+                <CreditCard size={14} />
+                <span>
+                  {selectedIdCardIds.length > 0
+                    ? `Print ID Cards (${selectedIdCardIds.length})`
+                    : 'Batch Print ID Cards'}
+                </span>
+              </button>
+              {selectedIdCardIds.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.45rem 0.65rem', fontSize: '0.76rem' }}
+                  onClick={() => setSelectedIdCardIds([])}
+                  title="Clear ID card batch selection"
+                >
+                  Clear ({selectedIdCardIds.length})
+                </button>
+              )}
+            </>
           )}
         </form>
       </div>
@@ -617,6 +676,17 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         <table className="data-table">
           <thead>
             <tr>
+              {canPrintIdCards && (
+                <th style={{ width: '36px', textAlign: 'center', padding: '0.5rem 0.35rem' }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all workers on page for batch ID card print"
+                    checked={allPageSelected}
+                    onChange={toggleSelectPageIdCards}
+                    style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: 'var(--brand-primary)' }}
+                  />
+                </th>
+              )}
               <SortableTh sortKey="workerId" label="Worker ID / Ref" />
               <SortableTh sortKey="tokenNumber" label="Token No." />
               <SortableTh sortKey="fullName" label="Candidate Identity" />
@@ -685,6 +755,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             {/* Searchable Column Filter Bar (Collapsible) */}
             {(showColumnFilters || hasColFilters) && (
             <tr style={{ backgroundColor: 'var(--bg-surface-subtle)' }}>
+              {canPrintIdCards && <th style={{ padding: '0.35rem 0.35rem' }} />}
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
@@ -848,6 +919,24 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                     style={{ cursor: 'pointer' }}
                     title="Click row to quick-preview full candidate profile"
                   >
+                    {canPrintIdCards && (
+                      <td
+                        style={{ textAlign: 'center', padding: '0.5rem 0.35rem' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelectIdCardWorker(worker.id);
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${worker.hr?.fullName || worker.id} for batch ID card printing`}
+                          checked={selectedIdCardIds.includes(worker.id)}
+                          onChange={() => toggleSelectIdCardWorker(worker.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: 'var(--brand-primary)' }}
+                        />
+                      </td>
+                    )}
                     <td>
                       <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700, color: 'var(--text-primary)' }}>
                         {worker.assignedWorkerId || worker.id}
@@ -1286,37 +1375,37 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           </span>
                         )}
 
-                        {/* Only Chief Administrator can view/download Worker Induction Form & ID Card */}
+                        {/* Induction Form (Admin Only) & Gate Pass ID Card (Admin & HR) */}
                         {currentRole === ROLES.ADMIN && (
-                          <>
-                            <button
-                              className="btn btn-secondary"
-                              style={{ padding: '0.35rem 0.55rem' }}
-                              onClick={() => onViewInductionDoc(worker)}
-                              title="Print / View Official Lloyd Enhanced Induction Form"
-                            >
-                              <Printer size={15} />
-                            </button>
+                          <button
+                            className="btn btn-secondary"
+                            style={{ padding: '0.35rem 0.55rem' }}
+                            onClick={() => onViewInductionDoc(worker)}
+                            title="Print / View Official Lloyd Enhanced Induction Form"
+                          >
+                            <Printer size={15} />
+                          </button>
+                        )}
 
-                            <button
-                              id={`btn-generate-id-card-${worker.id}`}
-                              className="btn btn-secondary"
-                              style={{
-                                padding: '0.35rem 0.55rem',
-                                color: 'var(--info-text)',
-                                borderColor: 'var(--info-border)',
-                                backgroundColor: 'var(--info-bg)',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.25rem'
-                              }}
-                              onClick={() => onGenerateIdCard && onGenerateIdCard(worker)}
-                              title="Generate Temporary Gate Pass ID Card"
-                            >
-                              <CreditCard size={15} />
-                              <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>ID Card</span>
-                            </button>
-                          </>
+                        {canPrintIdCards && (
+                          <button
+                            id={`btn-generate-id-card-${worker.id}`}
+                            className="btn btn-secondary"
+                            style={{
+                              padding: '0.35rem 0.55rem',
+                              color: 'var(--info-text)',
+                              borderColor: 'var(--info-border)',
+                              backgroundColor: 'var(--info-bg)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.25rem'
+                            }}
+                            onClick={() => onGenerateIdCard && onGenerateIdCard(worker)}
+                            title="Generate Temporary Gate Pass ID Card"
+                          >
+                            <CreditCard size={15} />
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>ID Card</span>
+                          </button>
                         )}
 
                         {/* Admin Override Only for Admin */}
@@ -1371,7 +1460,24 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                 {worker.hr?.trade || 'Trade N/A'} • {worker.hr?.contractorName || 'Contractor N/A'}
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+                {canPrintIdCards && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{
+                      padding: '0.35rem 0.65rem',
+                      fontSize: '0.76rem',
+                      color: 'var(--info-text)',
+                      borderColor: 'var(--info-border)',
+                      backgroundColor: 'var(--info-bg)'
+                    }}
+                    onClick={() => onGenerateIdCard && onGenerateIdCard(worker)}
+                  >
+                    <CreditCard size={13} />
+                    <span>ID Card</span>
+                  </button>
+                )}
                 {canProcess && (
                   <button
                     type="button"

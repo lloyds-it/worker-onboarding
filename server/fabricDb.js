@@ -206,7 +206,15 @@ const upsertFallbackWorker = (workerId, updatedWorker, isPendingSync = false) =>
   }
   const exists = fallbackWorkersCache.some(w => w.id === workerId);
   if (exists) {
-    fallbackWorkersCache = fallbackWorkersCache.map(w => w.id === workerId ? { ...w, ...cleanRecord } : w);
+    fallbackWorkersCache = fallbackWorkersCache.map(w => {
+      if (w.id !== workerId) return w;
+      const existingPhoto = w?.hr?.photo || w?.photo || '';
+      const incomingPhoto = cleanRecord?.hr?.photo || cleanRecord?.photo || '';
+      const mergedHr = cleanRecord.hr
+        ? { ...w.hr, ...cleanRecord.hr, photo: incomingPhoto || existingPhoto }
+        : w.hr;
+      return { ...w, ...cleanRecord, hr: mergedHr };
+    });
   } else {
     fallbackWorkersCache = [cleanRecord, ...fallbackWorkersCache];
   }
@@ -1268,9 +1276,17 @@ export const dbGetAllWorkers = async () => {
         };
       });
 
-      // Preserve any locally-saved pending-sync records so Fabric reads never wipe unsynced worker submissions
+      // Preserve any locally-saved pending-sync records (and locally held photos) so Fabric reads never wipe unsynced data
+      const localById = new Map((fallbackWorkersCache || []).filter(Boolean).map(w => [w.id, w]));
       const pendingLocal = (fallbackWorkersCache || []).filter(w => w && w._fabricPendingSync);
-      const mergedById = new Map(records.map(r => [r.id, r]));
+      const mergedById = new Map(records.map(r => {
+        const localRec = localById.get(r.id);
+        const localPhoto = localRec?.hr?.photo || localRec?.photo || '';
+        if (!r.hr?.photo && localPhoto) {
+          return [r.id, { ...r, hr: { ...r.hr, photo: localPhoto } }];
+        }
+        return [r.id, r];
+      }));
       pendingLocal.forEach(p => {
         const existing = mergedById.get(p.id);
         if (!existing || new Date(p.updatedAt || 0).getTime() >= new Date(existing.updatedAt || 0).getTime()) {

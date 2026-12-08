@@ -126,6 +126,32 @@ export const WorkerProvider = ({ children }) => {
   const syncInFlightRef = useRef(false);
   const syncPromiseRef = useRef(null);
   const flushInFlightRef = useRef(false);
+  const removedPhotoIdsRef = useRef(new Set());
+
+  const preserveWorkerPhotos = useCallback((prevList, nextList) => {
+    if (!Array.isArray(nextList)) return [];
+    const prevPhotoMap = new Map();
+    if (Array.isArray(prevList)) {
+      prevList.forEach(w => {
+        const photo = w?.hr?.photo || w?.photo || '';
+        if (w?.id && photo) {
+          prevPhotoMap.set(w.id, photo);
+        }
+      });
+    }
+    return nextList.map(w => {
+      if (!w?.id || w?.hr?.photo || removedPhotoIdsRef.current.has(w.id)) return w;
+      const keptPhoto = prevPhotoMap.get(w.id);
+      if (!keptPhoto) return w;
+      return {
+        ...w,
+        hr: {
+          ...w.hr,
+          photo: keptPhoto
+        }
+      };
+    });
+  }, []);
 
   const mergeWorkersWithOutbox = useCallback((remoteList, outboxList) => {
     const base = Array.isArray(remoteList) ? [...remoteList] : [];
@@ -205,11 +231,15 @@ export const WorkerProvider = ({ children }) => {
             const activeOutbox = await getOutboxItems().catch(() => []);
             setPendingOutbox(activeOutbox);
             const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, activeOutbox);
-            setWorkers(mergedWorkers);
+            let finalWorkers = mergedWorkers;
+            setWorkers(prev => {
+              finalWorkers = preserveWorkerPhotos(prev, mergedWorkers);
+              return finalWorkers;
+            });
             setActiveWorker(prev => {
-              if (!prev) return mergedWorkers[0] || null;
-              const match = mergedWorkers.find(w => w.id === prev.id);
-              return match || mergedWorkers[0] || null;
+              if (!prev) return finalWorkers[0] || null;
+              const match = finalWorkers.find(w => w.id === prev.id);
+              return match || finalWorkers[0] || null;
             });
           }
         } else {
@@ -312,13 +342,14 @@ export const WorkerProvider = ({ children }) => {
           if (savedWorker && savedWorker.id) {
             lastMutationAtRef.current = Date.now();
             setWorkers(prev => {
-              const replaced = prev.map(w => (w.id === item.workerId || w.id === savedWorker.id ? savedWorker : w));
-              const exists = replaced.some(w => w.id === savedWorker.id);
-              const next = exists ? replaced : [savedWorker, ...replaced];
+              const mergedSaved = preserveWorkerPhotos(prev, [savedWorker])[0] || savedWorker;
+              const replaced = prev.map(w => (w.id === item.workerId || w.id === mergedSaved.id ? mergedSaved : w));
+              const exists = replaced.some(w => w.id === mergedSaved.id);
+              const next = exists ? replaced : [mergedSaved, ...replaced];
               saveWorkers(next);
               return next;
             });
-            setActiveWorker(prev => (prev && (prev.id === item.workerId || prev.id === savedWorker.id) ? savedWorker : prev));
+            setActiveWorker(prev => (prev && (prev.id === item.workerId || prev.id === savedWorker.id) ? (preserveWorkerPhotos([prev], [savedWorker])[0] || savedWorker) : prev));
           }
         } catch (err) {
           const isPermanentClientError = err?.status >= 400 && err?.status < 500 && err?.status !== 408 && err?.status !== 429;
@@ -1232,7 +1263,14 @@ export const WorkerProvider = ({ children }) => {
   };
 
   // Quick Photo Update (for HR / Admin from anywhere)
-  const updateWorkerPhoto = useCallback((workerId, photoUrl) => {
+  const updateWorkerPhoto = useCallback(async (workerId, photoUrl) => {
+    lastMutationAtRef.current = Date.now();
+    if (!photoUrl) {
+      removedPhotoIdsRef.current.add(workerId);
+    } else {
+      removedPhotoIdsRef.current.delete(workerId);
+    }
+
     setWorkers(prevWorkers => {
       const updated = prevWorkers.map(w => {
         if (w.id === workerId) {
@@ -1261,11 +1299,15 @@ export const WorkerProvider = ({ children }) => {
       return prev;
     });
 
-    // Persist live to Microsoft Fabric SQL Database
-    apiUpdateWorkerPhoto(workerId, photoUrl).catch(console.warn);
-
-    showToast('Worker photograph saved to Microsoft Fabric SQL database.', 'success');
-  }, []);
+    try {
+      await apiUpdateWorkerPhoto(workerId, photoUrl);
+      lastMutationAtRef.current = Date.now();
+      showToast('Worker photograph saved to Microsoft Fabric SQL database.', 'success');
+    } catch (err) {
+      console.warn('[WorkerContext] Photo save notice:', err);
+      showToast(`Photo updated on screen, but server save failed: ${err?.message || 'Network error'}`, 'danger');
+    }
+  }, [showToast]);
 
   // Save or update a contractor in Master Register (Fabric SQL + Local Store)
   const saveContractor = useCallback(async (formData, editId = null) => {

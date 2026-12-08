@@ -59,7 +59,7 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
       divisionCode: data?.divisionCode || hrData?.divisionCode || cwmsDivisionOptions[0]?.value || '',
       designationCode: defaultDesignation,
       areaCode: data?.areaCode || hrData?.areaCode || '601',
-      enteredBy: data?.enteredBy || hrData?.cwmsEnteredBy || loggedInOperator
+      enteredBy: (data?.enteredBy || hrData?.cwmsEnteredBy || loggedInOperator || '').toUpperCase()
     };
   };
 
@@ -88,15 +88,18 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
 
   useEffect(() => {
     if (!formData.enteredBy && loggedInOperator && !isDirtyRef.current) {
-      setFormData(prev => (prev.enteredBy ? prev : { ...prev, enteredBy: loggedInOperator }));
+      setFormData(prev => (prev.enteredBy ? prev : { ...prev, enteredBy: loggedInOperator.toUpperCase() }));
     }
   }, [loggedInOperator, formData.enteredBy]);
 
   const handleChange = (field, value) => {
     if (isReadOnly) return;
     isDirtyRef.current = true;
+    const normalizedValue = (typeof value === 'string' && field === 'enteredBy')
+      ? value.toUpperCase()
+      : value;
     setFormData(prev => {
-      const next = { ...prev, [field]: value };
+      const next = { ...prev, [field]: normalizedValue };
       if (field === 'cwmsSite') {
         const nextCats = cwmsAllCategories.filter(c => !c.site || String(c.site) === String(value));
         const nextDepts = cwmsAllDepts.filter(d => !d.site || String(d.site) === String(value));

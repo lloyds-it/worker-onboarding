@@ -183,6 +183,7 @@ const AppContent = () => {
   const [overrideWorker, setOverrideWorker] = useState(null);
   const [documentWorker, setDocumentWorker] = useState(null);
   const [idCardWorker, setIdCardWorker] = useState(null);
+  const [idCardBatchIds, setIdCardBatchIds] = useState([]);
 
   // Synchronize URL Hash with activeView and browser history
   useEffect(() => {
@@ -367,9 +368,15 @@ const AppContent = () => {
     navigate('induction_doc', worker?.id);
   };
 
-  const handleOpenIdCard = (worker) => {
-    if (currentRole !== ROLES.ADMIN) return;
-    setIdCardWorker(worker);
+  const handleOpenIdCard = (worker, batchIds = null) => {
+    if (currentRole !== ROLES.ADMIN && currentRole !== ROLES.HR) return;
+    if (Array.isArray(batchIds) && batchIds.length > 0) {
+      setIdCardBatchIds(batchIds);
+      setIdCardWorker(worker || workers.find(w => batchIds.includes(w.id)) || null);
+    } else {
+      setIdCardBatchIds([]);
+      setIdCardWorker(worker);
+    }
     navigate('id_card', worker?.id);
   };
 
@@ -567,17 +574,18 @@ const AppContent = () => {
                 )
               )}
 
-              {/* VIEW 9: TEMPORARY GATE PASS ID CARD GENERATOR (Admin Only) */}
+              {/* VIEW 9: TEMPORARY GATE PASS ID CARD GENERATOR (Admin & HR) */}
               {activeView === 'id_card' && (
-                currentRole === ROLES.ADMIN ? (
+                (currentRole === ROLES.ADMIN || currentRole === ROLES.HR) ? (
                   <TemporaryGatePassIdCard
                     initialWorker={idCardWorker || activeWorker || (workers && workers.length > 0 ? workers[0] : null)}
-                    onBack={() => navigate('admin_dashboard')}
+                    initialBatchIds={idCardBatchIds}
+                    onBack={() => navigate(currentRole === ROLES.ADMIN ? 'admin_dashboard' : 'pipeline')}
                   />
                 ) : (
                   <div style={{ padding: '3rem', textAlign: 'center', backgroundColor: 'var(--bg-surface)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-light)' }}>
                     <h3 style={{ color: 'var(--danger-solid)' }}>Access Restricted</h3>
-                    <p style={{ color: 'var(--text-muted)', marginTop: '0.5rem' }}>Only the Chief Administrator is authorized to generate or print Temporary Gate Pass ID Cards.</p>
+                    <p style={{ color: 'var(--text-muted)', marginTop: '0.5rem' }}>Only Administrators and HR Officers are authorized to generate or print Temporary Gate Pass ID Cards.</p>
                     <button className="btn btn-primary" onClick={() => navigate('pipeline')} style={{ marginTop: '1rem' }}>Back to Pipeline</button>
                   </div>
                 )

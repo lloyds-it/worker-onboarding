@@ -58,12 +58,12 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
       visionTest: data?.visionTest || 'Normal',
       hearingTest: data?.hearingTest || 'Normal',
       vertigoTest: data?.vertigoTest || 'Fit',
-      existingIllness: data?.existingIllness || 'No',
-      fitnessStatus: data?.fitnessStatus || '',
+      existingIllness: data?.existingIllness || 'NO',
+      fitnessStatus: data?.fitnessStatus || 'FIT',
       followUpDays: defaultFollowUpDays,
       followUpDate: data?.followUpDate || addDaysToIsoDate(defaultFollowUpDays),
-      examinerName: data?.examinerName || examiner,
-      remarks: data?.remarks || ''
+      examinerName: (data?.examinerName || examiner || '').toUpperCase(),
+      remarks: (data?.remarks || '').toUpperCase()
     };
   };
 
@@ -83,8 +83,9 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
       visionTest: prev.visionTest || 'Normal',
       hearingTest: prev.hearingTest || 'Normal',
       vertigoTest: prev.vertigoTest || 'Fit',
-      existingIllness: prev.existingIllness || 'No',
-      remarks: prev.remarks || 'Clinically fit for general industrial work.'
+      existingIllness: prev.existingIllness || 'NO',
+      fitnessStatus: prev.fitnessStatus || 'FIT',
+      remarks: prev.remarks || 'CLINICALLY FIT FOR GENERAL INDUSTRIAL WORK.'
     }));
   };
 
@@ -111,15 +112,18 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
 
   useEffect(() => {
     if (!initialData?.examinerName && loggedInExaminer && !isDirtyRef.current) {
-      setFormData(prev => (prev.examinerName ? prev : { ...prev, examinerName: loggedInExaminer }));
+      setFormData(prev => (prev.examinerName ? prev : { ...prev, examinerName: loggedInExaminer.toUpperCase() }));
     }
   }, [loggedInExaminer, initialData]);
 
   const handleVitalChange = (field, val) => {
     if (isReadOnly) return;
     isDirtyRef.current = true;
+    const normalizedVal = (typeof val === 'string' && ['examinerName', 'existingIllness', 'remarks'].includes(field))
+      ? val.toUpperCase()
+      : val;
     setFormData(prev => {
-      const next = { ...prev, [field]: val };
+      const next = { ...prev, [field]: normalizedVal };
 
       if (field === 'heightCm' || field === 'weightKg') {
         const h = field === 'heightCm' ? val : prev.heightCm;
@@ -142,7 +146,7 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
         if (val !== 'FIT' && prevRemarksIsDefaultFit(prev.remarks)) {
           next.remarks = '';
         } else if (val === 'FIT' && !prev.remarks?.trim()) {
-          next.remarks = 'Fit for heavy industrial plant work.';
+          next.remarks = 'FIT FOR HEAVY INDUSTRIAL PLANT WORK.';
         }
       }
 
@@ -175,7 +179,7 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
     }
   };
 
-  const prevRemarksIsDefaultFit = (text) => text === 'Fit for heavy industrial plant work.';
+  const prevRemarksIsDefaultFit = (text) => String(text || '').trim().toUpperCase() === 'FIT FOR HEAVY INDUSTRIAL PLANT WORK.';
 
   const handleSubmit = async (e) => {
     e.preventDefault();

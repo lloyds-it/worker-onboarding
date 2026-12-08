@@ -2217,6 +2217,22 @@ a {
   border: 1px solid var(--border-medium, #CBD5E1);
 }
 
+.id-batch-print-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+  width: 100%;
+}
+
+.id-batch-print-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
 /* PRINT MEDIA QUERIES FOR STANDARD CARD PRINTER OR A4 CARD PRINT */
 @media print {
   body {
@@ -2226,6 +2242,31 @@ a {
   .id-print-split-grid {
     display: block !important;
     width: 100% !important;
+  }
+
+  .id-batch-print-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 5mm !important;
+    width: 100% !important;
+  }
+
+  .id-batch-print-item {
+    display: block !important;
+    width: 100% !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .id-batch-print-item:nth-child(2n) {
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .id-batch-print-item:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
   }
 
   .id-dual-print-sheet {

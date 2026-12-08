@@ -35,7 +35,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
   const [topicsCovered, setTopicsCovered] = useState(() => resolveInitialTopics(initialData));
   const [ppeIssued, setPpeIssued] = useState(() => resolveInitialPpe(initialData));
   const [safetyOfficerName, setSafetyOfficerName] = useState(
-    initialData?.safetyOfficerName || defaultOfficerName
+    (initialData?.safetyOfficerName || defaultOfficerName || '').toUpperCase()
   );
   const [safetyDate, setSafetyDate] = useState(
     initialData?.safetyDate || new Date().toISOString().slice(0, 10)
@@ -63,7 +63,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
 
   useEffect(() => {
     if (!initialData?.safetyOfficerName && defaultOfficerName && !isDirtyRef.current) {
-      setSafetyOfficerName(prev => prev || defaultOfficerName);
+      setSafetyOfficerName(prev => prev || defaultOfficerName.toUpperCase());
     }
   }, [defaultOfficerName, initialData]);
 
@@ -278,7 +278,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
             value={ppeNotes}
             onChange={(e) => {
               isDirtyRef.current = true;
-              setPpeNotes(e.target.value);
+              setPpeNotes(e.target.value.toUpperCase());
             }}
             disabled={isReadOnly}
           />
@@ -296,7 +296,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
             value={safetyOfficerName}
             onChange={(e) => {
               isDirtyRef.current = true;
-              setSafetyOfficerName(e.target.value);
+              setSafetyOfficerName(e.target.value.toUpperCase());
             }}
             disabled={isReadOnly}
           />

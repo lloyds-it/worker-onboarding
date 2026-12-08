@@ -359,6 +359,17 @@ export const Sidebar = ({
               <FileText size={18} />
               <span>HR Reports &amp; Export</span>
             </button>
+
+            <button
+              id="nav-hr-id-cards"
+              className={`nav-item ${activeView === 'id_card' ? 'active' : ''}`}
+              onClick={() => setActiveView('id_card')}
+              data-tooltip="Gate Pass ID Cards"
+              title={isCollapsed ? "Gate Pass ID Cards" : undefined}
+            >
+              <CreditCard size={18} />
+              <span>Gate Pass ID Cards</span>
+            </button>
           </>
         )}
 
