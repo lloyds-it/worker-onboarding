@@ -161,6 +161,22 @@ const saveJsonStore = (filePath, data) => {
     console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
   }
 };
+
+export const flushJsonStoresSync = () => {
+  for (const [filePath, state] of asyncWriteState.entries()) {
+    if (!state?.latestData) continue;
+    try {
+      const dir = path.dirname(filePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${filePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(state.latestData), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmpPath, filePath);
+      state.pending = false;
+    } catch (e) {
+      console.warn(`[Local Store] Flush error for ${path.basename(filePath)}:`, e.message);
+    }
+  }
+};
 let activeAuthSession = {
   status: 'IDLE', // IDLE | PENDING | AUTHENTICATED | FAILED
   userCode: null,
@@ -413,8 +429,8 @@ export const resolveEffectiveStageAndStatus = (worker) => {
 
   return {
     stage: rawStage,
-    status: worker.status || (rawStage === 6 ? 'COMPLETED' : (rawStage === -1 ? 'FLAGGED' : 'IN_PROGRESS')),
-    completedAt: rawStage === 6 ? (worker.completedAt || worker.camp?.allocatedAt || worker.updatedAt || null) : null
+    status: worker.status || (rawStage === 7 ? 'COMPLETED' : (rawStage === -1 ? 'FLAGGED' : 'IN_PROGRESS')),
+    completedAt: rawStage === 7 ? (worker.completedAt || worker.camp?.allocatedAt || worker.updatedAt || null) : null
   };
 };
 
@@ -439,8 +455,12 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
         src.workerId,
         COALESCE(it.assignedWorkerId, ''),
         CASE
-          WHEN c.campName IS NOT NULL AND LTRIM(RTRIM(c.campName)) <> '' THEN 6
-          WHEN it.faceBiometricRegistered = 1 OR (it.itAdminSignature IS NOT NULL AND LTRIM(RTRIM(it.itAdminSignature)) <> '') THEN 5
+          WHEN c.campName IS NOT NULL AND LTRIM(RTRIM(c.campName)) <> '' THEN 7
+          WHEN it.faceBiometricRegistered = 1 OR (it.itAdminSignature IS NOT NULL AND LTRIM(RTRIM(it.itAdminSignature)) <> '') THEN 6
+          WHEN (
+            (hr.cwmsEnteredAt IS NOT NULL AND LTRIM(RTRIM(hr.cwmsEnteredAt)) <> '') OR
+            (hr.cwmsSite IS NOT NULL AND LTRIM(RTRIM(hr.cwmsSite)) <> '' AND hr.deptCode IS NOT NULL AND LTRIM(RTRIM(hr.deptCode)) <> '' AND hr.designationCode IS NOT NULL AND LTRIM(RTRIM(hr.designationCode)) <> '')
+          ) AND (s.briefingDone = 1 OR (s.safetyOfficerName IS NOT NULL AND LTRIM(RTRIM(s.safetyOfficerName)) <> '')) THEN 5
           WHEN s.briefingDone = 1 OR (s.safetyOfficerName IS NOT NULL AND LTRIM(RTRIM(s.safetyOfficerName)) <> '') THEN 4
           WHEN m.fitnessStatus IN ('FIT', 'FIT_WITH_PRECAUTIONS', 'FIT_WITH_FOLLOW_UP') THEN 3
           WHEN m.fitnessStatus = 'UNFIT' THEN -1
@@ -493,7 +513,7 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
     const mismatchRes = await targetPool.request().query(`
       SELECT
         w.id, w.assignedWorkerId, w.stage, w.status, w.updatedAt, w.completedAt,
-        hr.submittedByRole, hr.hrReviewedAt,
+        hr.submittedByRole, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.cwmsEnteredAt,
         m.fitnessStatus, m.examinedAt,
         s.briefingDone, s.safetyOfficerName, s.inductedAt,
         it.assignedWorkerId AS itAssignedId, it.faceBiometricRegistered, it.itAdminSignature, it.enrolledAt,
@@ -512,10 +532,20 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
         status: row.status,
         updatedAt: row.updatedAt,
         completedAt: row.completedAt,
-        hr: (row.submittedByRole || row.hrReviewedAt) ? { submittedByRole: row.submittedByRole, hrReviewedAt: row.hrReviewedAt } : null,
+        hr: {
+          submittedByRole: row.submittedByRole || '',
+          hrReviewedAt: row.hrReviewedAt || '',
+          cwmsSite: row.cwmsSite || '',
+          deptCode: row.deptCode || '',
+          designationCode: row.designationCode || '',
+          cwmsEnteredAt: row.cwmsEnteredAt || ''
+        },
+        cwms: (row.cwmsEnteredAt || (row.cwmsSite && row.deptCode && row.designationCode))
+          ? { cwmsSite: row.cwmsSite, deptCode: row.deptCode, designationCode: row.designationCode, submittedAt: row.cwmsEnteredAt || null }
+          : null,
         medical: row.fitnessStatus ? { fitnessStatus: row.fitnessStatus, examinedAt: row.examinedAt } : null,
         safety: (row.briefingDone !== null || row.safetyOfficerName) ? { briefingDone: !!row.briefingDone, safetyOfficerName: row.safetyOfficerName, inductedAt: row.inductedAt } : null,
-        it: (row.faceBiometricRegistered !== null || row.itAdminSignature) ? { faceBiometricRegistered: !!row.faceBiometricRegistered, itAdminSignature: row.itAdminSignature, enrolledAt: row.enrolledAt } : null,
+        it: (row.faceBiometricRegistered !== null || row.itAdminSignature || row.enrolledAt) ? { faceBiometricRegistered: !!row.faceBiometricRegistered, itAdminSignature: row.itAdminSignature, enrolledAt: row.enrolledAt } : null,
         camp: (row.campName || row.gatePassActive) ? { campName: row.campName, gatePassActive: !!row.gatePassActive, allocatedAt: row.allocatedAt } : null
       };
       const resolved = resolveEffectiveStageAndStatus(candidate);
@@ -1051,11 +1081,12 @@ export const testFabricConnection = async () => {
 export const flushPendingSyncToFabric = async () => {
   const pending = (fallbackWorkersCache || []).filter(w => w && w._fabricPendingSync);
   if (!pending.length) return 0;
-  await connectToFabric();
+  await connectToFabricFast(3000);
   if (!pool || !pool.connected) return 0;
 
   let flushed = 0;
   for (const w of pending) {
+    let allSucceeded = true;
     try {
       await dbRegisterWorkerHR(w);
       if (w.medical?.fitnessStatus || w.medical?.examinerName) {
@@ -1064,7 +1095,18 @@ export const flushPendingSyncToFabric = async () => {
       if (w.safety?.briefingDone || w.safety?.safetyOfficerName) {
         await dbUpdateSafety(w.id, w.safety, w);
       }
-      if (w.it?.faceBiometricRegistered || w.it?.itAdminSignature) {
+      if (w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode)) {
+        await dbUpdateCwmsData(w.id, w.cwms || {
+          cwmsSite: w.hr?.cwmsSite || '',
+          categoryCode: w.hr?.categoryCode || '',
+          deptCode: w.hr?.deptCode || '',
+          divisionCode: w.hr?.divisionCode || '',
+          designationCode: w.hr?.designationCode || '',
+          areaCode: w.hr?.areaCode || '601',
+          enteredBy: w.hr?.cwmsEnteredBy || ''
+        }, w);
+      }
+      if (w.it?.faceBiometricRegistered || w.it?.itAdminSignature || w.it?.cwmsSyncStatus || w.it?.enrolledAt) {
         await dbUpdateIT(w.id, w.it, w);
       }
       if (w.camp?.campName) {
@@ -1072,7 +1114,11 @@ export const flushPendingSyncToFabric = async () => {
       }
       flushed += 1;
     } catch (err) {
+      allSucceeded = false;
       console.warn(`[Microsoft Fabric] Pending sync flush error for ${w.id}:`, err.message);
+    }
+    if (!allSucceeded || !pool || !pool.connected) {
+      upsertFallbackWorker(w.id, w, true);
     }
   }
   return flushed;
@@ -1240,7 +1286,7 @@ export const dbGetAllWorkers = async () => {
             safetyDate: row.safetyDate || '',
             inductedAt: row.inductedAt || null
           } : null,
-          it: (row.faceBiometricRegistered !== null || row.itAdminSignature || row.cwmsSyncStatus) ? {
+          it: (row.faceBiometricRegistered !== null || row.itAdminSignature || row.cwmsSyncStatus || row.enrolledAt || row.itDate) ? {
             faceBiometricRegistered: !!row.faceBiometricRegistered,
             cwmsRegistered: !!row.cwmsRegistered,
             campusMasterUploaded: !!row.campusMasterUploaded,
@@ -1276,22 +1322,56 @@ export const dbGetAllWorkers = async () => {
         };
       });
 
-      // Preserve any locally-saved pending-sync records (and locally held photos) so Fabric reads never wipe unsynced data
-      const localById = new Map((fallbackWorkersCache || []).filter(Boolean).map(w => [w.id, w]));
-      const pendingLocal = (fallbackWorkersCache || []).filter(w => w && w._fabricPendingSync);
+      // Preserve any locally-held records missing from Fabric or newer in local cache (plus photos), so Fabric reads never wipe local data
+      const localList = Array.isArray(fallbackWorkersCache) ? fallbackWorkersCache.filter(Boolean) : [];
+      const localById = new Map(localList.map(w => [w.id, w]));
       const mergedById = new Map(records.map(r => {
         const localRec = localById.get(r.id);
         const localPhoto = localRec?.hr?.photo || localRec?.photo || '';
-        if (!r.hr?.photo && localPhoto) {
-          return [r.id, { ...r, hr: { ...r.hr, photo: localPhoto } }];
-        }
-        return [r.id, r];
+        const mergedRecord = (!r.hr?.photo && localPhoto)
+          ? { ...r, hr: { ...r.hr, photo: localPhoto } }
+          : r;
+        return [r.id, mergedRecord];
       }));
-      pendingLocal.forEach(p => {
-        const existing = mergedById.get(p.id);
-        if (!existing || new Date(p.updatedAt || 0).getTime() >= new Date(existing.updatedAt || 0).getTime()) {
-          const resolved = resolveEffectiveStageAndStatus(p);
-          mergedById.set(p.id, { ...p, ...resolved });
+      localList.forEach(localRec => {
+        const existing = mergedById.get(localRec.id);
+        if (!existing) {
+          const resolved = resolveEffectiveStageAndStatus(localRec);
+          mergedById.set(localRec.id, { ...localRec, ...resolved, _fabricPendingSync: true });
+          return;
+        }
+        const localUpdatedMs = toTimeMs(localRec.updatedAt);
+        const fabricUpdatedMs = toTimeMs(existing.updatedAt);
+        const isLocalNewer = Boolean(localRec._fabricPendingSync) && localUpdatedMs >= fabricUpdatedMs;
+        const hasNewerLocalStage = localUpdatedMs > fabricUpdatedMs && (
+          Number(localRec.stage || 0) >= Number(existing.stage || 0) ||
+          (!existing.it && Boolean(localRec.it)) ||
+          (!existing.cwms && Boolean(localRec.cwms)) ||
+          (!existing.camp && Boolean(localRec.camp))
+        );
+        if (isLocalNewer || hasNewerLocalStage) {
+          const resolved = resolveEffectiveStageAndStatus({
+            ...existing,
+            ...localRec,
+            hr: { ...existing.hr, ...localRec.hr, photo: localRec.hr?.photo || existing.hr?.photo || '' },
+            medical: localRec.medical || existing.medical,
+            safety: localRec.safety || existing.safety,
+            cwms: localRec.cwms || existing.cwms,
+            it: localRec.it || existing.it,
+            camp: localRec.camp || existing.camp
+          });
+          mergedById.set(localRec.id, {
+            ...existing,
+            ...localRec,
+            ...resolved,
+            hr: { ...existing.hr, ...localRec.hr, photo: localRec.hr?.photo || existing.hr?.photo || '' },
+            medical: localRec.medical || existing.medical,
+            safety: localRec.safety || existing.safety,
+            cwms: localRec.cwms || existing.cwms,
+            it: localRec.it || existing.it,
+            camp: localRec.camp || existing.camp,
+            _fabricPendingSync: true
+          });
         }
       });
       const finalRecords = Array.from(mergedById.values()).sort(

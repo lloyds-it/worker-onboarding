@@ -51,7 +51,8 @@ import {
   dbSaveLocation,
   dbDeleteLocation,
   dbGetDropdownMasters,
-  dbSaveDropdownMasters
+  dbSaveDropdownMasters,
+  flushJsonStoresSync
 } from './fabricDb.js';
 import {
   notifyNextStageUsers,
@@ -73,9 +74,6 @@ const PORT = process.env.PORT || 5000;
 const resolveJwtSecret = () => {
   const fromEnv = (process.env.JWT_SECRET || '').trim();
   if (fromEnv && fromEnv.length >= 32) return fromEnv;
-  if (process.env.NODE_ENV === 'production' && !fromEnv) {
-    throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
-  }
   if (fromEnv) return fromEnv;
   const secretPath = path.join(process.cwd(), 'server', 'data', '.jwt_secret');
   try {
@@ -87,6 +85,9 @@ const resolveJwtSecret = () => {
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const generated = crypto.randomBytes(48).toString('hex');
     fs.writeFileSync(secretPath, generated, { mode: 0o600 });
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('[Security] Notice: JWT_SECRET missing from .env; using persisted CSPRNG key in server/data/.jwt_secret.');
+    }
     return generated;
   } catch (e) {
     return crypto.randomBytes(48).toString('hex');
@@ -175,7 +176,7 @@ const resetRateLimiter = createRateLimiter({
 });
 const workersReadLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  max: 120,
+  max: 600,
   message: 'Worker roster refresh rate limit exceeded. Please wait a moment.'
 });
 const adminHeavyLimiter = createRateLimiter({
@@ -2455,5 +2456,13 @@ const startServer = () => {
     setInterval(() => { processDueMedicalFollowUps(); }, 15 * 60 * 1000);
   });
 };
+
+const handleGracefulShutdown = (signal) => {
+  console.log(`[Server] Received ${signal}, flushing local JSON stores before exit...`);
+  flushJsonStoresSync();
+  process.exit(0);
+};
+process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
 
 startServer();
