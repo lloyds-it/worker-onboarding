@@ -7,6 +7,12 @@ import {
   CWMS_DIVISIONS,
   CWMS_DESIGNATIONS
 } from './cwmsMasters.js';
+import {
+  CAMP_HIERARCHY,
+  EXCEL_CAMPS,
+  EXCEL_BLOCKS,
+  EXCEL_BEDS
+} from './campMasters.js';
 
 export const ROLES = {
   ADMIN: 'ADMIN',
@@ -77,12 +83,11 @@ export const ID_TYPES = [
   'Passport'
 ];
 
-export const CAMPS = [
-  'Gondwana Phase 3',
-  'Gondwana Phase 4'
-];
+export { CAMP_HIERARCHY };
 
-export const BLOCKS = ['Block A', 'Block B', 'Block C', 'Block D'];
+export const CAMPS = EXCEL_CAMPS;
+
+export const BLOCKS = EXCEL_BLOCKS;
 
 export const SAFETY_TOPICS = [
   'General Site Rules & Hazardous Zones',
@@ -139,12 +144,8 @@ export const DEFAULT_DROPDOWN_MASTERS = {
   ppeItems: PPE_ITEMS,
   camps: CAMPS,
   blocks: BLOCKS,
-  beds: [
-    { value: 'Bed 1', label: 'Bed 1 (Lower Bunk)' },
-    { value: 'Bed 2', label: 'Bed 2 (Upper Bunk)' },
-    { value: 'Bed 3', label: 'Bed 3 (Lower Bunk)' },
-    { value: 'Bed 4', label: 'Bed 4 (Upper Bunk)' }
-  ],
+  beds: EXCEL_BEDS,
+  campHierarchy: CAMP_HIERARCHY,
   contractorDepartments: ['Civil', 'Mechanical', 'Electrical', 'Other'],
   cwmsSites: CWMS_SITES,
   cwmsAreaCodes: CWMS_AREA_CODES,
@@ -158,8 +159,15 @@ export const mergeDropdownMasters = (raw) => {
   const incoming = raw && typeof raw === 'object' ? raw : {};
   const result = {};
   Object.keys(DEFAULT_DROPDOWN_MASTERS).forEach((key) => {
+    const defVal = DEFAULT_DROPDOWN_MASTERS[key];
     const val = incoming[key];
-    result[key] = Array.isArray(val) && val.length > 0 ? val : DEFAULT_DROPDOWN_MASTERS[key];
+    if (Array.isArray(defVal)) {
+      result[key] = Array.isArray(val) && val.length > 0 ? val : defVal;
+    } else if (defVal && typeof defVal === 'object') {
+      result[key] = val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length > 0 ? val : defVal;
+    } else {
+      result[key] = val !== undefined ? val : defVal;
+    }
   });
   return result;
 };

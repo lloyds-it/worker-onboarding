@@ -18,7 +18,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { useAuth } from '../../context/AuthContext';
 import { getDepartmentStats } from '../../services/reportService';
 import { getMedicalFitnessMeta } from '../../services/validationService';
-import { TRADES, PPE_ITEMS, CAMPS, BLOCKS, ROLES } from '../../types/constants';
+import { TRADES, PPE_ITEMS, CAMPS, BLOCKS, CAMP_HIERARCHY, ROLES } from '../../types/constants';
 
 const ROLE_TAB_MAP = {
   [ROLES.HR]: 'hr',
@@ -596,16 +596,18 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
           <div className="dashboard-grid">
             {activeCamps.map(campName => {
               const occupiedCount = workers.filter(w => w.camp?.campName === campName).length;
-              const campData = stats.camp[campName] || { capacity: 120, occupied: occupiedCount };
-              const vacant = campData.capacity - campData.occupied;
-              const occRate = ((campData.occupied / campData.capacity) * 100).toFixed(1);
+              const hierarchyCap = dropdownMasters?.campHierarchy?.[campName]?.totalCapacity ?? CAMP_HIERARCHY?.[campName]?.totalCapacity ?? 0;
+              const campData = stats.camp[campName] || { capacity: hierarchyCap, occupied: occupiedCount };
+              const capacity = Number(campData.capacity || hierarchyCap || 0);
+              const vacant = Math.max(0, capacity - campData.occupied);
+              const occRate = capacity > 0 ? ((campData.occupied / capacity) * 100).toFixed(1) : '0.0';
 
               return (
                 <div key={campName} className="stat-card" style={{ flexDirection: 'column', gap: '0.75rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
                     <div>
                       <h3 style={{ fontSize: '0.9rem', color: 'var(--text-primary)', fontWeight: 800 }}>{campName}</h3>
-                      <div className="stat-value">{campData.occupied} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {campData.capacity} Beds</span></div>
+                      <div className="stat-value">{campData.occupied} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {capacity} Beds</span></div>
                     </div>
                     <div className="stat-icon" style={{ backgroundColor: 'var(--warning-bg)', color: 'var(--warning-solid)' }}>
                       <Home size={22} />
@@ -618,12 +620,53 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                       <span style={{ fontWeight: 700 }}>{occRate}% ({vacant} Vacant)</span>
                     </div>
                     <div style={{ height: '8px', backgroundColor: 'var(--bg-surface-subtle)', borderRadius: '4px', overflow: 'hidden' }}>
-                      <div style={{ width: `${occRate}%`, height: '100%', backgroundColor: 'var(--warning-solid)', borderRadius: '4px' }}></div>
+                      <div style={{ width: `${Math.min(100, Number(occRate))}%`, height: '100%', backgroundColor: 'var(--warning-solid)', borderRadius: '4px' }}></div>
                     </div>
                   </div>
                 </div>
               );
             })}
+          </div>
+
+          {/* Block & Room Strength Master Summary */}
+          <div className="table-card" style={{ marginBottom: '1.25rem' }}>
+            <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <h4 style={{ fontWeight: 700, fontSize: '0.95rem', margin: 0 }}>Camp Block &amp; Room Capacity Directory</h4>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Total Capacity: {Object.values(dropdownMasters?.campHierarchy || CAMP_HIERARCHY).reduce((s, c) => s + Number(c?.totalCapacity || 0), 0)} Beds
+              </span>
+            </div>
+            <div className="data-table-wrapper" style={{ maxHeight: '320px', overflowY: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Camp Facility</th>
+                    <th>Block</th>
+                    <th style={{ textAlign: 'right' }}>Rooms</th>
+                    <th style={{ textAlign: 'right' }}>Bed Strength</th>
+                    <th style={{ textAlign: 'right' }}>Allocated in Portal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeCamps.flatMap(campName => {
+                    const blocksMap = (dropdownMasters?.campHierarchy || CAMP_HIERARCHY)?.[campName]?.blocks || {};
+                    return Object.entries(blocksMap).map(([blkName, roomsArr]) => {
+                      const blkCap = (roomsArr || []).reduce((s, r) => s + Number(r?.capacity || 0), 0);
+                      const blkOcc = workers.filter(w => w.camp?.campName === campName && w.camp?.blockNumber === blkName).length;
+                      return (
+                        <tr key={`${campName}-${blkName}`}>
+                          <td style={{ fontWeight: 700 }}>{campName}</td>
+                          <td><span className="badge badge-info">{blkName}</span></td>
+                          <td style={{ textAlign: 'right' }}>{roomsArr.length}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 700 }}>{blkCap}</td>
+                          <td style={{ textAlign: 'right' }}>{blkOcc}</td>
+                        </tr>
+                      );
+                    });
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Bed Allocation Roster */}

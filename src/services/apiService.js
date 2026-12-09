@@ -445,6 +445,12 @@ export const apiGetWorkers = async (options = {}) => {
       cache: 'no-store',
       signal: AbortSignal.timeout(45000)
     });
+    if (res.status === 401 || res.status === 403) {
+      const errJson = await res.json().catch(() => ({}));
+      const err = new Error(errJson.error || `Session unauthorized (HTTP ${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
@@ -457,7 +463,7 @@ export const apiGetWorkers = async (options = {}) => {
       throw new Error(errJson.error || `Failed to refresh workers (HTTP ${res.status})`);
     }
   } catch (err) {
-    if (!allowCacheFallback) {
+    if (!allowCacheFallback || err?.status === 401 || err?.status === 403) {
       throw err;
     }
     console.warn('[API] Could not fetch remote workers, falling back to local cache:', err);
@@ -531,6 +537,27 @@ export const apiUpdateWorkerPhoto = async (workerId, photoUrl) => {
     signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
   });
   return await parseWriteResponse(res, 'Failed to save candidate photograph.');
+};
+
+/**
+ * Fetch worker photos on demand for visible rows/cards/modals
+ */
+export const apiGetWorkerPhotos = async (workerIds = []) => {
+  const cleanIds = Array.from(new Set((workerIds || []).map(id => String(id || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return {};
+  try {
+    const res = await fetch(`${API_BASE}/workers/photos`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ ids: cleanIds }),
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!res.ok) return {};
+    const json = await res.json().catch(() => ({}));
+    return (json && json.success && json.photos && typeof json.photos === 'object') ? json.photos : {};
+  } catch (e) {
+    return {};
+  }
 };
 
 /**
@@ -664,21 +691,13 @@ export const apiUpdateCamp = async (workerId, campData, updatedWorker) => {
  * Admin Stage Override (Authorized Admin)
  */
 export const apiOverrideWorker = async (workerId, stage, status = null) => {
-  try {
-    const res = await fetch(`${API_BASE}/workers/${workerId}/override`, {
-      method: 'PATCH',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ stage, status }),
-      signal: AbortSignal.timeout(5000)
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json.data;
-    }
-  } catch (err) {
-    console.warn('[API] Stage override saved locally.');
-  }
-  return { id: workerId, stage, status };
+  const res = await fetch(`${API_BASE}/workers/${workerId}/override`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ stage, status }),
+    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
+  });
+  return await parseWriteResponse(res, 'Failed to apply admin stage override.');
 };
 
 /**
@@ -847,4 +866,90 @@ export const apiSaveDropdownMasters = async (config) => {
     throw new Error(json.error || `Failed to save dropdown masters (HTTP ${res.status})`);
   }
   return json.data;
+};
+
+// ============================================================================
+// EMAIL NOTIFICATIONS, SMTP DIAGNOSTICS & END-OF-DAY DAILY REPORT API
+// ============================================================================
+
+export const apiGetEmailNotificationDiagnostics = async () => {
+  const res = await fetch(`${API_BASE}/notifications/emails`, {
+    headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to load email notification logs (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiSendTestEmail = async (to) => {
+  const res = await fetch(`${API_BASE}/notifications/test-email`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ to }),
+    signal: AbortSignal.timeout(30000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to send test email (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiGetDailyReportConfig = async () => {
+  const res = await fetch(`${API_BASE}/notifications/daily-report/config`, {
+    headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to load daily report configuration (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiUpdateDailyReportConfig = async (payload) => {
+  const res = await fetch(`${API_BASE}/notifications/daily-report/config`, {
+    method: 'PUT',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to update daily report configuration (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiGetDailyReportPreview = async (date = '') => {
+  const query = date ? `?date=${encodeURIComponent(date)}` : '';
+  const res = await fetch(`${API_BASE}/notifications/daily-report/preview${query}`, {
+    headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(20000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to build daily summary preview (HTTP ${res.status})`);
+  }
+  return json.summary;
+};
+
+export const apiSendDailyReportNow = async (payload = {}) => {
+  const res = await fetch(`${API_BASE}/notifications/daily-report/send-now`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(35000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to dispatch daily summary report (HTTP ${res.status})`);
+  }
+  return json;
 };

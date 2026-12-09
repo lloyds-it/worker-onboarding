@@ -1,5 +1,6 @@
 // Storage Service for Workers
 import { STAGES } from '../types/constants.js';
+import { saveCachedWorkersIdb, clearCachedWorkersIdb, clearAllResilienceStoresIdb } from './outboxService.js';
 
 const WORKER_STORAGE_KEY = 'lloyd_workers_master_v2';
 
@@ -50,31 +51,58 @@ export const clearStoredWorkers = () => {
   } catch (err) {
     console.error('Failed to clear workers storage:', err);
   }
+  void clearCachedWorkersIdb();
 };
 
+export const clearAllSensitiveClientStorage = () => {
+  clearStoredWorkers();
+  void clearAllResilienceStoresIdb();
+};
+
+const MAX_LOCAL_STORAGE_WORKERS_BYTES = 2400000;
+
 const buildCompactWorkersCache = (workers) => {
-  return workers.map(w => (
-    w?.hr?.photo
-      ? { ...w, hr: { ...w.hr, photo: '' } }
-      : w
-  ));
+  return workers.map(w => {
+    const hasPhoto = Boolean(String(w?.hr?.photo || w?.photo || '').trim() || w?.hr?.hasPhoto || w?.hasPhoto);
+    if (!w?.hr) {
+      return w?.photo ? { ...w, photo: '', hasPhoto } : w;
+    }
+    return {
+      ...w,
+      photo: '',
+      hasPhoto,
+      hr: { ...w.hr, photo: '', hasPhoto }
+    };
+  });
 };
 
 export const saveWorkers = (workers) => {
   if (!Array.isArray(workers)) return;
+  const compact = workers.length > 25 ? buildCompactWorkersCache(workers) : workers;
+  if (workers.length > 25) {
+    void saveCachedWorkersIdb(compact);
+  }
   try {
-    // Skip attempting multi-MB base64 photo JSON writes that exceed localStorage quota (~5MB) and freeze the UI thread
-    if (workers.length > 25) {
-      localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(buildCompactWorkersCache(workers)));
+    const payload = JSON.stringify(compact);
+    if (payload.length <= MAX_LOCAL_STORAGE_WORKERS_BYTES) {
+      localStorage.setItem(WORKER_STORAGE_KEY, payload);
       return;
     }
-    localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(workers));
+    // Keep only the latest slice in localStorage so Chrome's ~5MB quota never overflows and blocks auth/session keys; full roster lives in IndexedDB
+    let sliceCount = Math.min(compact.length, Math.max(100, Math.floor((compact.length * MAX_LOCAL_STORAGE_WORKERS_BYTES) / payload.length)));
+    while (sliceCount >= 50) {
+      const partial = JSON.stringify(compact.slice(0, sliceCount));
+      if (partial.length <= MAX_LOCAL_STORAGE_WORKERS_BYTES) {
+        localStorage.setItem(WORKER_STORAGE_KEY, partial);
+        return;
+      }
+      sliceCount = Math.floor(sliceCount * 0.75);
+    }
+    localStorage.removeItem(WORKER_STORAGE_KEY);
   } catch (err) {
     try {
-      localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(buildCompactWorkersCache(workers)));
-    } catch (compactErr) {
-      console.warn('Failed to save workers cache:', compactErr);
-    }
+      localStorage.removeItem(WORKER_STORAGE_KEY);
+    } catch (e) { }
   }
 };
 

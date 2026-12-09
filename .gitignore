@@ -18,15 +18,19 @@ dist/
 dist-ssr/
 *.local
 
-# Environment variables & secrets (CRITICAL: Never commit .env)
+# Environment variables, secrets & runtime PII data (CRITICAL: Never commit)
 .env
 .env.production
 .env.development.local
 .env.test.local
 .env.production.local
 server/data/*.json
+server/data/*.json.*
 server/data/.jwt_secret
 server/data/.store_key
+*.xlsx
+*.xls
+antigravity-logs-*.zip
 
 # Editor directories and files
 .vscode/*

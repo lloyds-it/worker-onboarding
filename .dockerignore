@@ -1,0 +1,16 @@
+.git
+.gitignore
+node_modules
+dist
+.env
+.env.*
+!.env.example
+server/data
+*.xlsx
+*.xls
+*.zip
+*.log
+*.docx
+.vscode
+scratch
+tests

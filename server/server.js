@@ -32,6 +32,9 @@ import {
   startDeviceCodeLogin,
   getAuthStatus,
   dbGetAllWorkers,
+  dbGetWorkerById,
+  dbGetDueMedicalFollowUpWorkers,
+  dbGetWorkerPhotos,
   dbRegisterWorkerHR,
   dbUpdateWorkerPhoto,
   dbUpdateMedical,
@@ -52,6 +55,14 @@ import {
   dbDeleteLocation,
   dbGetDropdownMasters,
   dbSaveDropdownMasters,
+  dbSyncAllUsers,
+  dbDeleteUserById,
+  dbSaveAppConfig,
+  dbSyncEmailLogsBatch,
+  dbSyncMasterSnapshotToFabric,
+  dbHydrateStoresFromFabricIfMissing,
+  getActiveFabricPool,
+  closeFabricPool,
   flushJsonStoresSync
 } from './fabricDb.js';
 import {
@@ -61,7 +72,15 @@ import {
   sendMedicalFollowUpEmail,
   getEmailLogs,
   getSmtpStatus,
-  sendTestEmail
+  sendTestEmail,
+  getStageRecipientCoverage,
+  getDailyReportConfig,
+  updateDailyReportConfig,
+  buildDailySummaryReport,
+  sendDailySummaryReport,
+  shouldTriggerAutoDailySummaryNow,
+  getIstDateKey,
+  normalizeEmailList
 } from './emailService.js';
 import { pushWorkerToCwms } from './cwmsService.js';
 
@@ -71,25 +90,32 @@ const app = express();
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
-const resolveJwtSecret = () => {
+export const resolveJwtSecret = () => {
   const fromEnv = (process.env.JWT_SECRET || '').trim();
-  if (fromEnv && fromEnv.length >= 32) return fromEnv;
-  if (fromEnv) return fromEnv;
+  if (fromEnv) {
+    if (process.env.NODE_ENV === 'production' && fromEnv.length < 32) {
+      throw new Error('Fatal: JWT_SECRET must be at least 32 characters in production.');
+    }
+    return fromEnv;
+  }
   const secretPath = path.join(process.cwd(), 'server', 'data', '.jwt_secret');
   try {
     if (fs.existsSync(secretPath)) {
       const existing = fs.readFileSync(secretPath, 'utf8').trim();
       if (existing.length >= 32) return existing;
     }
+    if (process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true') {
+      console.warn('[Security] Notice: JWT_SECRET missing from .env; generating persisted CSPRNG key in server/data/.jwt_secret.');
+    }
     const dir = path.dirname(secretPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const generated = crypto.randomBytes(48).toString('hex');
     fs.writeFileSync(secretPath, generated, { mode: 0o600 });
-    if (process.env.NODE_ENV === 'production') {
-      console.warn('[Security] Notice: JWT_SECRET missing from .env; using persisted CSPRNG key in server/data/.jwt_secret.');
-    }
     return generated;
   } catch (e) {
+    if (process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true') {
+      throw new Error('Fatal: Unable to load or persist a >= 32-character JWT_SECRET in production.');
+    }
     return crypto.randomBytes(48).toString('hex');
   }
 };
@@ -107,7 +133,7 @@ app.use(helmet({
       imgSrc: ["'self'", "data:", "blob:", "https:"],
       connectSrc: isProdEnv
         ? ["'self'", process.env.APP_URL].filter(Boolean)
-        : ["'self'", "http://localhost:5173", "http://127.0.0.1:5173", "ws://localhost:5173"],
+        : ["'self'", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173", "ws://localhost:3000", "ws://localhost:5173"],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       frameAncestors: ["'none'"],
@@ -121,6 +147,8 @@ app.use(helmet({
 // 2. Strict CORS Configuration
 const allowedOrigins = [
   'https://taskai.lloyds.in',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
   'http://localhost:5000',
   'http://127.0.0.1:5000',
   'http://localhost:5050',
@@ -200,8 +228,12 @@ app.use((req, res, next) => {
         return origJson(body);
       }
       zlib.gzip(payload, { level: 6 }, (err, compressed) => {
-        if (err || res.headersSent) {
-          return origJson(body);
+        if (res.headersSent || res.writableEnded) {
+          return;
+        }
+        if (err) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.end(payload);
         }
         res.setHeader('Content-Encoding', 'gzip');
         res.setHeader('Vary', 'Accept-Encoding');
@@ -229,12 +261,17 @@ app.use((req, res, next) => {
 // In-memory rate limiting map for login attempts
 const loginAttempts = new Map();
 
-// Default Account Seed Configurations (Passwords hashed with bcrypt)
+// Default Account Seed Configurations (Reads from env; never falls back to hardcoded plaintext strings)
 const DEFAULT_ACCOUNT_PASSWORDS = {
-  'USR-ADMIN-01': process.env.ADMIN_PASSWORD || 'Lloyds@2026#',
-  'USR-LEAD-01': process.env.LEADERSHIP_PASSWORD || 'Lloyds@2026#',
-  'USR-CONT-01': process.env.CONTRACTOR_PASSWORD || 'Lloyds@2026#',
-  'USR-CWMS-01': process.env.CWMS_PASSWORD || 'Lloyds@2026#'
+  'USR-ADMIN-01': process.env.ADMIN_PASSWORD || '',
+  'USR-LEAD-01': process.env.LEADERSHIP_PASSWORD || '',
+  'USR-CONT-01': process.env.CONTRACTOR_PASSWORD || '',
+  'USR-CWMS-01': process.env.CWMS_PASSWORD || ''
+};
+
+const hashSeedPassword = (raw) => {
+  const val = String(raw || '').trim();
+  return val ? bcrypt.hashSync(val, 10) : null;
 };
 
 const SYSTEM_ACCOUNTS = [
@@ -243,7 +280,7 @@ const SYSTEM_ACCOUNTS = [
     name: 'Kolli Hemanth',
     email: (process.env.ADMIN_EMAIL || 'hmk@lloyds.in').toLowerCase(),
     aliases: ['admin', 'hmk@lloyds.in', 'hmk', 'kolli', 'kolli.hemanth', 'admin@lloyds.in'],
-    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-ADMIN-01'], 10),
+    passwordHash: hashSeedPassword(DEFAULT_ACCOUNT_PASSWORDS['USR-ADMIN-01']),
     role: 'ADMIN',
     designation: 'Site Administrator & Chief Director',
     department: 'Site Administration & Master Control',
@@ -254,7 +291,7 @@ const SYSTEM_ACCOUNTS = [
     name: 'Leadership',
     email: (process.env.LEADERSHIP_EMAIL || 'leadership@lloyds.in').toLowerCase(),
     aliases: ['leadership', 'president', 'director', 'leadership@lloyds.in', 'president@lloyds.in', 'director@lloyds.in'],
-    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-LEAD-01'], 10),
+    passwordHash: hashSeedPassword(DEFAULT_ACCOUNT_PASSWORDS['USR-LEAD-01']),
     role: 'LEADERSHIP',
     designation: 'Leadership',
     department: 'Leadership',
@@ -265,7 +302,7 @@ const SYSTEM_ACCOUNTS = [
     name: 'Contractor Portal',
     email: (process.env.CONTRACTOR_EMAIL || 'contractor@lloyds.in').toLowerCase(),
     aliases: ['contractor', 'contractor@lloyds.in', 'agency', 'vendor'],
-    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-CONT-01'], 10),
+    passwordHash: hashSeedPassword(DEFAULT_ACCOUNT_PASSWORDS['USR-CONT-01']),
     role: 'CONTRACTOR',
     designation: 'Contractor Agency Representative',
     department: 'Contractor Agency Intake',
@@ -276,7 +313,7 @@ const SYSTEM_ACCOUNTS = [
     name: 'CWMS Data Operator',
     email: (process.env.CWMS_EMAIL || 'cwms@lloyds.in').toLowerCase(),
     aliases: ['cwms', 'cwms@lloyds.in', 'cwms.data'],
-    passwordHash: bcrypt.hashSync(DEFAULT_ACCOUNT_PASSWORDS['USR-CWMS-01'], 10),
+    passwordHash: hashSeedPassword(DEFAULT_ACCOUNT_PASSWORDS['USR-CWMS-01']),
     role: 'CWMS',
     designation: 'CWMS Data Coordinator',
     department: 'CWMS Data Operations',
@@ -302,6 +339,23 @@ let userStoreCache = null;
 let userStoreMtimeMs = -1;
 let accountsSyncedVersion = -1;
 let userStoreVersion = 0;
+let allowUserFabricSync = false;
+let userFabricSyncTimer = null;
+
+const scheduleUserStoreFabricSync = () => {
+  if (!allowUserFabricSync) return;
+  if (userFabricSyncTimer) clearTimeout(userFabricSyncTimer);
+  userFabricSyncTimer = setTimeout(() => {
+    userFabricSyncTimer = null;
+    try {
+      syncAccountsWithStore();
+      void dbSaveAppConfig('USERS_STORE_RAW', loadUserStore()).catch(() => {});
+      void dbSyncAllUsers(SYSTEM_ACCOUNTS, true).catch(() => {});
+    } catch (e) {
+      console.warn('[Fabric Sync] Deferred user sync notice:', e.message);
+    }
+  }, 50);
+};
 
 const loadUserStore = () => {
   try {
@@ -334,22 +388,35 @@ const saveUserStore = (store) => {
       userStoreMtimeMs = Date.now();
     }
     userStoreVersion += 1;
+    scheduleUserStoreFabricSync();
   } catch (e) {
     console.error('[Store] Failed to write user store:', e.message);
   }
 };
 
-const resolvePortalUrl = (req) => {
+const TRUSTED_PORTAL_HOSTS = new Set(
+  [
+    ...allowedOrigins.map(u => {
+      try { return new URL(u).host; } catch { return ''; }
+    }),
+    `localhost:${PORT}`,
+    `127.0.0.1:${PORT}`
+  ].filter(Boolean)
+);
+
+export const resolvePortalUrl = (req) => {
   const configured = (process.env.APP_URL || '').trim();
   if (configured) {
     return configured.endsWith('/') ? configured : `${configured}/`;
   }
-  const proto = req?.headers['x-forwarded-proto'] || req?.protocol || 'http';
-  const host = req?.get('host') || `localhost:${PORT}`;
+  const rawHost = String(req?.get('host') || '').trim();
+  const safeHost = TRUSTED_PORTAL_HOSTS.has(rawHost) ? rawHost : `localhost:${PORT}`;
+  const rawProto = String(req?.headers['x-forwarded-proto'] || req?.protocol || 'http').toLowerCase();
+  const safeProto = rawProto === 'https' && !safeHost.startsWith('localhost') && !safeHost.startsWith('127.0.0.1') ? 'https' : 'http';
   const sub = req?.originalUrl?.startsWith('/onboarding')
     ? '/onboarding/'
     : (req?.originalUrl?.startsWith('/workeronboarding') ? '/workeronboarding/' : '/');
-  return `${proto}://${host}${sub}`;
+  return `${safeProto}://${safeHost}${sub}`;
 };
 
 const createPasswordResetToken = (user, ttlMs = 60 * 60 * 1000) => {
@@ -384,16 +451,15 @@ const findValidResetToken = (rawToken) => {
   return entry ? { entry, store, tokenHash } : null;
 };
 
-const isPasswordValid = (enteredPassword, storedHashOrPass) => {
-  if (!enteredPassword || !storedHashOrPass) return false;
-  if (storedHashOrPass.startsWith('$2a$') || storedHashOrPass.startsWith('$2b$')) {
-    return bcrypt.compareSync(enteredPassword, storedHashOrPass);
-  }
-  return enteredPassword === storedHashOrPass;
+const isBcryptHash = (val) => /^\$2[aby]\$\d{2}\$/.test(String(val || ''));
+
+const isPasswordValid = (enteredPassword, storedHash) => {
+  if (!enteredPassword || !isBcryptHash(storedHash)) return false;
+  return bcrypt.compareSync(enteredPassword, storedHash);
 };
 
 const DEFAULT_USER_MASTER_CONFIG = {
-  defaultPassword: process.env.DEFAULT_STAFF_PASSWORD || 'Lloyds@2026#',
+  defaultPassword: process.env.DEFAULT_STAFF_PASSWORD || '',
   enforceDepartmentIsolation: true,
   allowSelfSignatureUpload: true,
   roles: {
@@ -533,7 +599,7 @@ const syncAccountsWithStore = () => {
           name: customUser.name,
           email: customUser.email.toLowerCase(),
           aliases: customUser.aliases || [customUser.email.toLowerCase(), customUser.email.split('@')[0].toLowerCase()],
-          passwordHash: customUser.passwordHash || (customUser.password ? bcrypt.hashSync(customUser.password, 10) : bcrypt.hashSync('Lloyds@2026#', 10)),
+          passwordHash: customUser.passwordHash || (customUser.password ? bcrypt.hashSync(customUser.password, 10) : null),
           role: customUser.role,
           designation: customUser.designation,
           department: customUser.department,
@@ -610,13 +676,11 @@ export const authenticateToken = (req, res, next) => {
         role: matchedAcc.role,
         locationCode: matchedAcc.locationCode || 'ALL'
       };
-    } else if (decodedUser.authMethod !== 'SSO') {
+    } else {
       return res.status(401).json({
         success: false,
         error: 'Invalid session: user account no longer exists.'
       });
-    } else {
-      req.user = decodedUser;
     }
     next();
   });
@@ -646,9 +710,10 @@ const dispatchStageNotification = async (payload, fastWaitMs = 800) => {
   const nextRoles = Array.isArray(payload?.nextRoles)
     ? payload.nextRoles
     : [payload?.nextRoles].filter(Boolean);
-  const recipients = (payload?.accounts || [])
-    .filter(acc => acc && acc.status !== 'INACTIVE' && acc.receiveEmails !== false && nextRoles.includes(acc.role) && acc.email)
-    .map(acc => acc.email.toLowerCase());
+  const coverage = getStageRecipientCoverage(payload?.accounts || []);
+  const recipients = normalizeEmailList(
+    nextRoles.flatMap(r => coverage[r]?.recipients || [])
+  );
 
   let settled = false;
   const mailPromise = notifyNextStageUsers(payload)
@@ -692,27 +757,31 @@ app.post('/api/auth/login', async (req, res) => {
     }
   }
 
-  const attempt = loginAttempts.get(ip) || { count: 0, lastAttempt: now };
-  if (attempt.count >= 10 && now - attempt.lastAttempt < 15 * 60 * 1000) {
-    const minutesLeft = Math.ceil((15 * 60 * 1000 - (now - attempt.lastAttempt)) / 60000);
+  const { username, password } = req.body || {};
+  const cleanUser = (username || '').trim().toLowerCase();
+  const attemptKey = cleanUser ? `${ip}:${cleanUser}` : ip;
+  const accountKey = cleanUser ? `acct:${cleanUser}` : null;
+
+  const attempt = loginAttempts.get(attemptKey) || { count: 0, lastAttempt: now };
+  const acctAttempt = accountKey ? (loginAttempts.get(accountKey) || { count: 0, lastAttempt: now }) : null;
+  if (
+    (attempt.count >= 10 && now - attempt.lastAttempt < 15 * 60 * 1000) ||
+    (acctAttempt && acctAttempt.count >= 25 && now - acctAttempt.lastAttempt < 15 * 60 * 1000)
+  ) {
+    const minutesLeft = Math.ceil((15 * 60 * 1000 - (now - Math.max(attempt.lastAttempt, acctAttempt?.lastAttempt || 0))) / 60000);
     return res.status(429).json({
       success: false,
       error: `Too many failed login attempts. Please wait ${minutesLeft} minutes before trying again.`
     });
   }
 
-  const { username, password } = req.body || {};
-  const cleanUser = (username || '').trim().toLowerCase();
-
   const matched = SYSTEM_ACCOUNTS.find(acc =>
     acc.email.toLowerCase() === cleanUser ||
     acc.aliases.map(a => a.toLowerCase()).includes(cleanUser)
   );
 
-  const passwordMatched = matched
-    ? (String(matched.passwordHash || '').startsWith('$2a$') || String(matched.passwordHash || '').startsWith('$2b$')
-      ? await bcrypt.compare(password || '', matched.passwordHash)
-      : (password && password === matched.passwordHash))
+  const passwordMatched = matched && isBcryptHash(matched.passwordHash)
+    ? await bcrypt.compare(password || '', matched.passwordHash)
     : false;
 
   if (matched && passwordMatched) {
@@ -723,7 +792,8 @@ app.post('/api/auth/login', async (req, res) => {
       });
     }
 
-    loginAttempts.delete(ip);
+    loginAttempts.delete(attemptKey);
+    if (accountKey) loginAttempts.delete(accountKey);
 
     // Issue cryptographic, signed JWT token valid for 12 hours
     const token = jwt.sign(
@@ -757,10 +827,15 @@ app.post('/api/auth/login', async (req, res) => {
     });
   }
 
-  // Increment failed attempts
+  // Increment failed attempts per IP+account and account-wide
   attempt.count += 1;
   attempt.lastAttempt = now;
-  loginAttempts.set(ip, attempt);
+  loginAttempts.set(attemptKey, attempt);
+  if (accountKey) {
+    acctAttempt.count += 1;
+    acctAttempt.lastAttempt = now;
+    loginAttempts.set(accountKey, acctAttempt);
+  }
 
   return res.status(401).json({
     success: false,
@@ -829,65 +904,6 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
   }
 
   if (!matched) {
-    // If Admin is resetting password for a user that was created in UI (e.g. khushi)
-    if (isAdminReset && cleanUser) {
-      let inferredRole = 'IT';
-      if (targetUserId) {
-        const parts = targetUserId.split('-');
-        if (parts.length > 1 && ['ADMIN', 'LEADERSHIP', 'HR', 'MEDICAL', 'SAFETY', 'CWMS', 'IT', 'CAMP'].includes(parts[1])) {
-          inferredRole = parts[1];
-        }
-      }
-      const deptMap = {
-        ADMIN: 'Site Administration & Master Control',
-        LEADERSHIP: 'Leadership',
-        HR: 'Human Resources',
-        MEDICAL: 'Occupational Health & Medical Services',
-        SAFETY: 'Environment, Health & Safety',
-        CWMS: 'CWMS Data Operations',
-        IT: 'Information Technology',
-        CAMP: 'Camp Administration (Gondwana)'
-      };
-      const desigMap = {
-        ADMIN: 'Site Administrator',
-        LEADERSHIP: 'Leadership',
-        HR: 'HR Operations Lead',
-        MEDICAL: 'Chief Medical Officer',
-        SAFETY: 'Lead EHS Safety Engineer',
-        CWMS: 'CWMS Data Coordinator',
-        IT: 'IT Systems Specialist',
-        CAMP: 'Camp Accommodations Supervisor'
-      };
-
-      const newHash = bcrypt.hashSync(newPassword.trim(), 10);
-      const newId = targetUserId || `USR-${inferredRole}-${Date.now().toString().slice(-4)}`;
-      const cleanName = cleanUser.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-      const newUser = {
-        id: newId,
-        name: cleanName,
-        email: cleanUser,
-        aliases: [cleanUser, cleanUser.split('@')[0], cleanName.toLowerCase().replace(/\s+/g, '.')],
-        passwordHash: newHash,
-        role: inferredRole,
-        designation: desigMap[inferredRole] || 'Staff Specialist',
-        department: deptMap[inferredRole] || 'Operations',
-        status: 'ACTIVE',
-        createdAt: new Date().toISOString()
-      };
-      SYSTEM_ACCOUNTS.push(newUser);
-      const store = loadUserStore();
-      if (!Array.isArray(store.customUsers)) store.customUsers = [];
-      store.customUsers.push(newUser);
-      saveUserStore(store);
-
-      console.log(`[Auth] User ${cleanUser} registered and password set by Admin ${req.user.name}`);
-
-      return res.json({
-        success: true,
-        message: `Password successfully set for ${cleanUser}.`
-      });
-    }
-
     return res.status(404).json({
       success: false,
       error: 'User account not found.'
@@ -1038,10 +1054,10 @@ app.post('/api/auth/users', authenticateToken, async (req, res) => {
     return res.status(400).json({ success: false, error: 'A staff user with this email address already exists.' });
   }
 
-  const rawPass = (password || '').trim() || masterCfg.defaultPassword || 'Lloyds@2026#';
+  const rawPass = (password || '').trim() || masterCfg.defaultPassword || crypto.randomBytes(24).toString('base64url');
   const resolvedRole = role || 'HR';
   const roleCfg = masterCfg.roles?.[resolvedRole] || {};
-  const newId = `USR-${resolvedRole}-${Date.now().toString().slice(-4)}`;
+  const newId = `USR-${resolvedRole}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
   const passHash = bcrypt.hashSync(rawPass, 10);
 
   const newUser = {
@@ -1345,8 +1361,9 @@ app.delete('/api/auth/users/:id', authenticateToken, (req, res) => {
   const store = loadUserStore();
   if (Array.isArray(store.customUsers)) {
     store.customUsers = store.customUsers.filter(u => u.id !== id);
-    saveUserStore(store);
   }
+  saveUserStore(store);
+  void dbDeleteUserById(id).catch(() => {});
 
   console.log(`[Auth] User ${id} deleted by Admin ${req.user.name}`);
   return res.json({ success: true, message: 'User account successfully deleted.' });
@@ -1445,8 +1462,12 @@ app.post('/api/auth/sso', resetRateLimiter, async (req, res) => {
       signal: AbortSignal.timeout(8000)
     });
     const info = await verifyRes.json().catch(() => ({}));
+    const validIssuer = info.iss === 'https://accounts.google.com' || info.iss === 'accounts.google.com';
+    const tokenExpMs = Number(info.exp || 0) * 1000;
     if (
       !verifyRes.ok ||
+      !validIssuer ||
+      (tokenExpMs > 0 && tokenExpMs <= Date.now()) ||
       info.aud !== process.env.GOOGLE_CLIENT_ID ||
       String(info.email_verified) !== 'true' ||
       !info.email ||
@@ -1530,21 +1551,45 @@ app.post('/api/auth/sso', resetRateLimiter, async (req, res) => {
     });
   }
 
-  // Least-privilege JIT provisioning (HR intake role only; never ADMIN)
+  // Least-privilege JIT provisioning (HR intake role only; persisted so deactivation revokes session)
   const namePart = verifiedEmail.split('@')[0].replace(/[._]/g, ' ');
   const formattedName = verifiedClaims.name || namePart.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   const jitUser = {
-    id: `USR-SSO-${Date.now().toString().slice(-4)}`,
+    id: `USR-SSO-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
     name: formattedName,
     email: verifiedEmail,
+    aliases: [verifiedEmail, verifiedEmail.split('@')[0]],
+    passwordHash: null,
     role: 'HR',
     designation: 'Enterprise Staff (Google SSO Verified)',
     department: 'Corporate Operations',
+    locationCode: 'ALL',
+    receiveEmails: true,
+    status: 'ACTIVE',
+    createdAt: new Date().toISOString(),
     authMethod: 'SSO',
     ssoProvider: 'GOOGLE'
   };
+  SYSTEM_ACCOUNTS.push(jitUser);
+  const store = loadUserStore();
+  if (!Array.isArray(store.customUsers)) store.customUsers = [];
+  store.customUsers.push(jitUser);
+  saveUserStore(store);
 
-  const ssoJwt = jwt.sign(jitUser, JWT_SECRET, { expiresIn: '12h' });
+  const ssoJwt = jwt.sign(
+    {
+      id: jitUser.id,
+      name: jitUser.name,
+      email: jitUser.email,
+      role: jitUser.role,
+      designation: jitUser.designation,
+      department: jitUser.department,
+      authMethod: 'SSO',
+      ssoProvider: 'GOOGLE'
+    },
+    JWT_SECRET,
+    { expiresIn: '12h' }
+  );
 
   return res.json({
     success: true,
@@ -1575,11 +1620,14 @@ app.get('/api/health', (req, res) => {
 
 // Email Notification Logs & SMTP Diagnostics (Admin Only)
 app.get('/api/notifications/emails', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+  syncAccountsWithStore();
   res.json({
     success: true,
     smtp: getSmtpStatus(),
     count: getEmailLogs().length,
-    data: getEmailLogs()
+    data: getEmailLogs(),
+    stageCoverage: getStageRecipientCoverage(SYSTEM_ACCOUNTS),
+    dailyConfig: getDailyReportConfig()
   });
 });
 
@@ -1594,6 +1642,127 @@ app.post('/api/notifications/test-email', authenticateToken, requireRole(['ADMIN
   } catch (err) {
     console.error('[API POST /api/notifications/test-email] Error:', err.message);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// End-of-Day Daily Summary Report Settings, Preview & Manual Trigger (Admin Only)
+app.get('/api/notifications/daily-report/config', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+  syncAccountsWithStore();
+  res.json({
+    success: true,
+    config: getDailyReportConfig(),
+    smtp: getSmtpStatus(),
+    stageCoverage: getStageRecipientCoverage(SYSTEM_ACCOUNTS)
+  });
+});
+
+app.put('/api/notifications/daily-report/config', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    syncAccountsWithStore();
+    const {
+      enabled,
+      sendTimeIst,
+      recipients,
+      ccRecipients,
+      subjectPrefix,
+      stageFallbackRecipients
+    } = req.body || {};
+
+    if (sendTimeIst !== undefined && !/^\d{1,2}:\d{2}$/.test(String(sendTimeIst).trim())) {
+      return res.status(400).json({ success: false, error: 'Schedule time must use 24-hour HH:MM format (IST).' });
+    }
+
+    const updated = updateDailyReportConfig({
+      ...(enabled !== undefined ? { enabled: Boolean(enabled) } : {}),
+      ...(sendTimeIst !== undefined ? { sendTimeIst: String(sendTimeIst).trim() } : {}),
+      ...(recipients !== undefined ? { recipients } : {}),
+      ...(ccRecipients !== undefined ? { ccRecipients } : {}),
+      ...(subjectPrefix !== undefined ? { subjectPrefix } : {}),
+      ...(stageFallbackRecipients !== undefined ? { stageFallbackRecipients } : {})
+    });
+
+    await dbLogAudit({
+      role: req.user.role,
+      action: 'ADMIN_DAILY_REPORT_CONFIG_UPDATED',
+      workerId: 'N/A',
+      workerName: 'Daily Report Config',
+      details: `Updated EOD Daily Report settings: enabled=${updated.enabled}, time=${updated.sendTimeIst} IST, recipients=${updated.recipients.length} (${updated.recipients.join(', ') || 'none'})`,
+      userId: req.user.id,
+      userEmail: req.user.email,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
+    });
+
+    res.json({
+      success: true,
+      config: updated,
+      stageCoverage: getStageRecipientCoverage(SYSTEM_ACCOUNTS)
+    });
+  } catch (err) {
+    console.error('[API PUT /api/notifications/daily-report/config] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to save daily report configuration.' });
+  }
+});
+
+app.get('/api/notifications/daily-report/preview', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const [workers, contractors] = await Promise.all([dbGetAllWorkers(), dbGetAllContractors()]);
+    const dateParam = req.query?.date ? String(req.query.date).trim() : null;
+    const summary = buildDailySummaryReport(workers, contractors, dateParam);
+    res.json({ success: true, summary });
+  } catch (err) {
+    console.error('[API GET /api/notifications/daily-report/preview] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to generate daily report preview.' });
+  }
+});
+
+app.post('/api/notifications/daily-report/send-now', authenticateToken, requireRole(['ADMIN']), adminHeavyLimiter, async (req, res) => {
+  try {
+    const cfg = getDailyReportConfig();
+    const overrideRecipients = req.body?.recipients !== undefined ? normalizeEmailList(req.body.recipients) : null;
+    const targetRecipients = overrideRecipients && overrideRecipients.length > 0 ? overrideRecipients : cfg.recipients;
+    const targetCc = req.body?.ccRecipients !== undefined ? normalizeEmailList(req.body.ccRecipients) : cfg.ccRecipients;
+
+    if (!targetRecipients || targetRecipients.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please add at least one recipient email address before sending the daily summary report.'
+      });
+    }
+
+    const [workers, contractors] = await Promise.all([dbGetAllWorkers(), dbGetAllContractors()]);
+    const dateParam = req.body?.date ? String(req.body.date).trim() : null;
+    const result = await sendDailySummaryReport({
+      workers,
+      contractors,
+      recipients: targetRecipients,
+      ccRecipients: targetCc,
+      date: dateParam,
+      isAuto: false
+    });
+
+    await dbLogAudit({
+      role: req.user.role,
+      action: 'ADMIN_DAILY_REPORT_SENT',
+      workerId: 'N/A',
+      workerName: `Daily Report ${result.summary.reportDateIst}`,
+      details: `Manual EOD Summary triggered by ${req.user.email} -> ${targetRecipients.join(', ')} (status: ${result.logEntry.status})`,
+      userId: req.user.id,
+      userEmail: req.user.email,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
+    });
+
+    const delivered = result.logEntry.status === 'SENT';
+    res.status(delivered ? 200 : 400).json({
+      success: delivered,
+      status: result.logEntry.status,
+      error: result.logEntry.error,
+      logEntry: result.logEntry,
+      config: result.config,
+      summary: result.summary
+    });
+  } catch (err) {
+    console.error('[API POST /api/notifications/daily-report/send-now] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message || 'Failed to send daily summary report.' });
   }
 });
 
@@ -1624,11 +1793,33 @@ app.get('/api/fabric/auth/status', authenticateToken, requireRole(['ADMIN']), (r
   res.json({ success: true, ...getAuthStatus() });
 });
 
+// Trigger Full Synchronization of All Workers, Masters, Camps, Users, and Logs to Fabric SQL (Admin Only)
+app.post('/api/fabric/sync-all', authenticateToken, requireRole(['ADMIN']), adminHeavyLimiter, async (req, res) => {
+  try {
+    const force = req.body?.force !== false;
+    const result = await syncAllLocalStoresToFabric({ force });
+    await dbLogAudit({
+      role: req.user.role,
+      action: 'FABRIC_FULL_SYNC',
+      workerId: 'ALL',
+      workerName: 'All Tables',
+      details: `Admin ${req.user.email} triggered full Fabric SQL sync: ${JSON.stringify(result)}`,
+      userId: req.user.id,
+      userEmail: req.user.email,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
+    });
+    res.json({ success: Boolean(result.synced), result });
+  } catch (err) {
+    console.error('[API POST /api/fabric/sync-all] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message || 'Full Fabric sync failed.' });
+  }
+});
+
 // ============================================================================
 // WORKFORCE ONBOARDING WORKFLOW ENDPOINTS (AUTHENTICATED & RBAC ENFORCED)
 // ============================================================================
 
-const sanitizeWorkerForRole = (worker, role) => {
+export const sanitizeWorkerForRole = (worker, role) => {
   if (!worker || typeof worker !== 'object') return worker;
   if (role === 'ADMIN' || role === 'LEADERSHIP' || role === 'HR' || role === 'MEDICAL') {
     return worker;
@@ -1639,36 +1830,191 @@ const sanitizeWorkerForRole = (worker, role) => {
     fitnessStatus: worker.medical.fitnessStatus || '',
     examinedAt: worker.medical.examinedAt || null
   } : null;
-  if (role === 'CONTRACTOR') {
-    return {
-      ...worker,
-      medical: sanitizedMedical
-    };
-  }
   return {
     ...worker,
     medical: sanitizedMedical
   };
 };
 
-// GET all workers (Authenticated + Role-Scoped Tenant/PHI Protection)
+export const isWorkerVisibleToUser = (worker, user) => {
+  if (!worker || !user) return false;
+  if (user.role !== 'CONTRACTOR') return true;
+  const userEmail = String(user.email || '').trim().toLowerCase();
+  const subEmail = String(worker?.hr?.submittedByEmail || '').trim().toLowerCase();
+  if (!subEmail) return false;
+  return subEmail === userEmail;
+};
+
+export const isSafePhotoDataUrl = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return true;
+  const str = String(raw).trim();
+  if (!str) return true;
+  if (str.length > 1600000) return false;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(str)) {
+    return true;
+  }
+  if (/^data:image\/svg\+xml/i.test(str)) {
+    const decoded = (() => {
+      try { return decodeURIComponent(str); } catch { return str; }
+    })().toLowerCase();
+    return !(/<script|<foreignobject|on[a-z]+\s*=|javascript:/i.test(decoded));
+  }
+  return false;
+};
+
+export const validateClinicalVitals = (medical = {}) => {
+  const hasSystolic = medical.bpSystolic !== undefined && medical.bpSystolic !== null && String(medical.bpSystolic).trim() !== '';
+  const hasDiastolic = medical.bpDiastolic !== undefined && medical.bpDiastolic !== null && String(medical.bpDiastolic).trim() !== '';
+  const systolic = Number(medical.bpSystolic);
+  const diastolic = Number(medical.bpDiastolic);
+  if (hasSystolic && (!Number.isInteger(systolic) || systolic < 50 || systolic > 260)) {
+    return 'Systolic blood pressure must be an integer between 50 and 260.';
+  }
+  if (hasDiastolic && (!Number.isInteger(diastolic) || diastolic < 30 || diastolic > 180)) {
+    return 'Diastolic blood pressure must be an integer between 30 and 180.';
+  }
+  return null;
+};
+
+export const computeStageTransition = (targetStep, currentWorker, stepPayload = {}, role = 'HR', nowIso = new Date().toISOString()) => {
+  const curStage = Number(currentWorker?.stage ?? 0);
+  const isAdmin = role === 'ADMIN';
+  switch (targetStep) {
+    case 'MEDICAL': {
+      if (!isAdmin && curStage < 2 && curStage !== -1) {
+        return { error: `Invalid medical stage transition from stage ${curStage}.`, status: 409 };
+      }
+      const fit = stepPayload.fitnessStatus;
+      const isFit = fit === 'FIT' || fit === 'FIT_WITH_PRECAUTIONS' || fit === 'FIT_WITH_FOLLOW_UP';
+      const isHold = fit === 'HOLD';
+      const isUnfit = fit === 'UNFIT';
+      const nextStage = isUnfit ? -1 : (isHold ? 2 : (isFit && curStage >= 3 ? curStage : (isFit ? 3 : 2)));
+      const nextStatus = isUnfit ? 'FLAGGED' : (isHold ? 'HOLD' : (curStage === 7 && isFit ? 'COMPLETED' : 'IN_PROGRESS'));
+      return { stage: nextStage, status: nextStatus, completedAt: curStage === 7 && isFit ? (currentWorker.completedAt || nowIso) : null };
+    }
+    case 'SAFETY': {
+      if (!isAdmin && curStage < 3) {
+        return { error: `Invalid safety stage transition from stage ${curStage}. Medical clearance required first.`, status: 409 };
+      }
+      const nextStage = curStage >= 4 ? curStage : 4;
+      return { stage: nextStage, status: curStage === 7 ? 'COMPLETED' : 'IN_PROGRESS', completedAt: curStage === 7 ? (currentWorker.completedAt || nowIso) : null };
+    }
+    case 'CWMS': {
+      if (!isAdmin && curStage < 4) {
+        return { error: `Invalid CWMS transition from stage ${curStage}. Safety induction required first.`, status: 409 };
+      }
+      const nextStage = curStage >= 5 ? curStage : 5;
+      return { stage: nextStage, status: curStage === 7 ? 'COMPLETED' : 'IN_PROGRESS', completedAt: curStage === 7 ? (currentWorker.completedAt || nowIso) : null };
+    }
+    case 'IT': {
+      if (!isAdmin && curStage < 5) {
+        return { error: `Invalid IT biometric transition from stage ${curStage}. CWMS data entry required first.`, status: 409 };
+      }
+      const enrolled = Boolean(stepPayload.faceBiometricRegistered || stepPayload.itAdminSignature);
+      const nextStage = curStage >= 6 ? curStage : (enrolled ? 6 : 5);
+      return { stage: nextStage, status: curStage === 7 ? 'COMPLETED' : 'IN_PROGRESS', completedAt: curStage === 7 ? (currentWorker.completedAt || nowIso) : null };
+    }
+    case 'CAMP': {
+      if (!isAdmin && curStage < 6) {
+        return { error: `Invalid Camp allocation transition from stage ${curStage}. IT biometrics required first.`, status: 409 };
+      }
+      return { stage: 7, status: 'COMPLETED', completedAt: currentWorker.completedAt || nowIso };
+    }
+    default:
+      return { error: 'Unsupported stage transition.', status: 400 };
+  }
+};
+
+const stripWorkerPhotoForList = (worker) => {
+  if (!worker || typeof worker !== 'object') return worker;
+  const hasPhoto = Boolean(String(worker?.hr?.photo || worker?.photo || '').trim() || worker?.hr?.hasPhoto || worker?.hasPhoto);
+  if (!worker.hr) {
+    return { ...worker, photo: '', hasPhoto };
+  }
+  return {
+    ...worker,
+    photo: '',
+    hasPhoto,
+    hr: {
+      ...worker.hr,
+      photo: '',
+      hasPhoto
+    }
+  };
+};
+
+// GET all workers (Authenticated + Role-Scoped PHI Protection; supports optional ?limit, ?offset, ?updatedSince, ?includePhotos=1)
 app.get('/api/workers', authenticateToken, workersReadLimiter, async (req, res) => {
   try {
     const allWorkers = await dbGetAllWorkers();
-    let visibleWorkers = allWorkers;
-    if (req.user.role === 'CONTRACTOR') {
-      const userEmail = String(req.user.email || '').toLowerCase();
-      visibleWorkers = allWorkers.filter(w => {
-        const subEmail = String(w?.hr?.submittedByEmail || '').toLowerCase();
-        if (subEmail) return subEmail === userEmail;
-        return w?.hr?.submittedByRole === 'CONTRACTOR';
-      });
+    let visibleWorkers = req.user.role === 'CONTRACTOR'
+      ? allWorkers.filter(w => isWorkerVisibleToUser(w, req.user))
+      : allWorkers;
+    const updatedSince = req.query?.updatedSince ? new Date(String(req.query.updatedSince)).getTime() : NaN;
+    if (Number.isFinite(updatedSince)) {
+      visibleWorkers = visibleWorkers.filter(w => new Date(w?.updatedAt || w?.createdAt || 0).getTime() >= updatedSince);
     }
-    const scoped = visibleWorkers.map(w => sanitizeWorkerForRole(w, req.user.role));
-    res.json({ success: true, count: scoped.length, data: scoped });
+    const totalCount = visibleWorkers.length;
+    const rawLimit = req.query?.limit !== undefined ? parseInt(String(req.query.limit), 10) : NaN;
+    const rawOffset = req.query?.offset !== undefined ? parseInt(String(req.query.offset), 10) : 0;
+    if (Number.isInteger(rawLimit) && rawLimit > 0) {
+      const safeLimit = Math.min(rawLimit, 2000);
+      const safeOffset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+      visibleWorkers = visibleWorkers.slice(safeOffset, safeOffset + safeLimit);
+    }
+    const includePhotos = req.query?.includePhotos === '1' || req.query?.includePhotos === 'true';
+    const scoped = visibleWorkers.map(w => {
+      const sanitized = sanitizeWorkerForRole(w, req.user.role);
+      return includePhotos ? sanitized : stripWorkerPhotoForList(sanitized);
+    });
+    res.json({ success: true, count: scoped.length, total: totalCount, data: scoped });
   } catch (err) {
     console.error('[API /api/workers] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to retrieve worker roster from database.' });
+  }
+});
+
+// POST Batch Fetch Worker Photos (Authenticated + Role-Scoped)
+app.post('/api/workers/photos', authenticateToken, workersReadLimiter, async (req, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const requestedIds = Array.from(new Set(rawIds.map(id => String(id || '').trim()).filter(Boolean))).slice(0, 150);
+    if (requestedIds.length === 0) {
+      return res.json({ success: true, photos: {} });
+    }
+    let allowedIds = requestedIds;
+    if (req.user.role === 'CONTRACTOR') {
+      const allWorkers = await dbGetAllWorkers();
+      const visibleMap = new Map(
+        allWorkers.filter(w => isWorkerVisibleToUser(w, req.user)).map(w => [w.id, true])
+      );
+      allowedIds = requestedIds.filter(id => visibleMap.has(id));
+    }
+    const photos = await dbGetWorkerPhotos(allowedIds);
+    res.json({ success: true, photos });
+  } catch (err) {
+    console.error('[API POST /api/workers/photos] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to fetch worker photographs.' });
+  }
+});
+
+// GET Single Worker Photo (Authenticated + Role-Scoped)
+app.get('/api/workers/:id/photo', authenticateToken, workersReadLimiter, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ success: false, error: 'Worker ID is required.' });
+    if (req.user.role === 'CONTRACTOR') {
+      const allWorkers = await dbGetAllWorkers();
+      const target = allWorkers.find(w => w.id === id);
+      if (!isWorkerVisibleToUser(target, req.user)) {
+        return res.status(403).json({ success: false, error: 'Access denied.' });
+      }
+    }
+    const photos = await dbGetWorkerPhotos([id]);
+    res.json({ success: true, id, photo: photos[id] || '' });
+  } catch (err) {
+    console.error('[API GET /api/workers/:id/photo] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to fetch worker photograph.' });
   }
 });
 
@@ -1782,16 +2128,35 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
     const isContractorUser = req.user.role === 'CONTRACTOR';
     const nowIso = new Date().toISOString();
 
+    if (!isSafePhotoDataUrl(newWorker.hr.photo)) {
+      return res.status(400).json({ success: false, error: 'Invalid or unsafe photograph data URL format.' });
+    }
+
     const txResult = await withWorkerRegistrationLock(async () => {
       const existing = await dbGetAllWorkers();
       const targetIdForMatch = _isUpdate ? newWorker.id : null;
       const existingRecord = _isUpdate ? existing.find(w => w.id === newWorker.id) : null;
 
-      if (isContractorUser && _isUpdate && existingRecord && existingRecord.stage !== 1) {
+      if (_isUpdate && !existingRecord) {
         return {
-          status: 403,
-          body: { success: false, error: 'This candidate has already been accepted by HR and can no longer be modified from Contractor login.' }
+          status: 404,
+          body: { success: false, error: 'Worker record not found for update.' }
         };
+      }
+
+      if (isContractorUser && _isUpdate && existingRecord) {
+        if (!isWorkerVisibleToUser(existingRecord, req.user)) {
+          return {
+            status: 403,
+            body: { success: false, error: 'Access denied: cannot modify another contractor agency candidate.' }
+          };
+        }
+        if (existingRecord.stage !== 1) {
+          return {
+            status: 403,
+            body: { success: false, error: 'This candidate has already been accepted by HR and can no longer be modified from Contractor login.' }
+          };
+        }
       }
 
       // 1. Strict Backend Govt ID / Aadhaar Mandatory & Uniqueness Validation
@@ -1856,9 +2221,15 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
           submittedAt: newWorker.hr.submittedAt
         };
       } else if (_acceptReview || (!_isUpdate && Number(newWorker.stage || 2) >= 2)) {
-        newWorker.stage = existingRecord && existingRecord.stage > 1 && !_acceptReview ? existingRecord.stage : (Number(newWorker.stage) || 2);
-        newWorker.status = existingRecord && existingRecord.stage > 1 && !_acceptReview ? (existingRecord.status || 'IN_PROGRESS') : 'IN_PROGRESS';
+        newWorker.stage = existingRecord ? existingRecord.stage : 2;
+        newWorker.status = existingRecord ? (existingRecord.status || 'IN_PROGRESS') : 'IN_PROGRESS';
         if (_acceptReview) {
+          if (existingRecord && Number(existingRecord.stage) > 2) {
+            return {
+              status: 409,
+              body: { success: false, error: `Candidate is already past HR Review (Stage ${existingRecord.stage}).` }
+            };
+          }
           newWorker.stage = 2;
           newWorker.status = 'IN_PROGRESS';
           newWorker.hr.hrReviewedBy = req.user.name || req.user.email || 'HR Officer';
@@ -1876,8 +2247,11 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
           };
         }
       } else if (!_isUpdate) {
-        newWorker.stage = Number(newWorker.stage) || 2;
-        newWorker.status = newWorker.status || 'IN_PROGRESS';
+        newWorker.stage = 2;
+        newWorker.status = 'IN_PROGRESS';
+      } else if (existingRecord) {
+        newWorker.stage = existingRecord.stage;
+        newWorker.status = existingRecord.status;
       }
 
       const saved = await dbRegisterWorkerHR(newWorker);
@@ -1929,6 +2303,9 @@ app.patch('/api/workers/:id/photo', authenticateToken, requireRole(['ADMIN', 'HR
     if (!photo) {
       return res.status(400).json({ success: false, error: 'Photograph data URL is required.' });
     }
+    if (!isSafePhotoDataUrl(photo)) {
+      return res.status(400).json({ success: false, error: 'Unsupported or unsafe photograph format/size.' });
+    }
     const updated = await dbUpdateWorkerPhoto(id, photo);
     res.json({ success: true, data: updated });
   } catch (err) {
@@ -1942,23 +2319,46 @@ app.patch('/api/workers/:id/medical', authenticateToken, requireRole(['ADMIN', '
   try {
     const { id } = req.params;
     const { medical, worker } = req.body || {};
-    if (!medical || !worker) {
+    if (!medical || typeof medical !== 'object') {
       return res.status(400).json({ success: false, error: 'Invalid medical payload.' });
     }
 
-    // Input boundary checks for clinical vitals
-    const systolic = parseInt(medical.bpSystolic, 10);
-    const diastolic = parseInt(medical.bpDiastolic, 10);
-    if ((systolic && (systolic < 50 || systolic > 260)) || (diastolic && (diastolic < 30 || diastolic > 180))) {
-      return res.status(400).json({ success: false, error: 'Blood pressure values fall outside plausible clinical physiological ranges.' });
+    const vitalsErr = validateClinicalVitals(medical);
+    if (vitalsErr) {
+      return res.status(400).json({ success: false, error: vitalsErr });
     }
 
-    const updated = await dbUpdateMedical(id, medical, worker);
+    const existingWorker = await dbGetWorkerById(id);
+    if (!existingWorker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+    const now = new Date().toISOString();
+    const transition = computeStageTransition('MEDICAL', existingWorker, medical, req.user.role, now);
+    if (transition.error) {
+      return res.status(transition.status).json({ success: false, error: transition.error });
+    }
+
+    const serverMedical = { ...(existingWorker.medical || {}), ...medical };
+    const serverWorker = {
+      ...existingWorker,
+      stage: transition.stage,
+      status: transition.status,
+      completedAt: transition.completedAt,
+      updatedAt: now,
+      stageTimestamps: {
+        ...(existingWorker.stageTimestamps || {}),
+        ...(worker?.stageTimestamps || {}),
+        medicalAt: serverMedical.examinedAt || now
+      },
+      medical: serverMedical
+    };
+
+    const updated = await dbUpdateMedical(id, serverMedical, serverWorker);
     syncAccountsWithStore();
-    const isFit = medical.fitnessStatus === 'FIT' || medical.fitnessStatus === 'FIT_WITH_PRECAUTIONS' || medical.fitnessStatus === 'FIT_WITH_FOLLOW_UP';
-    const isHold = medical.fitnessStatus === 'HOLD';
-    const followUpNote = medical.fitnessStatus === 'FIT_WITH_FOLLOW_UP' && medical.followUpDate
-      ? ` | Follow-Up: ${medical.followUpDays} day(s) (Due ${medical.followUpDate})`
+    const isFit = serverMedical.fitnessStatus === 'FIT' || serverMedical.fitnessStatus === 'FIT_WITH_PRECAUTIONS' || serverMedical.fitnessStatus === 'FIT_WITH_FOLLOW_UP';
+    const isHold = serverMedical.fitnessStatus === 'HOLD';
+    const followUpNote = serverMedical.fitnessStatus === 'FIT_WITH_FOLLOW_UP' && serverMedical.followUpDate
+      ? ` | Follow-Up: ${serverMedical.followUpDays} day(s) (Due ${serverMedical.followUpDate})`
       : '';
     const emailNotification = await dispatchStageNotification({
       transitionKey: isFit ? 'STEP_2_TO_SAFETY' : (isHold ? 'STEP_2_HOLD_ALERT' : 'STEP_2_UNFIT_ALERT'),
@@ -1966,7 +2366,7 @@ app.patch('/api/workers/:id/medical', authenticateToken, requireRole(['ADMIN', '
       worker: updated,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
-      extraDetails: `Fitness: ${medical.fitnessStatus || 'N/A'}${followUpNote} | Examiner: ${medical.examinerName || req.user?.name || 'Medical Officer'} | Remarks: ${medical.remarks || '—'}`
+      extraDetails: `Fitness: ${serverMedical.fitnessStatus || 'N/A'}${followUpNote} | Examiner: ${serverMedical.examinerName || req.user?.name || 'Medical Officer'} | Remarks: ${serverMedical.remarks || '—'}`
     });
     res.json({ success: true, data: updated, emailNotification });
   } catch (err) {
@@ -1980,10 +2380,33 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
   try {
     const { id } = req.params;
     const { safety, worker } = req.body || {};
-    if (!safety || !worker) {
+    if (!safety || typeof safety !== 'object') {
       return res.status(400).json({ success: false, error: 'Invalid safety payload.' });
     }
-    const updated = await dbUpdateSafety(id, safety, worker);
+    const existingWorker = await dbGetWorkerById(id);
+    if (!existingWorker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+    const now = new Date().toISOString();
+    const transition = computeStageTransition('SAFETY', existingWorker, safety, req.user.role, now);
+    if (transition.error) {
+      return res.status(transition.status).json({ success: false, error: transition.error });
+    }
+    const serverSafety = { ...(existingWorker.safety || {}), ...safety };
+    const serverWorker = {
+      ...existingWorker,
+      stage: transition.stage,
+      status: transition.status,
+      completedAt: transition.completedAt,
+      updatedAt: now,
+      stageTimestamps: {
+        ...(existingWorker.stageTimestamps || {}),
+        ...(worker?.stageTimestamps || {}),
+        safetyAt: serverSafety.inductedAt || now
+      },
+      safety: serverSafety
+    };
+    const updated = await dbUpdateSafety(id, serverSafety, serverWorker);
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_3_TO_CWMS',
@@ -1991,7 +2414,7 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
       worker: updated,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
-      extraDetails: `Topics: ${(safety.topicsCovered || []).length} | PPE Items: ${(safety.ppeIssued || []).length} | Officer: ${safety.safetyOfficerName || 'EHS Lead'}`
+      extraDetails: `Topics: ${(serverSafety.topicsCovered || []).length} | PPE Items: ${(serverSafety.ppeIssued || []).length} | Officer: ${serverSafety.safetyOfficerName || 'EHS Lead'}`
     });
     res.json({ success: true, data: updated, emailNotification });
   } catch (err) {
@@ -2005,10 +2428,45 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
   try {
     const { id } = req.params;
     const { cwms, worker } = req.body || {};
-    if (!cwms || !worker) {
+    if (!cwms || typeof cwms !== 'object') {
       return res.status(400).json({ success: false, error: 'Invalid CWMS data payload.' });
     }
-    const updated = await dbUpdateCwmsData(id, cwms, worker);
+    const existingWorker = await dbGetWorkerById(id);
+    if (!existingWorker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+    const now = new Date().toISOString();
+    const transition = computeStageTransition('CWMS', existingWorker, cwms, req.user.role, now);
+    if (transition.error) {
+      return res.status(transition.status).json({ success: false, error: transition.error });
+    }
+    const serverCwms = { ...(existingWorker.cwms || {}), ...cwms };
+    const serverWorker = {
+      ...existingWorker,
+      stage: transition.stage,
+      status: transition.status,
+      completedAt: transition.completedAt,
+      updatedAt: now,
+      hr: {
+        ...(existingWorker.hr || {}),
+        cwmsSite: serverCwms.cwmsSite ?? existingWorker.hr?.cwmsSite ?? '',
+        deptCode: serverCwms.deptCode ?? existingWorker.hr?.deptCode ?? '',
+        designationCode: serverCwms.designationCode ?? existingWorker.hr?.designationCode ?? '',
+        areaCode: serverCwms.areaCode ?? existingWorker.hr?.areaCode ?? '601',
+        categoryCode: serverCwms.categoryCode ?? existingWorker.hr?.categoryCode ?? '',
+        divisionCode: serverCwms.divisionCode ?? existingWorker.hr?.divisionCode ?? '',
+        trade: serverCwms.trade || existingWorker.hr?.trade || '',
+        cwmsEnteredBy: serverCwms.enteredBy ?? existingWorker.hr?.cwmsEnteredBy ?? '',
+        cwmsEnteredAt: serverCwms.submittedAt || existingWorker.hr?.cwmsEnteredAt || now
+      },
+      stageTimestamps: {
+        ...(existingWorker.stageTimestamps || {}),
+        ...(worker?.stageTimestamps || {}),
+        cwmsAt: serverCwms.submittedAt || now
+      },
+      cwms: serverCwms
+    };
+    const updated = await dbUpdateCwmsData(id, serverCwms, serverWorker);
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_4_CWMS_TO_IT',
@@ -2016,7 +2474,7 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
       worker: updated,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
-      extraDetails: `CWMS Site: ${cwms.cwmsSite || 'N/A'} | Dept: ${cwms.deptCode || 'N/A'} | Desig: ${cwms.designationCode || 'N/A'} | Entered By: ${cwms.enteredBy || req.user?.name || 'CWMS Team'}`
+      extraDetails: `CWMS Site: ${serverCwms.cwmsSite || 'N/A'} | Dept: ${serverCwms.deptCode || 'N/A'} | Desig: ${serverCwms.designationCode || 'N/A'} | Entered By: ${serverCwms.enteredBy || req.user?.name || 'CWMS Team'}`
     });
     res.json({ success: true, data: updated, emailNotification });
   } catch (err) {
@@ -2029,8 +2487,7 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
 app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), adminHeavyLimiter, async (req, res) => {
   try {
     const { id } = req.params;
-    const workers = await dbGetAllWorkers();
-    const worker = workers.find(w => w.id === id);
+    const worker = await dbGetWorkerById(id);
     if (!worker) {
       return res.status(404).json({ success: false, error: 'Worker record not found.' });
     }
@@ -2098,10 +2555,33 @@ app.patch('/api/workers/:id/it', authenticateToken, requireRole(['ADMIN', 'IT'])
   try {
     const { id } = req.params;
     const { it, worker } = req.body || {};
-    if (!it || !worker) {
+    if (!it || typeof it !== 'object') {
       return res.status(400).json({ success: false, error: 'Invalid IT biometrics payload.' });
     }
-    const updated = await dbUpdateIT(id, it, worker);
+    const existingWorker = await dbGetWorkerById(id);
+    if (!existingWorker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+    const now = new Date().toISOString();
+    const transition = computeStageTransition('IT', existingWorker, it, req.user.role, now);
+    if (transition.error) {
+      return res.status(transition.status).json({ success: false, error: transition.error });
+    }
+    const serverIt = { ...(existingWorker.it || {}), ...it };
+    const serverWorker = {
+      ...existingWorker,
+      stage: transition.stage,
+      status: transition.status,
+      completedAt: transition.completedAt,
+      updatedAt: now,
+      stageTimestamps: {
+        ...(existingWorker.stageTimestamps || {}),
+        ...(worker?.stageTimestamps || {}),
+        itAt: serverIt.enrolledAt || now
+      },
+      it: serverIt
+    };
+    const updated = await dbUpdateIT(id, serverIt, serverWorker);
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_4_TO_CAMP',
@@ -2109,7 +2589,7 @@ app.patch('/api/workers/:id/it', authenticateToken, requireRole(['ADMIN', 'IT'])
       worker: updated,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
-      extraDetails: `Face Biometric: ${it.faceBiometricRegistered ? 'Enrolled' : 'Pending'} | CWMS: ${it.cwmsRegistered ? 'Synced' : 'Pending'}`
+      extraDetails: `Face Biometric: ${serverIt.faceBiometricRegistered ? 'Enrolled' : 'Pending'} | CWMS: ${serverIt.cwmsRegistered ? 'Synced' : 'Pending'}`
     });
     res.json({ success: true, data: updated, emailNotification });
   } catch (err) {
@@ -2123,19 +2603,48 @@ app.patch('/api/workers/:id/camp', authenticateToken, requireRole(['ADMIN', 'CAM
   try {
     const { id } = req.params;
     const { camp, worker } = req.body || {};
-    if (!camp || !worker) {
+    if (!camp || typeof camp !== 'object') {
       return res.status(400).json({ success: false, error: 'Invalid camp accommodation payload.' });
     }
-    const existingList = await dbGetAllWorkers();
-    const existingWorker = existingList.find(w => w.id === id);
-    const hasPhoto = Boolean(String(worker.hr?.photo || worker.photo || existingWorker?.hr?.photo || '').trim());
+    const existingWorker = await dbGetWorkerById(id);
+    if (!existingWorker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+    const now = new Date().toISOString();
+    const transition = computeStageTransition('CAMP', existingWorker, camp, req.user.role, now);
+    if (transition.error) {
+      return res.status(transition.status).json({ success: false, error: transition.error });
+    }
+    let hasPhoto = Boolean(
+      String(worker?.hr?.photo || worker?.photo || existingWorker?.hr?.photo || '').trim() ||
+      existingWorker?.hasPhoto ||
+      existingWorker?.hr?.hasPhoto
+    );
+    if (!hasPhoto) {
+      const photosMap = await dbGetWorkerPhotos([id]);
+      hasPhoto = Boolean(String(photosMap?.[id] || '').trim());
+    }
     if (!hasPhoto) {
       return res.status(400).json({
         success: false,
         error: 'Worker portrait photograph is required before completing induction and activating the Gate Pass.'
       });
     }
-    const updated = await dbUpdateCamp(id, camp, worker);
+    const serverCamp = { ...(existingWorker.camp || {}), ...camp, gatePassActive: true };
+    const serverWorker = {
+      ...existingWorker,
+      stage: transition.stage,
+      status: transition.status,
+      completedAt: transition.completedAt,
+      updatedAt: now,
+      stageTimestamps: {
+        ...(existingWorker.stageTimestamps || {}),
+        ...(worker?.stageTimestamps || {}),
+        campAt: serverCamp.allocatedAt || now
+      },
+      camp: serverCamp
+    };
+    const updated = await dbUpdateCamp(id, serverCamp, serverWorker);
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_5_COMPLETED',
@@ -2143,7 +2652,7 @@ app.patch('/api/workers/:id/camp', authenticateToken, requireRole(['ADMIN', 'CAM
       worker: updated,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
-      extraDetails: `Camp: ${camp.campName || 'N/A'}, ${camp.blockNumber || ''}, Room ${camp.roomNumber || ''}, ${camp.bedNumber || ''} — Gate Pass ACTIVE`
+      extraDetails: `Camp: ${serverCamp.campName || 'N/A'}, ${serverCamp.blockNumber || ''}, Room ${serverCamp.roomNumber || ''}, ${serverCamp.bedNumber || ''} — Gate Pass ACTIVE`
     });
     res.json({ success: true, data: updated, emailNotification });
   } catch (err) {
@@ -2400,19 +2909,17 @@ app.use((err, req, res, next) => {
 });
 
 // Background Scheduler: Notify Medical/HR/Admin when FIT_WITH_FOLLOW_UP relative date completes
+let medicalFollowUpInFlight = false;
 const processDueMedicalFollowUps = async () => {
+  if (medicalFollowUpInFlight) return;
+  medicalFollowUpInFlight = true;
   try {
     syncAccountsWithStore();
-    const workers = await dbGetAllWorkers();
-    const today = new Date().toISOString().slice(0, 10);
-    for (const w of workers) {
-      if (
-        w?.medical?.fitnessStatus === 'FIT_WITH_FOLLOW_UP' &&
-        w?.medical?.followUpDate &&
-        !w?.medical?.followUpNotified &&
-        String(w.medical.followUpDate) <= today
-      ) {
-        const mailRes = await sendMedicalFollowUpEmail({ worker: w, accounts: SYSTEM_ACCOUNTS });
+    const today = getIstDateKey();
+    const dueWorkers = await dbGetDueMedicalFollowUpWorkers(today);
+    for (const w of dueWorkers) {
+      const mailRes = await sendMedicalFollowUpEmail({ worker: w, accounts: SYSTEM_ACCOUNTS });
+      if (mailRes?.status === 'SENT') {
         const updatedMedical = {
           ...w.medical,
           followUpNotified: true,
@@ -2423,18 +2930,73 @@ const processDueMedicalFollowUps = async () => {
           medical: updatedMedical
         };
         await dbUpdateMedical(w.id, updatedMedical, updatedWorker);
-        console.log(`[Medical Follow-Up] Notification processed for ${w.id} (${w.hr?.fullName}) — status: ${mailRes?.status}`);
       }
+      console.log(`[Medical Follow-Up] Notification processed for ${w.id} (${w.hr?.fullName}) — status: ${mailRes?.status}`);
     }
   } catch (err) {
     console.warn('[Medical Follow-Up Scheduler] Notice:', err.message);
+  } finally {
+    medicalFollowUpInFlight = false;
   }
 };
 
+// Background Scheduler: Auto-trigger End-of-Day Summary Report at configured IST time
+let dailySummaryInFlight = false;
+const processAutoDailySummary = async () => {
+  if (dailySummaryInFlight) return;
+  if (!shouldTriggerAutoDailySummaryNow()) return;
+  dailySummaryInFlight = true;
+  try {
+    const [workers, contractors] = await Promise.all([dbGetAllWorkers(), dbGetAllContractors()]);
+    const result = await sendDailySummaryReport({ workers, contractors, isAuto: true });
+    console.log(`[Daily EOD Report] Auto-triggered for ${result.summary.reportDateIst} -> ${result.logEntry.recipients.join(', ')} (${result.logEntry.status})`);
+  } catch (err) {
+    console.warn('[Daily EOD Report Scheduler] Notice:', err.message);
+  } finally {
+    dailySummaryInFlight = false;
+  }
+};
+
+// Background Synchronization: Hydrate empty container stores from Fabric first, then mirror updates back
+const syncAllLocalStoresToFabric = async ({ force = false } = {}) => {
+  const activePool = await getActiveFabricPool();
+  if (!activePool || !activePool.connected) {
+    return { synced: false, reason: 'Fabric pool not connected' };
+  }
+  await dbHydrateStoresFromFabricIfMissing({ usersStorePath: USERS_STORE_PATH }).catch(() => {});
+  userStoreCache = null;
+  userStoreMtimeMs = -1;
+  accountsSyncedVersion = -1;
+  syncAccountsWithStore();
+  const masterSync = await dbSyncMasterSnapshotToFabric({ force });
+  const usersRes = await dbSyncAllUsers(SYSTEM_ACCOUNTS, force);
+  await dbSaveAppConfig('USERS_STORE_RAW', loadUserStore());
+  await dbSaveAppConfig('DAILY_REPORT_CONFIG', getDailyReportConfig());
+  const emailRes = await dbSyncEmailLogsBatch(getEmailLogs());
+  let flushRes = null;
+  let reconRes = null;
+  if (force) {
+    flushRes = await flushPendingSyncToFabric();
+    reconRes = await reconcileWorkersInFabric();
+  }
+  return {
+    synced: true,
+    masters: masterSync,
+    users: usersRes,
+    emails: emailRes,
+    pendingFlush: flushRes,
+    reconcile: reconRes
+  };
+};
+
+let httpServer = null;
+const activeIntervals = [];
+const activeTimeouts = [];
+
 // Initialize Fabric and Start Server immediately
-const startServer = () => {
+export const startServer = () => {
   const localIp = getLocalNetworkIp();
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n======================================================`);
     console.log(`⚡ WORKER ONBOARDING APPLICATION HOSTED LOCALLY`);
     console.log(`======================================================`);
@@ -2445,24 +3007,66 @@ const startServer = () => {
     console.log(`> Fabric Endpoint:  ${process.env.FABRIC_SERVER || 'Fabric SQL Database'}`);
     console.log(`======================================================\n`);
     console.log('[Server] Connecting to Microsoft Fabric SQL Gateway in background...');
-    connectToFabric().catch(err => {
-      console.warn('[Server] Initial Fabric connection attempt:', err.message);
-    });
+    connectToFabric()
+      .then(async (connected) => {
+        allowUserFabricSync = true;
+        if (connected) {
+          const syncRes = await syncAllLocalStoresToFabric({ force: false });
+          console.log('[Server] Initial Fabric master/users/logs sync completed:', JSON.stringify(syncRes));
+        }
+      })
+      .catch(err => {
+        allowUserFabricSync = true;
+        console.warn('[Server] Initial Fabric connection attempt:', err.message);
+      });
     // Keep Fabric SQL connection warm across shift idle gaps
-    setInterval(() => {
+    activeIntervals.push(setInterval(() => {
       testFabricConnection().catch(() => {});
-    }, 10 * 60 * 1000);
-    setTimeout(() => { processDueMedicalFollowUps(); }, 15000);
-    setInterval(() => { processDueMedicalFollowUps(); }, 15 * 60 * 1000);
+    }, 10 * 60 * 1000));
+    activeTimeouts.push(setTimeout(() => { processDueMedicalFollowUps(); }, 15000));
+    activeIntervals.push(setInterval(() => { processDueMedicalFollowUps(); }, 15 * 60 * 1000));
+    activeTimeouts.push(setTimeout(() => { processAutoDailySummary(); }, 25000));
+    activeIntervals.push(setInterval(() => { processAutoDailySummary(); }, 60 * 1000));
   });
+  return httpServer;
 };
 
-const handleGracefulShutdown = (signal) => {
-  console.log(`[Server] Received ${signal}, flushing local JSON stores before exit...`);
-  flushJsonStoresSync();
-  process.exit(0);
+let shutdownInProgress = false;
+const handleGracefulShutdown = async (signal) => {
+  if (shutdownInProgress) return;
+  shutdownInProgress = true;
+  console.log(`[Server] Received ${signal}, closing HTTP server & flushing stores before exit...`);
+  activeTimeouts.forEach(t => clearTimeout(t));
+  activeIntervals.forEach(i => clearInterval(i));
+  const finalizeExit = async () => {
+    await closeFabricPool();
+    flushJsonStoresSync();
+    process.exit(0);
+  };
+  if (httpServer) {
+    const forceTimer = setTimeout(() => { void finalizeExit(); }, 4000);
+    forceTimer.unref?.();
+    httpServer.close(() => {
+      clearTimeout(forceTimer);
+      void finalizeExit();
+    });
+  } else {
+    await finalizeExit();
+  }
 };
-process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
-process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
 
-startServer();
+const isDirectExecution = (() => {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectExecution && process.env.VITEST !== 'true' && process.env.NODE_ENV !== 'test') {
+  process.on('SIGINT', () => { void handleGracefulShutdown('SIGINT'); });
+  process.on('SIGTERM', () => { void handleGracefulShutdown('SIGTERM'); });
+  startServer();
+}
+
+export { app };

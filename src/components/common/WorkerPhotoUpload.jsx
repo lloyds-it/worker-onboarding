@@ -131,6 +131,17 @@ export const WorkerPhotoUpload = ({
 
   const readFileIntoCropper = (fileOrBlob) => {
     if (!fileOrBlob) return;
+    if (typeof File !== 'undefined' && fileOrBlob instanceof File) {
+      const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+      if (fileOrBlob.type && !allowedTypes.includes(fileOrBlob.type.toLowerCase())) {
+        setCameraError('Unsupported image type. Please upload JPEG, PNG, or WebP photographs.');
+        return;
+      }
+      if (fileOrBlob.size > 10 * 1024 * 1024) {
+        setCameraError('Image exceeds 10 MB size limit. Please select a smaller photograph.');
+        return;
+      }
+    }
     const reader = new FileReader();
     reader.onload = (e) => {
       if (e.target?.result) {

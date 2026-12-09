@@ -25,6 +25,7 @@ const AdminOverrideModal = lazy(() => import('./components/admin/AdminOverrideMo
 const UserManagement = lazy(() => import('./components/admin/UserManagement').then(m => ({ default: m.UserManagement })));
 const TemporaryGatePassIdCard = lazy(() => import('./components/induction/TemporaryGatePassIdCard').then(m => ({ default: m.default || m.TemporaryGatePassIdCard })));
 const ContractorMaster = lazy(() => import('./components/admin/ContractorMaster').then(m => ({ default: m.ContractorMaster })));
+const EmailNotificationsCenter = lazy(() => import('./components/admin/EmailNotificationsCenter').then(m => ({ default: m.EmailNotificationsCenter })));
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -120,7 +121,8 @@ const VIEW_TO_HASH = {
   induction_doc: 'induction',
   id_card: 'idcard',
   user_management: 'users',
-  contractors: 'contractors'
+  contractors: 'contractors',
+  email_reports: 'daily-report'
 };
 
 const HASH_TO_VIEW = {
@@ -137,7 +139,42 @@ const HASH_TO_VIEW = {
   induction: 'induction_doc',
   idcard: 'id_card',
   users: 'user_management',
-  contractors: 'contractors'
+  contractors: 'contractors',
+  'daily-report': 'email_reports'
+};
+
+const ROLE_STAGE_DEFAULTS = {
+  [ROLES.ADMIN]: { stage: 'ALL', dept: 'hr' },
+  [ROLES.LEADERSHIP]: { stage: 'ALL', dept: 'hr' },
+  [ROLES.CONTRACTOR]: { stage: 'ALL', dept: 'hr' },
+  [ROLES.HR]: { stage: 'ALL', dept: 'hr' },
+  [ROLES.MEDICAL]: { stage: STAGES.MEDICAL, dept: 'medical' },
+  [ROLES.SAFETY]: { stage: STAGES.SAFETY, dept: 'safety' },
+  [ROLES.CWMS]: { stage: STAGES.CWMS, dept: 'cwms' },
+  [ROLES.IT]: { stage: STAGES.IT, dept: 'it' },
+  [ROLES.CAMP]: { stage: STAGES.CAMP, dept: 'camp' }
+};
+
+const getDefaultViewForRole = (role) => {
+  if (role === ROLES.ADMIN) return 'admin_dashboard';
+  if (role === ROLES.LEADERSHIP) return 'leadership_kpi';
+  if (role === ROLES.CONTRACTOR) return 'contractor_portal';
+  return 'pipeline';
+};
+
+const canRoleAccessView = (role, view) => {
+  if (!view || !VIEW_TO_HASH[view]) return false;
+  if (role === ROLES.ADMIN) return true;
+  if (role === ROLES.CONTRACTOR) return view === 'contractor_portal';
+  if (role === ROLES.LEADERSHIP) return ['leadership_kpi', 'reports', 'audit_log'].includes(view);
+
+  const stageAllowed = new Set(['pipeline', 'process_worker', 'dept_dashboards', 'reports', 'induction_doc']);
+  if (role === ROLES.HR) {
+    stageAllowed.add('register_worker');
+    stageAllowed.add('hr_review');
+    stageAllowed.add('id_card');
+  }
+  return stageAllowed.has(view);
 };
 
 const AppContent = () => {
@@ -175,7 +212,7 @@ const AppContent = () => {
   };
 
   // Primary active views
-  const [activeView, setActiveView] = useState('admin_dashboard');
+  const [activeView, setActiveView] = useState(() => getDefaultViewForRole(currentRole));
   const [selectedDeptTab, setSelectedDeptTab] = useState('hr');
 
   // Workflows state
@@ -190,87 +227,43 @@ const AppContent = () => {
     if (!isAuthenticated) return;
 
     const handleHashChange = () => {
+      const defaultView = getDefaultViewForRole(currentRole);
+      const defaultHash = `#${VIEW_TO_HASH[defaultView] || 'pipeline'}`;
       const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
       if (!rawHash) {
-        const defaultView = currentRole === ROLES.ADMIN
-          ? 'admin_dashboard'
-          : (currentRole === ROLES.LEADERSHIP
-            ? 'leadership_kpi'
-            : (currentRole === ROLES.CONTRACTOR ? 'contractor_portal' : 'pipeline'));
         setActiveView(defaultView);
         return;
       }
 
       const [route, param] = rawHash.split('/');
-
-      // Contractor Portal Guard
-      if (currentRole === ROLES.CONTRACTOR) {
-        if (route !== 'contractor') {
-          window.location.hash = '#contractor';
-        }
-        setActiveView('contractor_portal');
-        return;
-      }
-
-      // Executive Leadership Guard (KPI Overview, Reports & Audit Log)
-      if (currentRole === ROLES.LEADERSHIP) {
-        if (!['leadership', 'reports', 'audit'].includes(route)) {
-          window.location.hash = '#leadership';
-          setActiveView('leadership_kpi');
-          return;
-        }
-        setActiveView(HASH_TO_VIEW[route] || 'leadership_kpi');
-        return;
-      }
-
-      // Role-Based Access Control Route Guards
-      if (['admin', 'users', 'contractors'].includes(route) && currentRole !== ROLES.ADMIN) {
-        window.location.hash = '#pipeline';
-        setActiveView('pipeline');
-        return;
-      }
-      if (route === 'audit' && currentRole !== ROLES.ADMIN && currentRole !== ROLES.LEADERSHIP) {
-        window.location.hash = '#pipeline';
-        setActiveView('pipeline');
-        return;
-      }
-      if (route === 'hr-review' && currentRole !== ROLES.ADMIN && currentRole !== ROLES.HR) {
-        window.location.hash = '#pipeline';
-        setActiveView('pipeline');
-        return;
-      }
-      if (route === 'register' && currentRole !== ROLES.ADMIN && currentRole !== ROLES.HR) {
-        window.location.hash = '#pipeline';
-        setActiveView('pipeline');
-        return;
-      }
-      if (route === 'idcard' && currentRole !== ROLES.ADMIN && currentRole !== ROLES.HR) {
-        window.location.hash = '#pipeline';
-        setActiveView('pipeline');
-        return;
-      }
-
       const targetView = HASH_TO_VIEW[route];
-      if (targetView) {
-        setActiveView(targetView);
-        if (route === 'process' && workers && workers.length > 0) {
-          const match = param
-            ? workers.find(w => w.id === param || w.assignedWorkerId === param)
-            : (processingWorker || activeWorker || workers[0]);
-          if (match) setProcessingWorker(match);
-        } else if (route === 'induction' && workers && workers.length > 0) {
-          const match = param
-            ? workers.find(w => w.id === param || w.assignedWorkerId === param)
-            : (documentWorker || activeWorker || workers[0]);
-          if (match) setDocumentWorker(match);
-        } else if (route === 'idcard' && workers && workers.length > 0) {
-          const match = param
-            ? workers.find(w => w.id === param || w.assignedWorkerId === param)
-            : (idCardWorker || activeWorker || workers[0]);
-          if (match) setIdCardWorker(match);
-        } else if (route === 'departments' && param && currentRole === ROLES.ADMIN) {
-          setSelectedDeptTab(param);
+
+      if (!targetView || !canRoleAccessView(currentRole, targetView)) {
+        if (window.location.hash !== defaultHash) {
+          window.location.hash = defaultHash;
         }
+        setActiveView(defaultView);
+        return;
+      }
+
+      setActiveView(targetView);
+      if (route === 'process' && workers && workers.length > 0) {
+        const match = param
+          ? workers.find(w => w.id === param || w.assignedWorkerId === param)
+          : (processingWorker || activeWorker || workers[0]);
+        if (match) setProcessingWorker(match);
+      } else if (route === 'induction' && workers && workers.length > 0) {
+        const match = param
+          ? workers.find(w => w.id === param || w.assignedWorkerId === param)
+          : (documentWorker || activeWorker || workers[0]);
+        if (match) setDocumentWorker(match);
+      } else if (route === 'idcard' && workers && workers.length > 0) {
+        const match = param
+          ? workers.find(w => w.id === param || w.assignedWorkerId === param)
+          : (idCardWorker || activeWorker || workers[0]);
+        if (match) setIdCardWorker(match);
+      } else if (route === 'departments' && param && currentRole === ROLES.ADMIN) {
+        setSelectedDeptTab(param);
       }
     };
 
@@ -283,47 +276,21 @@ const AppContent = () => {
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    if (currentRole === ROLES.ADMIN) {
-      if (!window.location.hash) setActiveView('admin_dashboard');
-      setSelectedStageFilter('ALL');
-    } else if (currentRole === ROLES.LEADERSHIP) {
-      const currentHash = window.location.hash.replace(/^#\/?/, '');
-      if (!['leadership', 'reports', 'audit'].includes(currentHash)) {
-        window.location.hash = '#leadership';
-        setActiveView('leadership_kpi');
+    const defaultView = getDefaultViewForRole(currentRole);
+    const defaultHash = `#${VIEW_TO_HASH[defaultView] || 'pipeline'}`;
+    const currentRoute = window.location.hash.replace(/^#\/?/, '').trim().split('/')[0];
+    const mappedView = HASH_TO_VIEW[currentRoute];
+
+    if (!currentRoute || !mappedView || !canRoleAccessView(currentRole, mappedView)) {
+      if (currentRoute && window.location.hash !== defaultHash) {
+        window.location.hash = defaultHash;
       }
-      setSelectedStageFilter('ALL');
-    } else if (currentRole === ROLES.CONTRACTOR) {
-      if (!window.location.hash || window.location.hash !== '#contractor') {
-        window.location.hash = '#contractor';
-      }
-      setActiveView('contractor_portal');
-      setSelectedStageFilter('ALL');
-    } else if (currentRole === ROLES.HR) {
-      if (!window.location.hash) setActiveView('pipeline');
-      setSelectedStageFilter('ALL');
-      setSelectedDeptTab('hr');
-    } else if (currentRole === ROLES.MEDICAL) {
-      if (!window.location.hash) setActiveView('pipeline');
-      setSelectedStageFilter(STAGES.MEDICAL);
-      setSelectedDeptTab('medical');
-    } else if (currentRole === ROLES.SAFETY) {
-      if (!window.location.hash) setActiveView('pipeline');
-      setSelectedStageFilter(STAGES.SAFETY);
-      setSelectedDeptTab('safety');
-    } else if (currentRole === ROLES.CWMS) {
-      if (!window.location.hash) setActiveView('pipeline');
-      setSelectedStageFilter(STAGES.CWMS);
-      setSelectedDeptTab('cwms');
-    } else if (currentRole === ROLES.IT) {
-      if (!window.location.hash) setActiveView('pipeline');
-      setSelectedStageFilter(STAGES.IT);
-      setSelectedDeptTab('it');
-    } else if (currentRole === ROLES.CAMP) {
-      if (!window.location.hash) setActiveView('pipeline');
-      setSelectedStageFilter(STAGES.CAMP);
-      setSelectedDeptTab('camp');
+      setActiveView(defaultView);
     }
+
+    const roleDefaults = ROLE_STAGE_DEFAULTS[currentRole] || { stage: 'ALL', dept: 'hr' };
+    setSelectedStageFilter(roleDefaults.stage);
+    setSelectedDeptTab(roleDefaults.dept);
   }, [currentRole, isAuthenticated, setSelectedStageFilter]);
 
   const hasResetToken = typeof window !== 'undefined' && Boolean(new URLSearchParams(window.location.search).get('resetToken'));
@@ -341,12 +308,19 @@ const AppContent = () => {
     return <LoginPage />;
   }
 
+  const renderedView = canRoleAccessView(currentRole, activeView)
+    ? activeView
+    : getDefaultViewForRole(currentRole);
+
   // Navigation router helper
   const navigate = (viewName, param = null) => {
     setIsMobileSidebarOpen(false);
-    setActiveView(viewName);
-    const hash = VIEW_TO_HASH[viewName] || 'pipeline';
-    const finalHash = param ? `#${hash}/${param}` : `#${hash}`;
+    const safeView = canRoleAccessView(currentRole, viewName)
+      ? viewName
+      : getDefaultViewForRole(currentRole);
+    setActiveView(safeView);
+    const hash = VIEW_TO_HASH[safeView] || VIEW_TO_HASH[getDefaultViewForRole(currentRole)] || 'pipeline';
+    const finalHash = param && safeView === viewName ? `#${hash}/${param}` : `#${hash}`;
     if (window.location.hash !== finalHash) {
       window.location.hash = finalHash;
     }
@@ -408,7 +382,7 @@ const AppContent = () => {
         />
       )}
       <Sidebar
-        activeView={activeView}
+        activeView={renderedView}
         setActiveView={(view) => navigate(view)}
         onOpenNewWorkerModal={handleStartRegisterWorker}
         isCollapsed={isSidebarCollapsed}
@@ -428,7 +402,7 @@ const AppContent = () => {
           <ErrorBoundary onReset={() => navigate('pipeline')}>
             <Suspense fallback={<ViewSuspenseFallback />}>
               {/* VIEW 1: DEDICATED FULL-PAGE STAGE PROCESSING */}
-              {activeView === 'process_worker' && (
+              {renderedView === 'process_worker' && (
                 <DedicatedStageProcessPage
                   worker={
                     processingWorker ||
@@ -450,24 +424,24 @@ const AppContent = () => {
               )}
 
               {/* VIEW 2: DEDICATED FULL-PAGE HR INTAKE REGISTRATION */}
-              {activeView === 'register_worker' && (
+              {renderedView === 'register_worker' && (
                 <DedicatedRegistrationPage
                   onBack={() => navigate('pipeline')}
                 />
               )}
 
               {/* VIEW 2A: CONTRACTOR SUBMISSION PORTAL */}
-              {activeView === 'contractor_portal' && (currentRole === ROLES.CONTRACTOR || currentRole === ROLES.ADMIN) && (
+              {renderedView === 'contractor_portal' && (currentRole === ROLES.CONTRACTOR || currentRole === ROLES.ADMIN) && (
                 <ContractorPortalPage />
               )}
 
               {/* VIEW 2B: HR REVIEW OF CONTRACTOR SUBMISSIONS */}
-              {activeView === 'hr_review' && (currentRole === ROLES.HR || currentRole === ROLES.ADMIN) && (
+              {renderedView === 'hr_review' && (currentRole === ROLES.HR || currentRole === ROLES.ADMIN) && (
                 <ContractorReviewPage onBack={() => navigate('pipeline')} />
               )}
 
               {/* VIEW 3: MAIN WORKER PIPELINE TABLE */}
-              {activeView === 'pipeline' && (
+              {renderedView === 'pipeline' && (
                 <div>
                   <div style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
                     <div>
@@ -501,7 +475,7 @@ const AppContent = () => {
               )}
 
               {/* VIEW 4: ADMIN COMMAND CENTER */}
-              {activeView === 'admin_dashboard' && currentRole === ROLES.ADMIN && (
+              {renderedView === 'admin_dashboard' && currentRole === ROLES.ADMIN && (
                 <AdminDashboard
                   onNavigateToDept={handleNavigateToDept}
                   onNavigateToReports={() => navigate('reports')}
@@ -512,21 +486,22 @@ const AppContent = () => {
                     if (target) handleOpenIdCard(target);
                   }}
                   onNavigateToContractors={() => navigate('contractors')}
+                  onNavigateToEmailReports={() => navigate('email_reports')}
                 />
               )}
 
               {/* VIEW 4A: LEADERSHIP READ-ONLY KPI COMMAND (Presidents / Directors) */}
-              {activeView === 'leadership_kpi' && (currentRole === ROLES.LEADERSHIP || currentRole === ROLES.ADMIN) && (
+              {renderedView === 'leadership_kpi' && (currentRole === ROLES.LEADERSHIP || currentRole === ROLES.ADMIN) && (
                 <AdminDashboard isLeadershipView={true} />
               )}
 
               {/* VIEW 4B: USER & DEPARTMENT ACCESS MANAGEMENT (Admin Only) */}
-              {activeView === 'user_management' && currentRole === ROLES.ADMIN && (
+              {renderedView === 'user_management' && currentRole === ROLES.ADMIN && (
                 <UserManagement />
               )}
 
               {/* VIEW 5: MULTI-DEPARTMENT DASHBOARDS */}
-              {activeView === 'dept_dashboards' && (
+              {renderedView === 'dept_dashboards' && (
                 <div>
                   <div style={{ marginBottom: '1.25rem' }}>
                     <h1 style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)' }}>
@@ -543,22 +518,27 @@ const AppContent = () => {
               )}
 
               {/* VIEW 6: STAGE-WISE & MASTER REPORTS + CSV EXPORT */}
-              {activeView === 'reports' && (
+              {renderedView === 'reports' && (
                 <ReportsCenter />
               )}
 
               {/* VIEW 7: AUDIT LOG VIEWER (Admin & Leadership) */}
-              {activeView === 'audit_log' && (currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP) && (
+              {renderedView === 'audit_log' && (currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP) && (
                 <AuditLogViewer />
               )}
 
               {/* VIEW 10: CONTRACTOR MASTER REGISTER (Admin Only) */}
-              {activeView === 'contractors' && currentRole === ROLES.ADMIN && (
+              {renderedView === 'contractors' && currentRole === ROLES.ADMIN && (
                 <ContractorMaster />
               )}
 
+              {/* VIEW 11: DAILY EOD SUMMARY & EMAIL NOTIFICATION CENTER (Admin Only) */}
+              {renderedView === 'email_reports' && currentRole === ROLES.ADMIN && (
+                <EmailNotificationsCenter />
+              )}
+
               {/* VIEW 8: PRINTABLE INDUCTION DOCUMENT (Admin Only) */}
-              {activeView === 'induction_doc' && (
+              {renderedView === 'induction_doc' && (
                 currentRole === ROLES.ADMIN ? (
                   <PrintableInductionDoc
                     worker={documentWorker || activeWorker || (workers && workers.length > 0 ? workers[0] : null)}
@@ -575,7 +555,7 @@ const AppContent = () => {
               )}
 
               {/* VIEW 9: TEMPORARY GATE PASS ID CARD GENERATOR (Admin & HR) */}
-              {activeView === 'id_card' && (
+              {renderedView === 'id_card' && (
                 (currentRole === ROLES.ADMIN || currentRole === ROLES.HR) ? (
                   <TemporaryGatePassIdCard
                     initialWorker={idCardWorker || activeWorker || (workers && workers.length > 0 ? workers[0] : null)}
@@ -612,14 +592,14 @@ const AppContent = () => {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <WorkerProvider>
-          <ErrorBoundary>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <WorkerProvider>
             <AppContent />
-          </ErrorBoundary>
-        </WorkerProvider>
-      </AuthProvider>
-    </ThemeProvider>
+          </WorkerProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

@@ -96,9 +96,14 @@ else:
     fi
 fi
 
-# Ensure permissions
+# Ensure least-privilege permissions for www-data runtime
 sudo chown -R $USER:www-data "$APP_DIR"
-sudo chmod -R 775 "$APP_DIR"
+sudo find "$APP_DIR" -type d -exec chmod 755 {} +
+sudo chmod 770 "$APP_DIR/server/data"
+sudo touch "$APP_DIR/server/data/.jwt_secret"
+sudo chmod 600 "$APP_DIR/.env" "$APP_DIR/server/data/.jwt_secret"
+[ -f "$APP_DIR/server/data/users_store.json" ] && sudo chmod 600 "$APP_DIR/server/data/users_store.json"
+[ -f "$APP_DIR/server/data/daily_report_config.json" ] && sudo chmod 600 "$APP_DIR/server/data/daily_report_config.json"
 
 echo "Validating Nginx configuration syntax..."
 sudo nginx -t

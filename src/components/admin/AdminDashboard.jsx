@@ -20,7 +20,8 @@ import {
   Camera,
   MapPin,
   RotateCcw,
-  Crown
+  Crown,
+  Mail
 } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { getDepartmentStats, filterWorkersByDateRange } from '../../services/reportService';
@@ -34,7 +35,8 @@ export const AdminDashboard = ({
   onNavigateToAudit,
   onNavigateToUsers,
   onNavigateToIdCard,
-  onNavigateToContractors
+  onNavigateToContractors,
+  onNavigateToEmailReports
 }) => {
   const { workers = [], contractors = [], locations = [], isSyncing } = useWorkers();
 
@@ -237,6 +239,17 @@ export const AdminDashboard = ({
             {onNavigateToReports && (
               <button className="btn btn-primary" onClick={onNavigateToReports}>
                 Executive Reports &amp; Excel
+              </button>
+            )}
+            {onNavigateToEmailReports && (
+              <button
+                id="btn-admin-goto-email-reports"
+                className="btn btn-secondary"
+                style={{ backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFF', borderColor: 'rgba(255,255,255,0.3)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}
+                onClick={onNavigateToEmailReports}
+              >
+                <Mail size={16} />
+                <span>Daily Email Reports</span>
               </button>
             )}
             {onNavigateToAudit && (

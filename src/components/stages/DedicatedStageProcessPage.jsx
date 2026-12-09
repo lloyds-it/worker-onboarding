@@ -33,6 +33,7 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
   const [showPhotoLightbox, setShowPhotoLightbox] = useState(false);
   const {
     workers = [],
+    ensureWorkerPhotos,
     updateWorkerHR,
     updateWorkerMedical,
     updateWorkerSafety,
@@ -44,6 +45,12 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
   // Resilient worker resolution - prefer live record from workers state so stage updates reflect immediately
   const targetWorkerId = propWorker?.id;
   const worker = (targetWorkerId && workers.find(w => w.id === targetWorkerId)) || propWorker || (workers.length > 0 ? workers[0] : null);
+
+  useEffect(() => {
+    if (ensureWorkerPhotos && worker?.id) {
+      void ensureWorkerPhotos([worker.id]);
+    }
+  }, [worker?.id, ensureWorkerPhotos]);
 
   // Department-to-Stage Mapping
   const roleStageMap = useMemo(() => ({

@@ -20,7 +20,8 @@ import { CWMS_SITES } from '../../types/cwmsMasters';
 import {
   formatTimestamp,
   formatDuration,
-  getMedicalFitnessMeta
+  getMedicalFitnessMeta,
+  hasWorkerPhoto
 } from '../../services/validationService';
 import {
   ROLES,
@@ -910,7 +911,7 @@ export const ReportsCenter = () => {
                 </tr>
               ) : paginatedFiltered.map(w => {
                 if (activeStage === 'HR') {
-                  const hasPhoto = Boolean(String(w.hr?.photo || w.photo || '').trim());
+                  const hasPhoto = hasWorkerPhoto(w);
                   return (
                     <tr key={w.id}>
                       <td>

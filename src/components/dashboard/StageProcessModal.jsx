@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, CheckCircle2, ShieldAlert, ArrowRight, UserCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
@@ -10,9 +10,11 @@ import { Step4CWMS } from '../stages/Step4CWMS';
 import { Step4IT } from '../stages/Step4IT';
 import { Step5Camp } from '../stages/Step5Camp';
 
-export const StageProcessModal = ({ worker, onClose }) => {
+export const StageProcessModal = ({ worker: workerProp, onClose }) => {
   const { currentRole, canEditStage } = useAuth();
   const { 
+    workers = [],
+    ensureWorkerPhotos,
     updateWorkerMedical, 
     updateWorkerSafety, 
     updateWorkerCWMS,
@@ -20,8 +22,18 @@ export const StageProcessModal = ({ worker, onClose }) => {
     updateWorkerCamp 
   } = useWorkers();
 
+  const worker = useMemo(() => {
+    if (!workerProp) return null;
+    return (workerProp.id && workers.find((w) => w.id === workerProp.id)) || workerProp;
+  }, [workers, workerProp]);
+
+  useEffect(() => {
+    if (!ensureWorkerPhotos || !worker?.id) return;
+    ensureWorkerPhotos([worker.id]);
+  }, [worker?.id, ensureWorkerPhotos]);
+
   // Active viewing stage tab (defaults to worker's active stage, or stage 2 if flagged)
-  const initialTab = worker.stage === STAGES.FLAGGED ? STAGES.MEDICAL : (worker.stage === STAGES.COMPLETED ? STAGES.CAMP : worker.stage);
+  const initialTab = worker?.stage === STAGES.FLAGGED ? STAGES.MEDICAL : (worker?.stage === STAGES.COMPLETED ? STAGES.CAMP : (worker?.stage ?? STAGES.HR));
   const [activeStageTab, setActiveStageTab] = useState(initialTab);
 
   if (!worker) return null;

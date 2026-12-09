@@ -1,19 +1,23 @@
 // Persistent Offline / Timeout Outbox & HR Form Draft Service (IndexedDB + localStorage fallback)
 const DB_NAME = 'lloyds_worker_resilience_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const OUTBOX_STORE = 'pending_writes';
 const DRAFT_STORE = 'form_drafts';
+const WORKERS_CACHE_STORE = 'workers_cache';
+const WORKERS_CACHE_KEY = 'all_workers_v1';
 
 const OUTBOX_LS_KEY = 'lloyds_pending_outbox_v1';
 const HR_DRAFT_KEY = 'hr_new_candidate_draft';
 const HR_DRAFT_LS_KEY = 'lloyds_hr_form_draft_v1';
 
+let dbConnectionPromise = null;
+
 const openResilienceDb = () => {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
-      return;
-    }
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB unavailable'));
+  }
+  if (dbConnectionPromise) return dbConnectionPromise;
+  dbConnectionPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -23,10 +27,27 @@ const openResilienceDb = () => {
       if (!db.objectStoreNames.contains(DRAFT_STORE)) {
         db.createObjectStore(DRAFT_STORE, { keyPath: 'draftKey' });
       }
+      if (!db.objectStoreNames.contains(WORKERS_CACHE_STORE)) {
+        db.createObjectStore(WORKERS_CACHE_STORE, { keyPath: 'cacheKey' });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open resilience DB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbConnectionPromise = null;
+      };
+      db.onclose = () => {
+        dbConnectionPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbConnectionPromise = null;
+      reject(req.error || new Error('Failed to open resilience DB'));
+    };
   });
+  return dbConnectionPromise;
 };
 
 const lsGetJson = (key, fallback) => {
@@ -74,7 +95,6 @@ export const getOutboxItems = async () => {
       req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     return items.sort((a, b) => new Date(a.queuedAt || 0).getTime() - new Date(b.queuedAt || 0).getTime());
   } catch (e) {
     const list = lsGetJson(OUTBOX_LS_KEY, []);
@@ -99,7 +119,6 @@ export const upsertOutboxItem = async (item) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch (e) {
     const existing = lsGetJson(OUTBOX_LS_KEY, []);
     const next = Array.isArray(existing)
@@ -119,7 +138,6 @@ export const removeOutboxItem = async (queueId) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch (e) {
     // fallback handled below
   }
@@ -143,7 +161,6 @@ export const saveHrFormDraft = async (formData) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch (e) {
     lsSetJson(HR_DRAFT_LS_KEY, record);
   }
@@ -158,7 +175,6 @@ export const loadHrFormDraft = async () => {
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     if (item?.formData) return item;
   } catch (e) {
     // fallback
@@ -176,11 +192,80 @@ export const clearHrFormDraft = async () => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch (e) {
     // ignore
   }
   try {
     localStorage.removeItem(HR_DRAFT_LS_KEY);
   } catch (e) { }
+};
+
+export const saveCachedWorkersIdb = async (workers) => {
+  if (!Array.isArray(workers)) return;
+  try {
+    const db = await openResilienceDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(WORKERS_CACHE_STORE, 'readwrite');
+      tx.objectStore(WORKERS_CACHE_STORE).put({
+        cacheKey: WORKERS_CACHE_KEY,
+        workers,
+        savedAt: new Date().toISOString()
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) {
+    // Ignore IndexedDB unavailability
+  }
+};
+
+export const getCachedWorkersIdb = async () => {
+  try {
+    const db = await openResilienceDb();
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(WORKERS_CACHE_STORE, 'readonly');
+      const req = tx.objectStore(WORKERS_CACHE_STORE).get(WORKERS_CACHE_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    return Array.isArray(record?.workers) ? record.workers : [];
+  } catch (e) {
+    return [];
+  }
+};
+
+export const clearCachedWorkersIdb = async () => {
+  try {
+    const db = await openResilienceDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(WORKERS_CACHE_STORE, 'readwrite');
+      tx.objectStore(WORKERS_CACHE_STORE).delete(WORKERS_CACHE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) {
+    // Ignore
+  }
+};
+
+export const clearAllResilienceStoresIdb = async () => {
+  try {
+    const db = await openResilienceDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction([WORKERS_CACHE_STORE, OUTBOX_STORE, DRAFT_STORE], 'readwrite');
+      tx.objectStore(WORKERS_CACHE_STORE).clear();
+      tx.objectStore(OUTBOX_STORE).clear();
+      tx.objectStore(DRAFT_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) {
+    // Ignore IDB errors
+  }
+  try {
+    localStorage.removeItem(OUTBOX_LS_KEY);
+    localStorage.removeItem(HR_DRAFT_LS_KEY);
+  } catch (e) {
+    // Ignore storage errors
+  }
 };

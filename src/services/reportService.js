@@ -1,7 +1,7 @@
 // Reporting and Analytics Service for Administrator and Department Leads
 import { exportAoaToExcelFile } from './excelExport';
-import { STAGES, CAMPS, PPE_ITEMS } from '../types/constants';
-import { formatTimestamp, formatDuration, isMedicalFitForNextStage } from './validationService';
+import { STAGES, CAMPS, CAMP_HIERARCHY, PPE_ITEMS } from '../types/constants';
+import { formatTimestamp, formatDuration, isMedicalFitForNextStage, hasWorkerPhoto } from './validationService';
 
 const formatDurationMs = (ms) => {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -118,7 +118,7 @@ export const getDepartmentStats = (workers) => {
     else if (w.stage === STAGES.FLAGGED) locationMap[locCode].unfit += 1;
     else locationMap[locCode].inProgress += 1;
 
-    if (String(w.hr?.photo || w.photo || '').trim()) {
+    if (hasWorkerPhoto(w)) {
       photoComplianceCount += 1;
     }
 
@@ -298,11 +298,11 @@ export const getDepartmentStats = (workers) => {
   const cwmsSynced = workers.filter(w => w.it?.cwmsRegistered).length;
   const idsGenerated = workers.filter(w => w.assignedWorkerId).length;
 
-  // Camp Capacity & Allocation
-  const campOccupancy = {
-    'Gondwana Phase 3': { capacity: 120, occupied: 0 },
-    'Gondwana Phase 4': { capacity: 150, occupied: 0 }
-  };
+  // Camp Capacity & Allocation (derived from Excel camp & room masters)
+  const campOccupancy = {};
+  Object.entries(CAMP_HIERARCHY || {}).forEach(([campName, meta]) => {
+    campOccupancy[campName] = { capacity: Number(meta?.totalCapacity) || 0, occupied: 0 };
+  });
 
   workers.forEach(w => {
     const cname = w.camp?.campName;
@@ -867,7 +867,7 @@ export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {
       w.hr?.emergencyPerson || '',
       w.hr?.emergencyRelationship || '',
       w.hr?.emergencyMobile || '',
-      String(w.hr?.photo || w.photo || '').trim() ? 'YES' : 'NO',
+      hasWorkerPhoto(w) ? 'YES' : 'NO',
       w.stage,
       formatTimestamp(getStageActivityDate(w, 'HR'))
     ]);

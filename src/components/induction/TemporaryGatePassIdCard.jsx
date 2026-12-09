@@ -28,6 +28,7 @@ import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { CWMS_CATEGORIES, CWMS_DIVISIONS } from '../../types/cwmsMasters';
 import { STAGES } from '../../types/constants';
+import { hasWorkerPhoto } from '../../services/validationService';
 import { getWorkerMissingDetails } from '../../services/validationService';
 
 const toUpperSafe = (val, fallback = '') => String(val || fallback).trim().toUpperCase();
@@ -47,6 +48,14 @@ const resolveWorkerDivisionWorkLocation = (targetWorker, dropdownMasters = {}) =
     return divisionLabel.toUpperCase();
   }
   return toUpperSafe(hrData.workingLocation || hrData.locationName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+};
+
+const DEFAULT_ID_CARD_ADDRESS = 'LLOYDS METALS AND ENERGY LIMITED HEDRI';
+
+const resolveWorkerDefaultIdCardAddress = (worker) => {
+  const hrData = worker?.hr || {};
+  const preferred = String(hrData.idCardAddress || hrData.address || '').trim();
+  return toUpperSafe(preferred || DEFAULT_ID_CARD_ADDRESS);
 };
 
 const formatWorkerDob = (dob) => {
@@ -70,7 +79,7 @@ const extractAadharDigits = (idProofRef) => {
 };
 
 export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], onBack }) => {
-  const { workers = [], dropdownMasters = {}, updateWorkerPhoto } = useWorkers();
+  const { workers = [], dropdownMasters = {}, updateWorkerPhoto, ensureWorkerPhotos } = useWorkers();
   const { currentUser, users = [] } = useAuth();
 
   const issuingSignature = currentUser?.signature || users.find(u => u.role === 'ADMIN' || u.role === 'HR')?.signature || null;
@@ -123,6 +132,12 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
     return null;
   }, [workers, selectedWorkerId, initialWorker]);
 
+  // Hydrate portrait for the currently displayed ID card
+  useEffect(() => {
+    if (!ensureWorkerPhotos || !currentWorker?.id) return;
+    ensureWorkerPhotos([currentWorker.id]);
+  }, [currentWorker?.id, ensureWorkerPhotos]);
+
   // Safe object references
   const hr = currentWorker?.hr || {};
   const workerPhoto = String(hr?.photo || currentWorker?.photo || '').trim();
@@ -156,9 +171,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
   const [companyName, setCompanyName] = useState('LLOYDS METALS AND ENERGY LIMITED HEDRI');
   const [workingLocation, setWorkingLocation] = useState('LLOYDS METALS AND ENERGY LIMITED HEDRI');
   const [activity, setActivity] = useState('Welding & Structural Fabrication');
-  const [customAddress, setCustomAddress] = useState(
-    'LLOYDS METALS AND ENERGY LIMITED HEDRI'
-  );
+  const [customAddress, setCustomAddress] = useState(() => resolveWorkerDefaultIdCardAddress(initialWorker));
 
   // Synchronize division-mapped working location, activity, address when worker or division changes
   const currentWorkerDivisionCode = String(currentWorker?.cwms?.divisionCode || currentWorker?.hr?.divisionCode || '').trim();
@@ -166,9 +179,9 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
     if (currentWorker?.hr) {
       setWorkingLocation(resolveWorkerDivisionWorkLocation(currentWorker, dropdownMasters));
       setActivity(toUpperSafe(currentWorker.hr.activity || currentWorker.hr.trade || 'WELDING & STRUCTURAL FABRICATION'));
-      setCustomAddress(toUpperSafe(currentWorker.hr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'));
+      setCustomAddress(resolveWorkerDefaultIdCardAddress(currentWorker));
     }
-  }, [currentWorker?.id, currentWorkerDivisionCode, dropdownMasters]);
+  }, [currentWorker?.id, currentWorkerDivisionCode, currentWorker?.hr?.address, currentWorker?.hr?.idCardAddress, dropdownMasters]);
 
   // When worker selection dropdown changes
   const handleWorkerChange = (e) => {
@@ -178,7 +191,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
     if (worker?.hr) {
       setWorkingLocation(resolveWorkerDivisionWorkLocation(worker, dropdownMasters));
       setActivity(toUpperSafe(worker.hr.activity || worker.hr.trade || 'WELDING & STRUCTURAL FABRICATION'));
-      setCustomAddress(toUpperSafe(worker.hr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'));
+      setCustomAddress(resolveWorkerDefaultIdCardAddress(worker));
     }
   };
 
@@ -187,7 +200,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
     const q = batchSearch.trim().toLowerCase();
     return workers.filter(w => {
       if (batchFilterMode === 'COMPLETED' && w.stage !== STAGES.COMPLETED) return false;
-      if (batchFilterMode === 'WITH_PHOTO' && !String(w?.hr?.photo || w?.photo || '').trim()) return false;
+      if (batchFilterMode === 'WITH_PHOTO' && !hasWorkerPhoto(w)) return false;
       if (!q) return true;
       const divLoc = resolveWorkerDivisionWorkLocation(w, dropdownMasters);
       const haystack = `${w.id || ''} ${w.assignedWorkerId || ''} ${w.hr?.fullName || ''} ${w.hr?.contractorName || ''} ${w.hr?.trade || ''} ${divLoc}`.toLowerCase();
@@ -200,6 +213,18 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
     const byId = new Map(workers.map(w => [w.id, w]));
     return batchSelectedIds.map(id => byId.get(id)).filter(Boolean);
   }, [workers, batchSelectedIds]);
+
+  // Hydrate portraits for selected batch cards and the visible batch picker rows
+  useEffect(() => {
+    if (!ensureWorkerPhotos) return;
+    const idsToHydrate = [
+      ...batchSelectedIds,
+      ...batchCandidatePool.slice(0, 120).map((w) => w.id)
+    ];
+    if (idsToHydrate.length > 0) {
+      ensureWorkerPhotos(idsToHydrate);
+    }
+  }, [batchSelectedIds, batchCandidatePool, ensureWorkerPhotos]);
 
   const toggleBatchWorkerId = (workerId) => {
     setBatchSelectedIds(prev => (
@@ -244,8 +269,8 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
       : toUpperSafe(tHr.activity || tHr.trade || 'WELDING & STRUCTURAL FABRICATION');
 
     const resolvedAddress = useLiveSingleState
-      ? toUpperSafe(customAddress || tHr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI')
-      : toUpperSafe(tHr.idCardAddress || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+      ? toUpperSafe(customAddress || resolveWorkerDefaultIdCardAddress(targetWorker))
+      : resolveWorkerDefaultIdCardAddress(targetWorker);
 
     return {
       hr: tHr,

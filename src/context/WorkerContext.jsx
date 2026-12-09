@@ -6,6 +6,7 @@ import { generateEmployeeId, isMedicalFitForNextStage } from '../services/valida
 import { useAuth } from './AuthContext';
 import {
   apiGetWorkers,
+  apiGetWorkerPhotos,
   apiRegisterWorker,
   apiUpdateWorkerPhoto,
   apiUpdateMedical,
@@ -32,7 +33,8 @@ import {
 import {
   getOutboxItems,
   upsertOutboxItem,
-  removeOutboxItem
+  removeOutboxItem,
+  getCachedWorkersIdb
 } from '../services/outboxService';
 
 const CONTRACTORS_STORAGE_KEY = 'lloyds_contractors_master_v2';
@@ -126,32 +128,97 @@ export const WorkerProvider = ({ children }) => {
   const syncInFlightRef = useRef(false);
   const syncPromiseRef = useRef(null);
   const flushInFlightRef = useRef(false);
+  const lastFocusSyncAtRef = useRef(0);
+  const toastTimersRef = useRef(new Set());
   const removedPhotoIdsRef = useRef(new Set());
+  const photoCacheRef = useRef(new Map());
+  const photoRequestsInFlightRef = useRef(new Set());
+  const workersRef = useRef([]);
+  workersRef.current = workers;
 
   const preserveWorkerPhotos = useCallback((prevList, nextList) => {
     if (!Array.isArray(nextList)) return [];
-    const prevPhotoMap = new Map();
+    const prevPhotoMap = photoCacheRef.current;
     if (Array.isArray(prevList)) {
       prevList.forEach(w => {
         const photo = w?.hr?.photo || w?.photo || '';
-        if (w?.id && photo) {
+        if (w?.id && photo && !removedPhotoIdsRef.current.has(w.id)) {
           prevPhotoMap.set(w.id, photo);
         }
       });
     }
     return nextList.map(w => {
-      if (!w?.id || w?.hr?.photo || removedPhotoIdsRef.current.has(w.id)) return w;
+      if (!w?.id || removedPhotoIdsRef.current.has(w.id)) return w;
+      const directPhoto = w?.hr?.photo || w?.photo || '';
+      if (directPhoto) {
+        prevPhotoMap.set(w.id, directPhoto);
+        return w;
+      }
       const keptPhoto = prevPhotoMap.get(w.id);
       if (!keptPhoto) return w;
       return {
         ...w,
+        hasPhoto: true,
         hr: {
           ...w.hr,
-          photo: keptPhoto
+          photo: keptPhoto,
+          hasPhoto: true
         }
       };
     });
   }, []);
+
+  const ensureWorkerPhotos = useCallback(async (workerIds = []) => {
+    if (!isAuthenticated) return;
+    const requested = Array.from(new Set((Array.isArray(workerIds) ? workerIds : [workerIds]).map(id => String(id || '').trim()).filter(Boolean)));
+    if (requested.length === 0) return;
+
+    const currentById = new Map((workersRef.current || []).map(w => [w.id, w]));
+    const missing = requested.filter(id => {
+      if (removedPhotoIdsRef.current.has(id) || photoRequestsInFlightRef.current.has(id)) return false;
+      const w = currentById.get(id);
+      if (w && (w.hr?.photo || w.photo)) return false;
+      if (w && w.hasPhoto === false && w.hr?.hasPhoto === false) return false;
+      if (photoCacheRef.current.has(id)) return false;
+      return true;
+    });
+    if (missing.length === 0) return;
+
+    missing.forEach(id => photoRequestsInFlightRef.current.add(id));
+    try {
+      const photosMap = await apiGetWorkerPhotos(missing);
+      const updates = new Map();
+      missing.forEach(id => {
+        const ph = photosMap[id];
+        if (typeof ph === 'string') {
+          photoCacheRef.current.set(id, ph);
+          updates.set(id, ph);
+        }
+      });
+      if (updates.size > 0) {
+        setWorkers(prev => prev.map(w => {
+          if (!updates.has(w.id)) return w;
+          const ph = updates.get(w.id);
+          return {
+            ...w,
+            hasPhoto: Boolean(ph),
+            hr: { ...w.hr, photo: ph, hasPhoto: Boolean(ph) }
+          };
+        }));
+        setActiveWorker(prev => {
+          if (!prev || !updates.has(prev.id)) return prev;
+          const ph = updates.get(prev.id);
+          return {
+            ...prev,
+            hasPhoto: Boolean(ph),
+            hr: { ...prev.hr, photo: ph, hasPhoto: Boolean(ph) }
+          };
+        });
+      }
+    } finally {
+      missing.forEach(id => photoRequestsInFlightRef.current.delete(id));
+    }
+  }, [isAuthenticated]);
 
   const mergeWorkersWithOutbox = useCallback((remoteList, outboxList) => {
     const base = Array.isArray(remoteList) ? [...remoteList] : [];
@@ -231,11 +298,8 @@ export const WorkerProvider = ({ children }) => {
             const activeOutbox = await getOutboxItems().catch(() => []);
             setPendingOutbox(activeOutbox);
             const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, activeOutbox);
-            let finalWorkers = mergedWorkers;
-            setWorkers(prev => {
-              finalWorkers = preserveWorkerPhotos(prev, mergedWorkers);
-              return finalWorkers;
-            });
+            const finalWorkers = preserveWorkerPhotos(workersRef.current, mergedWorkers);
+            setWorkers(finalWorkers);
             setActiveWorker(prev => {
               if (!prev) return finalWorkers[0] || null;
               const match = finalWorkers.find(w => w.id === prev.id);
@@ -399,14 +463,18 @@ export const WorkerProvider = ({ children }) => {
       return undefined;
     }
 
-    // 1. Instant local load for zero-delay initial rendering (including any persisted offline/timeout queue)
+    // 1. Instant local load for zero-delay initial rendering (IndexedDB full cache + localStorage + offline outbox)
     const loaded = getStoredWorkers();
-    getOutboxItems().then(outbox => {
+    Promise.all([
+      getOutboxItems().catch(() => []),
+      getCachedWorkersIdb().catch(() => [])
+    ]).then(([outbox, idbWorkers]) => {
       setPendingOutbox(outbox);
-      const initialMerged = mergeWorkersWithOutbox(loaded, outbox);
+      const bestCached = Array.isArray(idbWorkers) && idbWorkers.length >= loaded.length ? idbWorkers : loaded;
+      const initialMerged = mergeWorkersWithOutbox(bestCached, outbox);
       if (initialMerged.length > 0) {
-        setWorkers(initialMerged);
-        setActiveWorker(initialMerged[0]);
+        setWorkers(prev => (prev.length > initialMerged.length ? prev : initialMerged));
+        setActiveWorker(prev => prev || initialMerged[0]);
       }
       if (outbox.length > 0) {
         void flushPendingOutbox({ manual: false });
@@ -453,9 +521,12 @@ export const WorkerProvider = ({ children }) => {
         syncFabricData(true);
       }
       void flushPendingOutbox({ manual: false });
-    }, 15000);
+    }, 25000);
 
     const handleVisibilityOrFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusSyncAtRef.current < 4000) return;
+      lastFocusSyncAtRef.current = now;
       if (shouldBackgroundRefresh()) {
         syncFabricData(true);
       }
@@ -493,14 +564,24 @@ export const WorkerProvider = ({ children }) => {
     return result;
   }, [refreshFabricStatus]);
 
-  const showToast = (message, type = 'success') => {
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach(t => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  const showToast = useCallback((message, type = 'success') => {
     const toastId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts(prev => [...prev.slice(-2), { message, type, id: toastId }]);
     const duration = (type === 'danger' || type === 'warning') ? 7000 : 4500;
-    setTimeout(() => {
+    const tId = setTimeout(() => {
+      toastTimersRef.current.delete(tId);
       setToasts(prev => prev.filter(t => t.id !== toastId));
     }, duration);
-  };
+    toastTimersRef.current.add(tId);
+  }, []);
 
   const dismissToast = (id = null) => {
     if (!id) {
@@ -1273,8 +1354,10 @@ export const WorkerProvider = ({ children }) => {
     lastMutationAtRef.current = Date.now();
     if (!photoUrl) {
       removedPhotoIdsRef.current.add(workerId);
+      photoCacheRef.current.delete(workerId);
     } else {
       removedPhotoIdsRef.current.delete(workerId);
+      photoCacheRef.current.set(workerId, photoUrl);
     }
 
     setWorkers(prevWorkers => {
@@ -1283,9 +1366,11 @@ export const WorkerProvider = ({ children }) => {
           return {
             ...w,
             updatedAt: new Date().toISOString(),
+            hasPhoto: Boolean(photoUrl),
             hr: {
               ...w.hr,
-              photo: photoUrl
+              photo: photoUrl,
+              hasPhoto: Boolean(photoUrl)
             }
           };
         }
@@ -1389,6 +1474,8 @@ export const WorkerProvider = ({ children }) => {
   // Clear local browser cache and force live resync from database
   const clearLocalCache = useCallback(async () => {
     clearStoredWorkers();
+    photoCacheRef.current.clear();
+    photoRequestsInFlightRef.current.clear();
     try {
       localStorage.removeItem(CONTRACTORS_STORAGE_KEY);
       localStorage.removeItem(LEGACY_CONTRACTORS_STORAGE_KEY);
@@ -1442,6 +1529,7 @@ export const WorkerProvider = ({ children }) => {
     updateWorkerCamp,
     adminOverrideWorker,
     updateWorkerPhoto,
+    ensureWorkerPhotos,
     resetAllData
   }), [
     workers,
@@ -1468,6 +1556,7 @@ export const WorkerProvider = ({ children }) => {
     saveDropdownMasters,
     clearLocalCache,
     updateWorkerPhoto,
+    ensureWorkerPhotos,
     currentRole
   ]);
 

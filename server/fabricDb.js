@@ -7,7 +7,6 @@
 import sql from 'mssql';
 import dotenv from 'dotenv';
 import { DeviceCodeCredential, ClientSecretCredential } from '@azure/identity';
-import { execFile, spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
@@ -20,58 +19,6 @@ try {
 } catch (e) { }
 
 dotenv.config();
-
-export const runPyBridge = (action, payload = null) => {
-  return new Promise((resolve) => {
-    const bridgePath = path.join(process.cwd(), 'server', 'fabric_bridge.py');
-    const child = spawn('python', [bridgePath, action], { timeout: 25000 });
-    let stdout = '';
-    let stderr = '';
-
-    child.stdout.on('data', data => { stdout += data; });
-    child.stderr.on('data', data => { stderr += data; });
-
-    child.on('close', code => {
-      if (code !== 0 && !stdout) {
-        return resolve({ success: false, error: stderr || `Process exited with code ${code}` });
-      }
-      try {
-        const parsed = JSON.parse(stdout.trim());
-        resolve(parsed);
-      } catch (e) {
-        resolve({ success: false, error: stdout || stderr || 'Failed to parse bridge output' });
-      }
-    });
-
-    child.on('error', err => {
-      resolve({ success: false, error: err.message });
-    });
-
-    if (payload) {
-      try {
-        child.stdin.write(JSON.stringify(payload));
-      } catch (err) { }
-    }
-    child.stdin.end();
-  });
-};
-
-export const syncToPyBridge = (action, payload) => {
-  if (connectionStatus.mode !== 'FABRIC_ONLINE') {
-    return;
-  }
-  runPyBridge(action, payload)
-    .then(res => {
-      if (res && res.success) {
-        console.log(`[Fabric SQL] Live Sync Success for ${action}`);
-      } else {
-        console.warn(`[Fabric SQL] Notice for ${action}:`, res?.error || 'Non-blocking sync');
-      }
-    })
-    .catch(err => {
-      console.warn(`[Fabric SQL] Bridge notice for ${action}:`, err.message);
-    });
-};
 
 const FABRIC_SERVER = process.env.FABRIC_SERVER || '2xv4ddeoefeuhhgixzuzuy3udm-s2pfycav32ku5anvzm7d4vfmqi.database.fabric.microsoft.com';
 const FABRIC_DATABASE = process.env.FABRIC_DATABASE || 'Worker_onboarding-ef0fbf2a-a528-4ed3-ae76-4fcc1f9e531a';
@@ -105,7 +52,10 @@ const loadJsonStore = (filePath, fallbackValue) => {
   try {
     if (fs.existsSync(filePath)) {
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      if (Array.isArray(parsed)) return parsed;
+      const expectsArray = Array.isArray(fallbackValue);
+      if (expectsArray ? Array.isArray(parsed) : (parsed && typeof parsed === 'object' && !Array.isArray(parsed))) {
+        return parsed;
+      }
     }
   } catch (e) {
     console.warn(`[Local Store] Notice reading ${path.basename(filePath)}:`, e.message);
@@ -114,6 +64,32 @@ const loadJsonStore = (filePath, fallbackValue) => {
 };
 
 const asyncWriteState = new Map();
+let workersWriteDebounceTimer = null;
+
+const getTmpWritePath = (filePath) => `${filePath}.${process.pid}.tmp`;
+
+const drainLargeJsonStore = async (filePath, state) => {
+  if (state.writing) return;
+  state.writing = true;
+  try {
+    while (state.pending) {
+      state.pending = false;
+      const snapshot = state.latestData;
+      const dir = path.dirname(filePath);
+      if (!fs.existsSync(dir)) {
+        await fs.promises.mkdir(dir, { recursive: true });
+      }
+      const tmpPath = getTmpWritePath(filePath);
+      await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o660 });
+      await fs.promises.rename(tmpPath, filePath);
+    }
+  } catch (e) {
+    state.lastError = e;
+    console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
+  } finally {
+    state.writing = false;
+  }
+};
 
 const saveLargeJsonStoreAsync = (filePath, data) => {
   let state = asyncWriteState.get(filePath);
@@ -125,28 +101,15 @@ const saveLargeJsonStoreAsync = (filePath, data) => {
   state.pending = true;
   if (state.writing) return;
 
-  const drain = async () => {
-    state.writing = true;
-    try {
-      while (state.pending) {
-        state.pending = false;
-        const snapshot = state.latestData;
-        const dir = path.dirname(filePath);
-        if (!fs.existsSync(dir)) {
-          await fs.promises.mkdir(dir, { recursive: true });
-        }
-        const tmpPath = `${filePath}.tmp`;
-        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o660 });
-        await fs.promises.rename(tmpPath, filePath);
-      }
-    } catch (e) {
-      state.lastError = e;
-      console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
-    } finally {
-      state.writing = false;
-    }
-  };
-  void drain();
+  // Coalesce rapid mutations into a single disk serialization while keeping memory cache immediate
+  if (workersWriteDebounceTimer) {
+    clearTimeout(workersWriteDebounceTimer);
+  }
+  workersWriteDebounceTimer = setTimeout(() => {
+    workersWriteDebounceTimer = null;
+    void drainLargeJsonStore(filePath, state);
+  }, 800);
+  workersWriteDebounceTimer.unref?.();
 };
 
 const assertWorkersStoreWritable = () => {
@@ -158,7 +121,7 @@ const assertWorkersStoreWritable = () => {
   if (fs.existsSync(WORKERS_STORE_PATH)) {
     fs.accessSync(WORKERS_STORE_PATH, fs.constants.W_OK);
   }
-  const tmpPath = `${WORKERS_STORE_PATH}.tmp`;
+  const tmpPath = getTmpWritePath(WORKERS_STORE_PATH);
   if (fs.existsSync(tmpPath)) {
     fs.accessSync(tmpPath, fs.constants.W_OK);
   }
@@ -172,24 +135,42 @@ const saveJsonStore = (filePath, data) => {
     }
     const dir = path.dirname(filePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(data), { encoding: 'utf8', mode: 0o660 });
+    const tmpPath = getTmpWritePath(filePath);
+    fs.writeFileSync(tmpPath, JSON.stringify(data), { encoding: 'utf8', mode: 0o660 });
+    fs.renameSync(tmpPath, filePath);
   } catch (e) {
     console.warn(`[Local Store] Notice writing ${path.basename(filePath)}:`, e.message);
   }
 };
 
 export const flushJsonStoresSync = () => {
+  if (workersWriteDebounceTimer) {
+    clearTimeout(workersWriteDebounceTimer);
+    workersWriteDebounceTimer = null;
+  }
   for (const [filePath, state] of asyncWriteState.entries()) {
     if (!state?.latestData) continue;
     try {
       const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      const tmpPath = `${filePath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(state.latestData), { encoding: 'utf8', mode: 0o660 });
-      fs.renameSync(tmpPath, filePath);
+      const syncTmpPath = `${filePath}.flush.${process.pid}.tmp`;
+      fs.writeFileSync(syncTmpPath, JSON.stringify(state.latestData), { encoding: 'utf8', mode: 0o660 });
+      fs.renameSync(syncTmpPath, filePath);
       state.pending = false;
     } catch (e) {
       console.warn(`[Local Store] Flush error for ${path.basename(filePath)}:`, e.message);
+    }
+  }
+};
+
+export const closeFabricPool = async () => {
+  if (pool) {
+    try {
+      await pool.close();
+    } catch (e) {
+      console.warn('[Microsoft Fabric] Notice closing pool:', e.message);
+    } finally {
+      pool = null;
     }
   }
 };
@@ -229,6 +210,57 @@ let fallbackDropdownMastersCache = (() => {
   return null;
 })();
 
+// In-memory read cache + single-flight lock so concurrent 15s/30s polls never flood Fabric SQL with 50MB photo reads
+let workersMemoryCache = null;
+let workersWatermarkCache = null;
+let workersCacheVerifiedAt = 0;
+let workersCacheDirty = true;
+let workersReadInFlightPromise = null;
+
+export const invalidateWorkersReadCache = (updatedWorkersList = null) => {
+  workersCacheDirty = true;
+  workersCacheVerifiedAt = 0;
+  workersWatermarkCache = null;
+  if (Array.isArray(updatedWorkersList)) {
+    workersMemoryCache = updatedWorkersList;
+  }
+};
+
+const buildWorkersWatermarkQuery = `
+  SELECT
+    COUNT(*) AS cnt,
+    COALESCE(MAX(updatedAt), '') AS maxUpdatedAt,
+    COALESCE(SUM(CAST(stage AS BIGINT)), 0) AS sumStage
+  FROM dbo.WorkersMaster
+`;
+
+const fetchFabricWorkersWatermark = async (targetPool) => {
+  const res = await targetPool.request().query(buildWorkersWatermarkQuery);
+  const row = res?.recordset?.[0] || {};
+  return `${row.cnt || 0}:${row.maxUpdatedAt || ''}:${row.sumStage || 0}`;
+};
+
+const fetchWorkerPhotosBatch = async (targetPool, workerIds = []) => {
+  const photos = new Map();
+  const cleanIds = Array.from(new Set((workerIds || []).map(id => String(id || '').trim()).filter(Boolean)));
+  if (!targetPool || !targetPool.connected || cleanIds.length === 0) return photos;
+
+  for (let i = 0; i < cleanIds.length; i += 50) {
+    const chunk = cleanIds.slice(i, i + 50);
+    const req = targetPool.request();
+    const params = chunk.map((id, idx) => {
+      const p = `id${idx}`;
+      req.input(p, sql.VarChar(50), clipStr(id, 50));
+      return `@${p}`;
+    });
+    const r = await req.query(`SELECT workerId, photo FROM dbo.WorkerHRData WHERE workerId IN (${params.join(', ')})`);
+    for (const row of r?.recordset || []) {
+      if (row?.workerId) photos.set(row.workerId, row.photo || '');
+    }
+  }
+  return photos;
+};
+
 const upsertFallbackWorker = (workerId, updatedWorker, isPendingSync = false) => {
   if (isPendingSync) {
     // When Fabric write failed, fail loudly if disk fallback store is also unwritable so client queues into IndexedDB outbox instead of losing data in RAM
@@ -255,6 +287,7 @@ const upsertFallbackWorker = (workerId, updatedWorker, isPendingSync = false) =>
     fallbackWorkersCache = [cleanRecord, ...fallbackWorkersCache];
   }
   saveJsonStore(WORKERS_STORE_PATH, fallbackWorkersCache);
+  invalidateWorkersReadCache(fallbackWorkersCache);
 };
 
 const clipStr = (val, maxLen) => {
@@ -264,12 +297,12 @@ const clipStr = (val, maxLen) => {
 };
 
 const SCHEMA_STATEMENTS = [
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkersMaster' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkersMaster (id VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, stage INT NOT NULL, status VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, contractorName VARCHAR(200) NULL, trade VARCHAR(100) NULL, mobileNumber VARCHAR(20) NULL, createdAt VARCHAR(50) NULL, updatedAt VARCHAR(50) NULL, completedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkersMaster ADD CONSTRAINT PK_WorkersMaster PRIMARY KEY NONCLUSTERED (id) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerHRData' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, tokenNumber VARCHAR(50) NULL, formLanguage VARCHAR(30) NULL, declarationAccepted BIT NULL, submittedByRole VARCHAR(30) NULL, submittedBy VARCHAR(200) NULL, submittedByEmail VARCHAR(200) NULL, submittedAt VARCHAR(50) NULL, hrReviewedBy VARCHAR(200) NULL, hrReviewedAt VARCHAR(50) NULL, cwmsSite VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, areaCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, esicNo VARCHAR(50) NULL, uanNo VARCHAR(50) NULL, functionCode VARCHAR(50) NULL, leaveGroup VARCHAR(50) NULL, emailId VARCHAR(200) NULL, registeredAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerHRData ADD CONSTRAINT PK_WorkerHRData PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerMedicalVitals' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerMedicalVitals (workerId VARCHAR(50) NOT NULL, bloodGroup VARCHAR(20) NULL, heightCm INT NULL, weightKg INT NULL, bmi VARCHAR(20) NULL, bmiCategory VARCHAR(50) NULL, bpSystolic INT NULL, bpDiastolic INT NULL, spo2 INT NULL, pulseRate INT NULL, respirationRate INT NULL, rbs INT NULL, alcoholTest VARCHAR(20) NULL, visionTest VARCHAR(50) NULL, hearingTest VARCHAR(50) NULL, vertigoTest VARCHAR(50) NULL, existingIllness VARCHAR(500) NULL, fitnessStatus VARCHAR(50) NULL, examinerName VARCHAR(200) NULL, remarks VARCHAR(1000) NULL, followUpDays INT NULL, followUpDate VARCHAR(50) NULL, followUpNotified BIT NULL, medicalHistoryJson VARCHAR(MAX) NULL, examinedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerMedicalVitals ADD CONSTRAINT PK_WorkerMedicalVitals PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerSafetyInduction' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerSafetyInduction (workerId VARCHAR(50) NOT NULL, briefingDone BIT NULL, topicsCovered VARCHAR(2000) NULL, ppeIssued VARCHAR(2000) NULL, ppeNotes VARCHAR(500) NULL, safetyOfficerName VARCHAR(200) NULL, safetyDate VARCHAR(50) NULL, inductedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerSafetyInduction ADD CONSTRAINT PK_WorkerSafetyInduction PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerITBiometrics' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, cwmsSyncStatus VARCHAR(30) NULL, cwmsSyncedAt VARCHAR(50) NULL, cwmsLastMessage VARCHAR(500) NULL, enrolledAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerITBiometrics ADD CONSTRAINT PK_WorkerITBiometrics PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'WorkerCampAllocation' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.WorkerCampAllocation (workerId VARCHAR(50) NOT NULL, campName VARCHAR(100) NULL, blockNo VARCHAR(50) NULL, roomNo VARCHAR(50) NULL, bedNo VARCHAR(50) NULL, gatePassActive BIT NULL, allocatedBy VARCHAR(200) NULL, allocationDate VARCHAR(50) NULL, contractorSupervisor VARCHAR(200) NULL, supervisorMobile VARCHAR(30) NULL, allocatedAt VARCHAR(50) NULL); ALTER TABLE dbo.WorkerCampAllocation ADD CONSTRAINT PK_WorkerCampAllocation PRIMARY KEY NONCLUSTERED (workerId) NOT ENFORCED; END;`,
+  `IF OBJECT_ID('dbo.WorkersMaster', 'U') IS NULL CREATE TABLE dbo.WorkersMaster (id VARCHAR(50) NOT NULL PRIMARY KEY, assignedWorkerId VARCHAR(50) NULL, stage INT NOT NULL, status VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, contractorName VARCHAR(200) NULL, trade VARCHAR(100) NULL, mobileNumber VARCHAR(20) NULL, createdAt VARCHAR(50) NULL, updatedAt VARCHAR(50) NULL, completedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerHRData', 'U') IS NULL CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL PRIMARY KEY, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, tokenNumber VARCHAR(50) NULL, formLanguage VARCHAR(30) NULL, declarationAccepted BIT NULL, submittedByRole VARCHAR(30) NULL, submittedBy VARCHAR(200) NULL, submittedByEmail VARCHAR(200) NULL, submittedAt VARCHAR(50) NULL, hrReviewedBy VARCHAR(200) NULL, hrReviewedAt VARCHAR(50) NULL, cwmsSite VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, areaCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, esicNo VARCHAR(50) NULL, uanNo VARCHAR(50) NULL, functionCode VARCHAR(50) NULL, leaveGroup VARCHAR(50) NULL, emailId VARCHAR(200) NULL, cwmsEnteredBy VARCHAR(200) NULL, cwmsEnteredAt VARCHAR(50) NULL, registeredAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerMedicalVitals', 'U') IS NULL CREATE TABLE dbo.WorkerMedicalVitals (workerId VARCHAR(50) NOT NULL PRIMARY KEY, bloodGroup VARCHAR(20) NULL, heightCm INT NULL, weightKg INT NULL, bmi VARCHAR(20) NULL, bmiCategory VARCHAR(50) NULL, bpSystolic INT NULL, bpDiastolic INT NULL, spo2 INT NULL, pulseRate INT NULL, respirationRate INT NULL, rbs INT NULL, alcoholTest VARCHAR(20) NULL, visionTest VARCHAR(50) NULL, hearingTest VARCHAR(50) NULL, vertigoTest VARCHAR(50) NULL, existingIllness VARCHAR(500) NULL, fitnessStatus VARCHAR(50) NULL, examinerName VARCHAR(200) NULL, remarks VARCHAR(1000) NULL, followUpDays INT NULL, followUpDate VARCHAR(50) NULL, followUpNotified BIT NULL, medicalHistoryJson VARCHAR(MAX) NULL, examinedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerSafetyInduction', 'U') IS NULL CREATE TABLE dbo.WorkerSafetyInduction (workerId VARCHAR(50) NOT NULL PRIMARY KEY, briefingDone BIT NULL, topicsCovered VARCHAR(2000) NULL, ppeIssued VARCHAR(2000) NULL, ppeNotes VARCHAR(500) NULL, safetyOfficerName VARCHAR(200) NULL, safetyDate VARCHAR(50) NULL, inductedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerITBiometrics', 'U') IS NULL CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL PRIMARY KEY, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, cwmsSyncStatus VARCHAR(30) NULL, cwmsSyncedAt VARCHAR(50) NULL, cwmsLastMessage VARCHAR(500) NULL, enrolledAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerCampAllocation', 'U') IS NULL CREATE TABLE dbo.WorkerCampAllocation (workerId VARCHAR(50) NOT NULL PRIMARY KEY, campName VARCHAR(100) NULL, blockNo VARCHAR(50) NULL, roomNo VARCHAR(50) NULL, bedNo VARCHAR(50) NULL, gatePassActive BIT NULL, allocatedBy VARCHAR(200) NULL, allocationDate VARCHAR(50) NULL, contractorSupervisor VARCHAR(200) NULL, supervisorMobile VARCHAR(30) NULL, allocatedAt VARCHAR(50) NULL);`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkersMaster' AND COLUMN_NAME = 'completedAt') BEGIN ALTER TABLE dbo.WorkersMaster ADD completedAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'photo') BEGIN ALTER TABLE dbo.WorkerHRData ADD photo VARCHAR(MAX) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'contractorCode') BEGIN ALTER TABLE dbo.WorkerHRData ADD contractorCode VARCHAR(50) NULL; END;`,
@@ -316,12 +349,31 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerSafetyInduction' AND COLUMN_NAME = 'inductedAt') BEGIN ALTER TABLE dbo.WorkerSafetyInduction ADD inductedAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'enrolledAt') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD enrolledAt VARCHAR(50) NULL; END;`,
   `IF EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerMedicalVitals' AND COLUMN_NAME = 'bloodGroup' AND CHARACTER_MAXIMUM_LENGTH IS NOT NULL AND CHARACTER_MAXIMUM_LENGTH < 20) BEGIN ALTER TABLE dbo.WorkerMedicalVitals ALTER COLUMN bloodGroup VARCHAR(20) NULL; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'ContractorsMaster' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.ContractorsMaster (id VARCHAR(50) NOT NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, companyName VARCHAR(200) NOT NULL, licenseNo VARCHAR(100) NULL, department VARCHAR(100) NULL, contactPerson VARCHAR(200) NULL, contactMobile VARCHAR(30) NULL, email VARCHAR(200) NULL, address VARCHAR(500) NULL, registrationNo VARCHAR(100) NULL, labourLicenseNo VARCHAR(100) NULL, pfCode VARCHAR(100) NULL, esicCode VARCHAR(100) NULL, gstNo VARCHAR(50) NULL, panNo VARCHAR(50) NULL, validFrom VARCHAR(50) NULL, validUpto VARCHAR(50) NULL, status VARCHAR(30) NOT NULL, createdAt VARCHAR(50) NULL); ALTER TABLE dbo.ContractorsMaster ADD CONSTRAINT PK_ContractorsMaster PRIMARY KEY NONCLUSTERED (id) NOT ENFORCED; END;`,
+  `IF OBJECT_ID('dbo.ContractorsMaster', 'U') IS NULL CREATE TABLE dbo.ContractorsMaster (id VARCHAR(50) NOT NULL PRIMARY KEY, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, companyName VARCHAR(200) NOT NULL, licenseNo VARCHAR(100) NULL, department VARCHAR(100) NULL, contactPerson VARCHAR(200) NULL, contactMobile VARCHAR(30) NULL, email VARCHAR(200) NULL, address VARCHAR(500) NULL, registrationNo VARCHAR(100) NULL, labourLicenseNo VARCHAR(100) NULL, pfCode VARCHAR(100) NULL, esicCode VARCHAR(100) NULL, gstNo VARCHAR(50) NULL, panNo VARCHAR(50) NULL, validFrom VARCHAR(50) NULL, validUpto VARCHAR(50) NULL, status VARCHAR(30) NOT NULL, createdAt VARCHAR(50) NULL);`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'ContractorsMaster' AND COLUMN_NAME = 'contractorCode') BEGIN ALTER TABLE dbo.ContractorsMaster ADD contractorCode VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'ContractorsMaster' AND COLUMN_NAME = 'locationCode') BEGIN ALTER TABLE dbo.ContractorsMaster ADD locationCode VARCHAR(20) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'ContractorsMaster' AND COLUMN_NAME = 'locationName') BEGIN ALTER TABLE dbo.ContractorsMaster ADD locationName VARCHAR(200) NULL; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'LocationsMaster' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.LocationsMaster (id VARCHAR(50) NOT NULL, locationCode VARCHAR(20) NOT NULL, locationName VARCHAR(200) NOT NULL, status VARCHAR(30) NOT NULL, createdAt VARCHAR(50) NULL); ALTER TABLE dbo.LocationsMaster ADD CONSTRAINT PK_LocationsMaster PRIMARY KEY NONCLUSTERED (id) NOT ENFORCED; END;`,
-  `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'DropdownMastersConfig' AND schema_id = SCHEMA_ID('dbo')) BEGIN CREATE TABLE dbo.DropdownMastersConfig (masterKey VARCHAR(80) NOT NULL, configJson VARCHAR(MAX) NOT NULL, updatedAt VARCHAR(50) NULL); ALTER TABLE dbo.DropdownMastersConfig ADD CONSTRAINT PK_DropdownMastersConfig PRIMARY KEY NONCLUSTERED (masterKey) NOT ENFORCED; END;`
+  `IF OBJECT_ID('dbo.LocationsMaster', 'U') IS NULL CREATE TABLE dbo.LocationsMaster (id VARCHAR(50) NOT NULL PRIMARY KEY, locationCode VARCHAR(20) NOT NULL, locationName VARCHAR(200) NOT NULL, status VARCHAR(30) NOT NULL, createdAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.DropdownMastersConfig', 'U') IS NULL CREATE TABLE dbo.DropdownMastersConfig (masterKey VARCHAR(80) NOT NULL PRIMARY KEY, configJson VARCHAR(MAX) NOT NULL, updatedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.CampFacilities', 'U') IS NULL CREATE TABLE dbo.CampFacilities (campName VARCHAR(120) NOT NULL PRIMARY KEY, blockCount INT NOT NULL, roomCount INT NOT NULL, totalCapacity INT NOT NULL, updatedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.CampRoomsMaster', 'U') IS NULL CREATE TABLE dbo.CampRoomsMaster (id VARCHAR(160) NOT NULL PRIMARY KEY, campName VARCHAR(120) NOT NULL, blockNo VARCHAR(50) NOT NULL, roomNo VARCHAR(50) NOT NULL, bedQty VARCHAR(50) NULL, capacity INT NOT NULL, updatedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.SystemUsers', 'U') IS NULL CREATE TABLE dbo.SystemUsers (id VARCHAR(50) NOT NULL PRIMARY KEY, name VARCHAR(200) NOT NULL, email VARCHAR(200) NOT NULL, role VARCHAR(50) NOT NULL, designation VARCHAR(200) NULL, department VARCHAR(200) NULL, status VARCHAR(20) NULL, aliasesJson VARCHAR(1000) NULL, passwordHash VARCHAR(255) NULL, locationCode VARCHAR(20) NULL, permissionsJson VARCHAR(1000) NULL, receiveEmails BIT NULL, signature VARCHAR(MAX) NULL, createdAt VARCHAR(50) NULL, updatedAt VARCHAR(50) NULL, passwordUpdatedAt VARCHAR(50) NULL, signatureUpdatedAt VARCHAR(50) NULL);`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'aliasesJson') BEGIN ALTER TABLE dbo.SystemUsers ADD aliasesJson VARCHAR(1000) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'passwordHash') BEGIN ALTER TABLE dbo.SystemUsers ADD passwordHash VARCHAR(255) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'locationCode') BEGIN ALTER TABLE dbo.SystemUsers ADD locationCode VARCHAR(20) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'permissionsJson') BEGIN ALTER TABLE dbo.SystemUsers ADD permissionsJson VARCHAR(1000) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'receiveEmails') BEGIN ALTER TABLE dbo.SystemUsers ADD receiveEmails BIT NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'signature') BEGIN ALTER TABLE dbo.SystemUsers ADD signature VARCHAR(MAX) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'createdAt') BEGIN ALTER TABLE dbo.SystemUsers ADD createdAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'updatedAt') BEGIN ALTER TABLE dbo.SystemUsers ADD updatedAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'passwordUpdatedAt') BEGIN ALTER TABLE dbo.SystemUsers ADD passwordUpdatedAt VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'SystemUsers' AND COLUMN_NAME = 'signatureUpdatedAt') BEGIN ALTER TABLE dbo.SystemUsers ADD signatureUpdatedAt VARCHAR(50) NULL; END;`,
+  `IF OBJECT_ID('dbo.AuditTrailLogs', 'U') IS NULL CREATE TABLE dbo.AuditTrailLogs (logId VARCHAR(50) NOT NULL PRIMARY KEY, role VARCHAR(50) NULL, action VARCHAR(100) NULL, workerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, details VARCHAR(2000) NULL, userId VARCHAR(50) NULL, userEmail VARCHAR(200) NULL, ipAddress VARCHAR(60) NULL, timestamp VARCHAR(50) NULL);`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'AuditTrailLogs' AND COLUMN_NAME = 'userId') BEGIN ALTER TABLE dbo.AuditTrailLogs ADD userId VARCHAR(50) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'AuditTrailLogs' AND COLUMN_NAME = 'userEmail') BEGIN ALTER TABLE dbo.AuditTrailLogs ADD userEmail VARCHAR(200) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'AuditTrailLogs' AND COLUMN_NAME = 'ipAddress') BEGIN ALTER TABLE dbo.AuditTrailLogs ADD ipAddress VARCHAR(60) NULL; END;`,
+  `IF OBJECT_ID('dbo.AppConfigStore', 'U') IS NULL CREATE TABLE dbo.AppConfigStore (configKey VARCHAR(100) NOT NULL PRIMARY KEY, configJson VARCHAR(MAX) NOT NULL, updatedAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.EmailNotificationLogs', 'U') IS NULL CREATE TABLE dbo.EmailNotificationLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NULL, transitionKey VARCHAR(80) NULL, workerId VARCHAR(50) NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, nextRolesJson VARCHAR(300) NULL, recipientsJson VARCHAR(2000) NULL, ccRecipientsJson VARCHAR(2000) NULL, subject VARCHAR(500) NULL, status VARCHAR(40) NULL, messageId VARCHAR(200) NULL, error VARCHAR(1000) NULL);`
 ];
 
 const ensureFabricSchema = async (targetPool, force = false) => {
@@ -596,6 +648,7 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
     }
 
     if (orphansInserted > 0 || stagesRepaired > 0) {
+      invalidateWorkersReadCache();
       console.log(`[Microsoft Fabric] Database reconciliation fixed ${orphansInserted} orphan worker(s) and ${stagesRepaired} stage mismatch(es).`);
     }
     return { ok: true, orphansInserted, stagesRepaired, pendingFlushed: 0 };
@@ -666,7 +719,7 @@ const getSqlConfig = (token = null) => {
     config.authentication = {
       type: 'azure-active-directory-password',
       options: {
-        userName: process.env.FABRIC_USER || 'hmk@lloydsprojects.in',
+        userName: process.env.FABRIC_USER || '',
         password: process.env.FABRIC_PASSWORD || '',
         clientId: process.env.AZURE_CLIENT_ID || '04b07795-8ddb-461a-bbee-02f9e1bf7b46',
         tenantId: process.env.AZURE_TENANT_ID || 'common'
@@ -942,27 +995,6 @@ export const connectToFabric = async (force = false) => {
       }
     }
 
-    // 2. Secondary: Python bridge fallback ONLY when explicitly enabled (prevents 25s spawn hangs on normal logins)
-    if (process.env.ENABLE_PY_BRIDGE === 'true') {
-      try {
-        const pyResult = await runPyBridge('test');
-        if (pyResult && pyResult.connected) {
-          connectionStatus = {
-            isConnected: true,
-            server: FABRIC_SERVER,
-            database: FABRIC_DATABASE,
-            lastChecked: new Date().toISOString(),
-            error: null,
-            mode: 'FABRIC_ONLINE'
-          };
-          console.log(`[Microsoft Fabric] Connected successfully to live database via Python bridge!`);
-          return { connected: true };
-        }
-      } catch (pyErr) {
-        // continue to direct SQL
-      }
-    }
-
     try {
       const config = getSqlConfig();
       pool = new sql.ConnectionPool(config);
@@ -1040,51 +1072,6 @@ export const testFabricConnection = async () => {
     console.warn('[Microsoft Fabric] TDS direct query notice:', tdsErr.message);
   }
 
-  // 2. Secondary: Python bridge fallback if available
-  try {
-    const pyResult = await runPyBridge('test');
-    if (pyResult && pyResult.connected) {
-      const isSP = pyResult.mode === 'FABRIC_LIVE_SERVICE_PRINCIPAL';
-      connectionStatus = {
-        isConnected: true,
-        server: FABRIC_SERVER,
-        database: pyResult.currentDb || FABRIC_DATABASE,
-        lastChecked: new Date().toISOString(),
-        error: null,
-        mode: isSP ? 'FABRIC_ONLINE_SPN' : 'FABRIC_ONLINE'
-      };
-      return {
-        success: true,
-        latencyMs: Date.now() - startTime,
-        server: FABRIC_SERVER,
-        database: pyResult.currentDb || FABRIC_DATABASE,
-        serverTime: pyResult.serverTime,
-        mode: isSP ? 'FABRIC_ONLINE_SPN' : 'FABRIC_ONLINE',
-        authMethod: pyResult.authMethod,
-        appId: pyResult.appId,
-        servicePrincipal: pyResult.servicePrincipal,
-        message: isSP
-          ? 'Connected to Microsoft Fabric using Workspace Service Principal!'
-          : 'Connected to Microsoft Fabric live SQL Database (AD Fallback while SP permissions propagate).'
-      };
-    }
-
-    if (pyResult && pyResult.needPermissionGrant) {
-      return {
-        success: false,
-        latencyMs: Date.now() - startTime,
-        server: FABRIC_SERVER,
-        database: FABRIC_DATABASE,
-        error: "Service Principal credentials are valid, but Fabric workspace permissions must be granted.",
-        details: "Go to Fabric Workspace > 'Manage access' > Add 'ab0981e7-bc93-4d13-81b2-4f7d08871064' as Contributor.",
-        mode: 'FALLBACK_MODE',
-        needPermissionGrant: true
-      };
-    }
-  } catch (pyErr) {
-    console.warn('[Bridge] pyodbc check notice:', pyErr.message);
-  }
-
   return {
     success: false,
     latencyMs: Date.now() - startTime,
@@ -1095,318 +1082,543 @@ export const testFabricConnection = async () => {
   };
 };
 
+let flushInFlightPromise = null;
+
 /**
  * Flush any local fallback records marked _fabricPendingSync into Fabric SQL once online
  */
 export const flushPendingSyncToFabric = async () => {
+  if (flushInFlightPromise) {
+    return await flushInFlightPromise;
+  }
   const pending = (fallbackWorkersCache || []).filter(w => w && w._fabricPendingSync);
   if (!pending.length) return 0;
-  await connectToFabricFast(3000);
-  if (!pool || !pool.connected) return 0;
 
-  let flushed = 0;
-  for (const w of pending) {
-    let allSucceeded = true;
-    try {
-      await dbRegisterWorkerHR(w);
-      if (w.medical?.fitnessStatus || w.medical?.examinerName) {
-        await dbUpdateMedical(w.id, w.medical, w);
+  flushInFlightPromise = (async () => {
+    await connectToFabricFast(3000);
+    if (!pool || !pool.connected) return 0;
+
+    let flushed = 0;
+    for (const w of pending) {
+      let allSucceeded = true;
+      try {
+        await dbRegisterWorkerHR(w);
+        if (w.medical?.fitnessStatus || w.medical?.examinerName) {
+          await dbUpdateMedical(w.id, w.medical, w);
+        }
+        if (w.safety?.briefingDone || w.safety?.safetyOfficerName) {
+          await dbUpdateSafety(w.id, w.safety, w);
+        }
+        if (w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode)) {
+          await dbUpdateCwmsData(w.id, w.cwms || {
+            cwmsSite: w.hr?.cwmsSite || '',
+            categoryCode: w.hr?.categoryCode || '',
+            deptCode: w.hr?.deptCode || '',
+            divisionCode: w.hr?.divisionCode || '',
+            designationCode: w.hr?.designationCode || '',
+            areaCode: w.hr?.areaCode || '601',
+            enteredBy: w.hr?.cwmsEnteredBy || ''
+          }, w);
+        }
+        if (w.it?.faceBiometricRegistered || w.it?.itAdminSignature || w.it?.cwmsSyncStatus || w.it?.enrolledAt) {
+          await dbUpdateIT(w.id, w.it, w);
+        }
+        if (w.camp?.campName) {
+          await dbUpdateCamp(w.id, w.camp, w);
+        }
+        flushed += 1;
+      } catch (err) {
+        allSucceeded = false;
+        console.warn(`[Microsoft Fabric] Pending sync flush error for ${w.id}:`, err.message);
       }
-      if (w.safety?.briefingDone || w.safety?.safetyOfficerName) {
-        await dbUpdateSafety(w.id, w.safety, w);
+      if (!allSucceeded || !pool || !pool.connected) {
+        upsertFallbackWorker(w.id, w, true);
       }
-      if (w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode)) {
-        await dbUpdateCwmsData(w.id, w.cwms || {
-          cwmsSite: w.hr?.cwmsSite || '',
-          categoryCode: w.hr?.categoryCode || '',
-          deptCode: w.hr?.deptCode || '',
-          divisionCode: w.hr?.divisionCode || '',
-          designationCode: w.hr?.designationCode || '',
-          areaCode: w.hr?.areaCode || '601',
-          enteredBy: w.hr?.cwmsEnteredBy || ''
-        }, w);
-      }
-      if (w.it?.faceBiometricRegistered || w.it?.itAdminSignature || w.it?.cwmsSyncStatus || w.it?.enrolledAt) {
-        await dbUpdateIT(w.id, w.it, w);
-      }
-      if (w.camp?.campName) {
-        await dbUpdateCamp(w.id, w.camp, w);
-      }
-      flushed += 1;
-    } catch (err) {
-      allSucceeded = false;
-      console.warn(`[Microsoft Fabric] Pending sync flush error for ${w.id}:`, err.message);
     }
-    if (!allSucceeded || !pool || !pool.connected) {
-      upsertFallbackWorker(w.id, w, true);
+    if (flushed > 0) {
+      invalidateWorkersReadCache();
     }
+    return flushed;
+  })();
+
+  try {
+    return await flushInFlightPromise;
+  } finally {
+    flushInFlightPromise = null;
   }
-  return flushed;
 };
 
 /**
- * Retrieve all workers (Live Fabric or Fallback)
+ * Retrieve worker portrait photos on demand for visible table rows, drawers, and ID cards
  */
-export const dbGetAllWorkers = async () => {
-  if (!pool || !pool.connected) {
-    if (Array.isArray(fallbackWorkersCache) && fallbackWorkersCache.length > 0) {
-      await connectToFabricFast(2000);
+export const dbGetWorkerPhotos = async (workerIds = []) => {
+  const requested = Array.from(new Set((workerIds || []).map(id => String(id || '').trim()).filter(Boolean)));
+  const result = {};
+  if (requested.length === 0) return result;
+
+  const sourceList = (Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0)
+    ? workersMemoryCache
+    : (fallbackWorkersCache || []);
+  const byId = new Map(sourceList.map(w => [w.id, w]));
+  const missingFromRam = [];
+
+  for (const id of requested) {
+    const rec = byId.get(id);
+    const cachedPhoto = String(rec?.hr?.photo || rec?.photo || '').trim();
+    if (cachedPhoto) {
+      result[id] = cachedPhoto;
+    } else if (!rec || rec?.hr?.hasPhoto || rec?.hasPhoto) {
+      missingFromRam.push(id);
     } else {
-      await connectToFabricFast(4000);
+      result[id] = '';
     }
   }
 
-  if (pool && pool.connected) {
-    await flushPendingSyncToFabric().catch(() => {});
-
-    const query = `
-      SELECT 
-        w.id, w.assignedWorkerId, w.stage, w.status, w.fullName, w.contractorName, w.trade, w.mobileNumber, w.createdAt, w.updatedAt, w.completedAt,
-        hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, hr.photo, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId, hr.cwmsEnteredBy, hr.cwmsEnteredAt,
-        m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
-        s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
-        it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.enrolledAt,
-        c.campName, c.blockNo, c.roomNo, c.bedNo, c.gatePassActive, c.allocatedBy, c.allocationDate, c.allocatedAt, c.contractorSupervisor, c.supervisorMobile
-      FROM dbo.WorkersMaster w
-      LEFT JOIN dbo.WorkerHRData hr ON w.id = hr.workerId
-      LEFT JOIN dbo.WorkerMedicalVitals m ON w.id = m.workerId
-      LEFT JOIN dbo.WorkerSafetyInduction s ON w.id = s.workerId
-      LEFT JOIN dbo.WorkerITBiometrics it ON w.id = it.workerId
-      LEFT JOIN dbo.WorkerCampAllocation c ON w.id = c.workerId
-      ORDER BY w.createdAt DESC
-    `;
-
+  if (missingFromRam.length > 0 && pool && pool.connected) {
     try {
-      let result;
-      try {
-        result = await pool.request().query(query);
-      } catch (qErr) {
-        if (String(qErr.message || '').includes('Invalid column') || String(qErr.message || '').includes('Invalid object')) {
-          await ensureFabricSchema(pool, true);
-          result = await pool.request().query(query);
-        } else {
-          throw qErr;
+      const fetched = await fetchWorkerPhotosBatch(pool, missingFromRam);
+      for (const id of missingFromRam) {
+        result[id] = fetched.get(id) || '';
+      }
+      if (fetched.size > 0 && Array.isArray(fallbackWorkersCache)) {
+        fallbackWorkersCache = fallbackWorkersCache.map(w => {
+          const ph = fetched.get(w.id);
+          return (ph !== undefined && w.hr) ? { ...w, hr: { ...w.hr, photo: ph, hasPhoto: Boolean(ph) }, hasPhoto: Boolean(ph) } : w;
+        });
+        if (Array.isArray(workersMemoryCache)) {
+          workersMemoryCache = workersMemoryCache.map(w => {
+            const ph = fetched.get(w.id);
+            return (ph !== undefined && w.hr) ? { ...w, hr: { ...w.hr, photo: ph, hasPhoto: Boolean(ph) }, hasPhoto: Boolean(ph) } : w;
+          });
         }
       }
-
-      const records = result.recordset.map(row => {
-        let parsedMedicalHistory = [];
-        try {
-          if (row.medicalHistoryJson) {
-            const p = JSON.parse(row.medicalHistoryJson);
-            if (Array.isArray(p)) parsedMedicalHistory = p;
-          }
-        } catch (e) { }
-
-        const mapped = {
-          id: row.id,
-          assignedWorkerId: row.assignedWorkerId || '',
-          stage: row.stage,
-          status: row.status,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-          completedAt: row.completedAt || (row.stage === 7 ? (row.allocatedAt || row.updatedAt || null) : null),
-          stageTimestamps: {
-            hrAt: row.hrReviewedAt || row.registeredAt || row.createdAt || null,
-            submittedAt: row.submittedAt || null,
-            hrReviewedAt: row.hrReviewedAt || null,
-            medicalAt: row.examinedAt || null,
-            safetyAt: row.inductedAt || null,
-            cwmsAt: row.cwmsEnteredAt || null,
-            itAt: row.enrolledAt || null,
-            campAt: row.allocatedAt || null
-          },
-          hr: {
-            fullName: row.fullName || 'Unnamed Candidate',
-            fatherHusbandName: row.fatherHusbandName || '',
-            dob: row.dob || '',
-            age: row.age,
-            gender: row.gender || '',
-            mobileNumber: row.mobileNumber || '',
-            idProofType: row.idProofType || '',
-            idProofRef: row.idProofRef || '',
-            contractorName: row.contractorName || '',
-            contractorCode: row.contractorCode || '',
-            locationCode: row.locationCode || '15',
-            locationName: row.locationName || '',
-            contractorLicense: row.contractorLicense || '',
-            trade: row.trade || '',
-            address: row.address || '',
-            workingLocation: row.workingLocation || '',
-            activity: row.activity || '',
-            emergencyPerson: row.emergencyPerson || '',
-            emergencyRelationship: row.emergencyRelationship || '',
-            emergencyMobile: row.emergencyMobile || '',
-            photo: row.photo || '',
-            tokenNumber: row.tokenNumber || '',
-            formLanguage: row.formLanguage || 'EN_HI',
-            declarationAccepted: row.declarationAccepted === null || row.declarationAccepted === undefined ? true : Boolean(row.declarationAccepted),
-            submittedByRole: row.submittedByRole || '',
-            submittedBy: row.submittedBy || '',
-            submittedByEmail: row.submittedByEmail || '',
-            submittedAt: row.submittedAt || '',
-            hrReviewedBy: row.hrReviewedBy || '',
-            hrReviewedAt: row.hrReviewedAt || '',
-            cwmsSite: row.cwmsSite || '',
-            deptCode: row.deptCode || '',
-            designationCode: row.designationCode || '',
-            areaCode: row.areaCode || '601',
-            categoryCode: row.categoryCode || '',
-            divisionCode: row.divisionCode || '',
-            esicNo: row.esicNo || '',
-            uanNo: row.uanNo || '',
-            functionCode: row.functionCode || '',
-            leaveGroup: row.leaveGroup || '',
-            emailId: row.emailId || '',
-            cwmsEnteredBy: row.cwmsEnteredBy || '',
-            cwmsEnteredAt: row.cwmsEnteredAt || ''
-          },
-          cwms: (row.cwmsEnteredAt || (row.cwmsSite && row.deptCode && row.designationCode)) ? {
-            cwmsSite: row.cwmsSite || '',
-            deptCode: row.deptCode || '',
-            designationCode: row.designationCode || '',
-            areaCode: row.areaCode || '601',
-            categoryCode: row.categoryCode || '',
-            divisionCode: row.divisionCode || '',
-            enteredBy: row.cwmsEnteredBy || '',
-            submittedAt: row.cwmsEnteredAt || null
-          } : null,
-          medical: (row.bloodGroup || row.fitnessStatus || row.examinerName) ? {
-            bloodGroup: row.bloodGroup,
-            heightCm: row.heightCm,
-            weightKg: row.weightKg,
-            bmi: row.bmi,
-            bmiCategory: row.bmiCategory,
-            bpSystolic: row.bpSystolic,
-            bpDiastolic: row.bpDiastolic,
-            spo2: row.spo2,
-            pulseRate: row.pulseRate,
-            respirationRate: row.respirationRate,
-            rbs: row.rbs,
-            alcoholTest: row.alcoholTest,
-            visionTest: row.visionTest,
-            hearingTest: row.hearingTest,
-            vertigoTest: row.vertigoTest,
-            existingIllness: row.existingIllness,
-            fitnessStatus: row.fitnessStatus,
-            examinerName: row.examinerName,
-            remarks: row.medicalRemarks,
-            examinedAt: row.examinedAt || null,
-            followUpDays: row.followUpDays || null,
-            followUpDate: row.followUpDate || '',
-            followUpNotified: Boolean(row.followUpNotified),
-            history: parsedMedicalHistory
-          } : null,
-          safety: (row.briefingDone !== null || row.safetyOfficerName) ? {
-            briefingDone: !!row.briefingDone,
-            topicsCovered: row.topicsCovered ? row.topicsCovered.split(' | ') : [],
-            ppeIssued: row.ppeIssued ? row.ppeIssued.split(' | ') : [],
-            ppeNotes: row.ppeNotes || '',
-            safetyOfficerName: row.safetyOfficerName || '',
-            safetyDate: row.safetyDate || '',
-            inductedAt: row.inductedAt || null
-          } : null,
-          it: (row.faceBiometricRegistered !== null || row.itAdminSignature || row.cwmsSyncStatus || row.enrolledAt || row.itDate) ? {
-            faceBiometricRegistered: !!row.faceBiometricRegistered,
-            cwmsRegistered: !!row.cwmsRegistered,
-            campusMasterUploaded: !!row.campusMasterUploaded,
-            undertakingAccepted: !!row.undertakingAccepted,
-            assignedWorkerId: row.assignedWorkerId,
-            itAdminSignature: row.itAdminSignature || '',
-            itDate: row.itDate || '',
-            cwmsSyncStatus: row.cwmsSyncStatus || (row.cwmsRegistered ? 'SYNCED' : ''),
-            cwmsSyncedAt: row.cwmsSyncedAt || null,
-            cwmsLastMessage: row.cwmsLastMessage || '',
-            enrolledAt: row.enrolledAt || null
-          } : null,
-          camp: (row.campName || row.roomNo) ? {
-            campName: row.campName,
-            blockNumber: row.blockNo,
-            roomNumber: row.roomNo,
-            bedNumber: row.bedNo,
-            gatePassActive: !!row.gatePassActive,
-            allocatedBy: row.allocatedBy || '',
-            allocationDate: row.allocationDate || '',
-            contractorSupervisor: row.contractorSupervisor || '',
-            supervisorMobile: row.supervisorMobile || '',
-            allocatedAt: row.allocatedAt || null
-          } : null
-        };
-
-        const resolved = resolveEffectiveStageAndStatus(mapped);
-        return {
-          ...mapped,
-          stage: resolved.stage,
-          status: resolved.status,
-          completedAt: resolved.completedAt
-        };
-      });
-
-      // Preserve any locally-held records missing from Fabric or newer in local cache (plus photos), so Fabric reads never wipe local data
-      const localList = Array.isArray(fallbackWorkersCache) ? fallbackWorkersCache.filter(Boolean) : [];
-      const localById = new Map(localList.map(w => [w.id, w]));
-      const mergedById = new Map(records.map(r => {
-        const localRec = localById.get(r.id);
-        const localPhoto = localRec?.hr?.photo || localRec?.photo || '';
-        const mergedRecord = (!r.hr?.photo && localPhoto)
-          ? { ...r, hr: { ...r.hr, photo: localPhoto } }
-          : r;
-        return [r.id, mergedRecord];
-      }));
-      localList.forEach(localRec => {
-        const existing = mergedById.get(localRec.id);
-        if (!existing) {
-          const resolved = resolveEffectiveStageAndStatus(localRec);
-          mergedById.set(localRec.id, { ...localRec, ...resolved, _fabricPendingSync: true });
-          return;
-        }
-        const localUpdatedMs = toTimeMs(localRec.updatedAt);
-        const fabricUpdatedMs = toTimeMs(existing.updatedAt);
-        const isLocalNewer = Boolean(localRec._fabricPendingSync) && localUpdatedMs >= fabricUpdatedMs;
-        const hasNewerLocalStage = localUpdatedMs > fabricUpdatedMs && (
-          Number(localRec.stage || 0) >= Number(existing.stage || 0) ||
-          (!existing.it && Boolean(localRec.it)) ||
-          (!existing.cwms && Boolean(localRec.cwms)) ||
-          (!existing.camp && Boolean(localRec.camp))
-        );
-        if (isLocalNewer || hasNewerLocalStage) {
-          const resolved = resolveEffectiveStageAndStatus({
-            ...existing,
-            ...localRec,
-            hr: { ...existing.hr, ...localRec.hr, photo: localRec.hr?.photo || existing.hr?.photo || '' },
-            medical: localRec.medical || existing.medical,
-            safety: localRec.safety || existing.safety,
-            cwms: localRec.cwms || existing.cwms,
-            it: localRec.it || existing.it,
-            camp: localRec.camp || existing.camp
-          });
-          mergedById.set(localRec.id, {
-            ...existing,
-            ...localRec,
-            ...resolved,
-            hr: { ...existing.hr, ...localRec.hr, photo: localRec.hr?.photo || existing.hr?.photo || '' },
-            medical: localRec.medical || existing.medical,
-            safety: localRec.safety || existing.safety,
-            cwms: localRec.cwms || existing.cwms,
-            it: localRec.it || existing.it,
-            camp: localRec.camp || existing.camp,
-            _fabricPendingSync: true
-          });
-        }
-      });
-      const finalRecords = Array.from(mergedById.values()).sort(
-        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-      );
-
-      fallbackWorkersCache = finalRecords;
-      saveJsonStore(WORKERS_STORE_PATH, finalRecords);
-      return finalRecords;
     } catch (err) {
-      console.error('[Microsoft Fabric] Query error in dbGetAllWorkers, using fallback:', err.message);
+      console.warn('[Microsoft Fabric] On-demand photo fetch notice:', err.message);
     }
   }
 
-  return (fallbackWorkersCache || []).map(w => ({ ...w, ...resolveEffectiveStageAndStatus(w) }));
+  return result;
+};
+
+const WORKER_SELECT_COLUMNS_SQL = `
+  w.id, w.assignedWorkerId, w.stage, w.status, w.fullName, w.contractorName, w.trade, w.mobileNumber, w.createdAt, w.updatedAt, w.completedAt,
+  hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, COALESCE(DATALENGTH(hr.photo), 0) AS photoBytes, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId, hr.cwmsEnteredBy, hr.cwmsEnteredAt,
+  m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
+  s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
+  it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.enrolledAt,
+  c.campName, c.blockNo, c.roomNo, c.bedNo, c.gatePassActive, c.allocatedBy, c.allocationDate, c.allocatedAt, c.contractorSupervisor, c.supervisorMobile
+`;
+
+const WORKER_JOIN_TABLES_SQL = `
+  FROM dbo.WorkersMaster w
+  LEFT JOIN dbo.WorkerHRData hr ON w.id = hr.workerId
+  LEFT JOIN dbo.WorkerMedicalVitals m ON w.id = m.workerId
+  LEFT JOIN dbo.WorkerSafetyInduction s ON w.id = s.workerId
+  LEFT JOIN dbo.WorkerITBiometrics it ON w.id = it.workerId
+  LEFT JOIN dbo.WorkerCampAllocation c ON w.id = c.workerId
+`;
+
+const mapWorkerSqlRow = (row, resolvedPhoto = '') => {
+  let parsedMedicalHistory = [];
+  try {
+    if (row.medicalHistoryJson) {
+      const p = JSON.parse(row.medicalHistoryJson);
+      if (Array.isArray(p)) parsedMedicalHistory = p;
+    }
+  } catch (e) { }
+
+  const expectedBytes = Number(row.photoBytes || 0);
+  const mapped = {
+    id: row.id,
+    assignedWorkerId: row.assignedWorkerId || '',
+    stage: row.stage,
+    status: row.status,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    completedAt: row.completedAt || (row.stage === 7 ? (row.allocatedAt || row.updatedAt || null) : null),
+    hasPhoto: expectedBytes > 0,
+    stageTimestamps: {
+      hrAt: row.hrReviewedAt || row.registeredAt || row.createdAt || null,
+      submittedAt: row.submittedAt || null,
+      hrReviewedAt: row.hrReviewedAt || null,
+      medicalAt: row.examinedAt || null,
+      safetyAt: row.inductedAt || null,
+      cwmsAt: row.cwmsEnteredAt || null,
+      itAt: row.enrolledAt || null,
+      campAt: row.allocatedAt || null
+    },
+    hr: {
+      fullName: row.fullName || 'Unnamed Candidate',
+      fatherHusbandName: row.fatherHusbandName || '',
+      dob: row.dob || '',
+      age: row.age,
+      gender: row.gender || '',
+      mobileNumber: row.mobileNumber || '',
+      idProofType: row.idProofType || '',
+      idProofRef: row.idProofRef || '',
+      contractorName: row.contractorName || '',
+      contractorCode: row.contractorCode || '',
+      locationCode: row.locationCode || '15',
+      locationName: row.locationName || '',
+      contractorLicense: row.contractorLicense || '',
+      trade: row.trade || '',
+      address: row.address || '',
+      workingLocation: row.workingLocation || '',
+      activity: row.activity || '',
+      emergencyPerson: row.emergencyPerson || '',
+      emergencyRelationship: row.emergencyRelationship || '',
+      emergencyMobile: row.emergencyMobile || '',
+      photo: resolvedPhoto,
+      hasPhoto: expectedBytes > 0,
+      tokenNumber: row.tokenNumber || '',
+      formLanguage: row.formLanguage || 'EN_HI',
+      declarationAccepted: row.declarationAccepted === null || row.declarationAccepted === undefined ? true : Boolean(row.declarationAccepted),
+      submittedByRole: row.submittedByRole || '',
+      submittedBy: row.submittedBy || '',
+      submittedByEmail: row.submittedByEmail || '',
+      submittedAt: row.submittedAt || '',
+      hrReviewedBy: row.hrReviewedBy || '',
+      hrReviewedAt: row.hrReviewedAt || '',
+      cwmsSite: row.cwmsSite || '',
+      deptCode: row.deptCode || '',
+      designationCode: row.designationCode || '',
+      areaCode: row.areaCode || '601',
+      categoryCode: row.categoryCode || '',
+      divisionCode: row.divisionCode || '',
+      esicNo: row.esicNo || '',
+      uanNo: row.uanNo || '',
+      functionCode: row.functionCode || '',
+      leaveGroup: row.leaveGroup || '',
+      emailId: row.emailId || '',
+      cwmsEnteredBy: row.cwmsEnteredBy || '',
+      cwmsEnteredAt: row.cwmsEnteredAt || ''
+    },
+    cwms: (row.cwmsEnteredAt || (row.cwmsSite && row.deptCode && row.designationCode)) ? {
+      cwmsSite: row.cwmsSite || '',
+      deptCode: row.deptCode || '',
+      designationCode: row.designationCode || '',
+      areaCode: row.areaCode || '601',
+      categoryCode: row.categoryCode || '',
+      divisionCode: row.divisionCode || '',
+      enteredBy: row.cwmsEnteredBy || '',
+      submittedAt: row.cwmsEnteredAt || null
+    } : null,
+    medical: (row.bloodGroup || row.fitnessStatus || row.examinerName) ? {
+      bloodGroup: row.bloodGroup,
+      heightCm: row.heightCm,
+      weightKg: row.weightKg,
+      bmi: row.bmi,
+      bmiCategory: row.bmiCategory,
+      bpSystolic: row.bpSystolic,
+      bpDiastolic: row.bpDiastolic,
+      spo2: row.spo2,
+      pulseRate: row.pulseRate,
+      respirationRate: row.respirationRate,
+      rbs: row.rbs,
+      alcoholTest: row.alcoholTest,
+      visionTest: row.visionTest,
+      hearingTest: row.hearingTest,
+      vertigoTest: row.vertigoTest,
+      existingIllness: row.existingIllness,
+      fitnessStatus: row.fitnessStatus,
+      examinerName: row.examinerName,
+      remarks: row.medicalRemarks,
+      examinedAt: row.examinedAt || null,
+      followUpDays: row.followUpDays || null,
+      followUpDate: row.followUpDate || '',
+      followUpNotified: Boolean(row.followUpNotified),
+      history: parsedMedicalHistory
+    } : null,
+    safety: (row.briefingDone !== null || row.safetyOfficerName) ? {
+      briefingDone: !!row.briefingDone,
+      topicsCovered: row.topicsCovered ? row.topicsCovered.split(' | ') : [],
+      ppeIssued: row.ppeIssued ? row.ppeIssued.split(' | ') : [],
+      ppeNotes: row.ppeNotes || '',
+      safetyOfficerName: row.safetyOfficerName || '',
+      safetyDate: row.safetyDate || '',
+      inductedAt: row.inductedAt || null
+    } : null,
+    it: (row.faceBiometricRegistered !== null || row.itAdminSignature || row.cwmsSyncStatus || row.enrolledAt || row.itDate) ? {
+      faceBiometricRegistered: !!row.faceBiometricRegistered,
+      cwmsRegistered: !!row.cwmsRegistered,
+      campusMasterUploaded: !!row.campusMasterUploaded,
+      undertakingAccepted: !!row.undertakingAccepted,
+      assignedWorkerId: row.assignedWorkerId,
+      itAdminSignature: row.itAdminSignature || '',
+      itDate: row.itDate || '',
+      cwmsSyncStatus: row.cwmsSyncStatus || (row.cwmsRegistered ? 'SYNCED' : ''),
+      cwmsSyncedAt: row.cwmsSyncedAt || null,
+      cwmsLastMessage: row.cwmsLastMessage || '',
+      enrolledAt: row.enrolledAt || null
+    } : null,
+    camp: (row.campName || row.roomNo) ? {
+      campName: row.campName,
+      blockNumber: row.blockNo,
+      roomNumber: row.roomNo,
+      bedNumber: row.bedNo,
+      gatePassActive: !!row.gatePassActive,
+      allocatedBy: row.allocatedBy || '',
+      allocationDate: row.allocationDate || '',
+      contractorSupervisor: row.contractorSupervisor || '',
+      supervisorMobile: row.supervisorMobile || '',
+      allocatedAt: row.allocatedAt || null
+    } : null
+  };
+
+  const resolved = resolveEffectiveStageAndStatus(mapped);
+  return {
+    ...mapped,
+    stage: resolved.stage,
+    status: resolved.status,
+    completedAt: resolved.completedAt
+  };
+};
+
+export const dbGetWorkerById = async (workerId) => {
+  const cleanId = String(workerId || '').trim();
+  if (!cleanId) return null;
+
+  await connectToFabricFast(2000);
+  if (pool && pool.connected) {
+    try {
+      const res = await pool.request()
+        .input('id', sql.VarChar(50), clipStr(cleanId, 50))
+        .query(`SELECT ${WORKER_SELECT_COLUMNS_SQL} ${WORKER_JOIN_TABLES_SQL} WHERE w.id = @id;`);
+      const row = res?.recordset?.[0];
+      if (row) {
+        const cachedRec = (workersMemoryCache || fallbackWorkersCache || []).find(w => w?.id === cleanId);
+        const mapped = mapWorkerSqlRow(row, String(cachedRec?.hr?.photo || cachedRec?.photo || ''));
+        if (mapped.hasPhoto && !mapped.hr.photo) {
+          const ph = await dbGetWorkerPhotos([cleanId]);
+          if (ph[cleanId]) {
+            mapped.hr.photo = ph[cleanId];
+          }
+        }
+        return mapped;
+      }
+    } catch (err) {
+      console.warn('[Microsoft Fabric] dbGetWorkerById notice, checking local cache:', err.message);
+    }
+  }
+  const source = (Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0)
+    ? workersMemoryCache
+    : (fallbackWorkersCache || []);
+  return source.find(w => w?.id === cleanId) || null;
+};
+
+export const dbGetDueMedicalFollowUpWorkers = async (todayIsoDate) => {
+  await connectToFabricFast(2000);
+  if (pool && pool.connected) {
+    try {
+      const res = await pool.request()
+        .input('today', sql.VarChar(50), clipStr(todayIsoDate, 50))
+        .query(`
+          SELECT ${WORKER_SELECT_COLUMNS_SQL}
+          ${WORKER_JOIN_TABLES_SQL}
+          WHERE m.fitnessStatus = 'FIT_WITH_FOLLOW_UP'
+            AND COALESCE(m.followUpNotified, 0) = 0
+            AND m.followUpDate IS NOT NULL
+            AND LTRIM(RTRIM(m.followUpDate)) <> ''
+            AND m.followUpDate <= @today;
+        `);
+      return (res?.recordset || []).map(row => mapWorkerSqlRow(row, ''));
+    } catch (err) {
+      console.warn('[Microsoft Fabric] dbGetDueMedicalFollowUpWorkers notice:', err.message);
+    }
+  }
+  return (fallbackWorkersCache || []).filter(w =>
+    w?.medical?.fitnessStatus === 'FIT_WITH_FOLLOW_UP' &&
+    w?.medical?.followUpDate &&
+    !w?.medical?.followUpNotified &&
+    String(w.medical.followUpDate) <= String(todayIsoDate)
+  );
+};
+
+/**
+ * Retrieve all workers (Live Fabric with watermark/byte-length photo cache, or Fallback)
+ */
+export const dbGetAllWorkers = async () => {
+  const nowMs = Date.now();
+  if (
+    !workersCacheDirty &&
+    Array.isArray(workersMemoryCache) &&
+    workersMemoryCache.length > 0 &&
+    (nowMs - workersCacheVerifiedAt) < 10000
+  ) {
+    return workersMemoryCache;
+  }
+
+  if (workersReadInFlightPromise) {
+    return await workersReadInFlightPromise;
+  }
+
+  workersReadInFlightPromise = (async () => {
+    if (!pool || !pool.connected) {
+      if (Array.isArray(fallbackWorkersCache) && fallbackWorkersCache.length > 0) {
+        await connectToFabricFast(2000);
+      } else {
+        await connectToFabricFast(4000);
+      }
+    }
+
+    if (pool && pool.connected) {
+      await flushPendingSyncToFabric().catch(() => {});
+
+      const query = `
+        SELECT ${WORKER_SELECT_COLUMNS_SQL}
+        ${WORKER_JOIN_TABLES_SQL}
+        ORDER BY w.createdAt DESC
+      `;
+
+      try {
+        const currentWatermark = await fetchFabricWorkersWatermark(pool).catch(() => null);
+        const hasPendingLocal = (fallbackWorkersCache || []).some(w => w && w._fabricPendingSync);
+        if (
+          !workersCacheDirty &&
+          currentWatermark &&
+          currentWatermark === workersWatermarkCache &&
+          !hasPendingLocal &&
+          Array.isArray(workersMemoryCache) &&
+          workersMemoryCache.length > 0
+        ) {
+          workersCacheVerifiedAt = Date.now();
+          return workersMemoryCache;
+        }
+
+        let result;
+        try {
+          result = await pool.request().query(query);
+        } catch (qErr) {
+          if (String(qErr.message || '').includes('Invalid column') || String(qErr.message || '').includes('Invalid object')) {
+            await ensureFabricSchema(pool, true);
+            result = await pool.request().query(query);
+          } else {
+            throw qErr;
+          }
+        }
+
+        const cachedList = Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0
+          ? workersMemoryCache
+          : (Array.isArray(fallbackWorkersCache) ? fallbackWorkersCache : []);
+        const localCachedById = new Map(cachedList.filter(Boolean).map(w => [w.id, w]));
+        const idsNeedingPhoto = [];
+
+        const prelimRecords = result.recordset.map(row => {
+          const cachedRec = localCachedById.get(row.id);
+          const cachedPhoto = String(cachedRec?.hr?.photo || cachedRec?.photo || '');
+          const expectedBytes = Number(row.photoBytes || 0);
+          let resolvedPhoto = '';
+          if (expectedBytes > 0) {
+            const cachedBytes = cachedPhoto ? Buffer.byteLength(cachedPhoto, 'utf8') : 0;
+            if (cachedPhoto && cachedBytes === expectedBytes && cachedRec?.updatedAt === row.updatedAt) {
+              resolvedPhoto = cachedPhoto;
+            } else {
+              idsNeedingPhoto.push(row.id);
+            }
+          }
+          return mapWorkerSqlRow(row, resolvedPhoto);
+        });
+
+        let hydratedPhotos = new Map();
+        if (idsNeedingPhoto.length > 0) {
+          hydratedPhotos = await fetchWorkerPhotosBatch(pool, idsNeedingPhoto).catch(() => new Map());
+        }
+
+        const records = prelimRecords.map(r => {
+          const fetchedPhoto = hydratedPhotos.get(r.id);
+          if (fetchedPhoto !== undefined) {
+            return {
+              ...r,
+              hasPhoto: Boolean(fetchedPhoto),
+              hr: { ...r.hr, photo: fetchedPhoto, hasPhoto: Boolean(fetchedPhoto) }
+            };
+          }
+          return r;
+        });
+
+        // Preserve any locally-held records missing from Fabric or newer in local cache (plus photos), so Fabric reads never wipe local data
+        const localList = Array.isArray(fallbackWorkersCache) ? fallbackWorkersCache.filter(Boolean) : [];
+        const localById = new Map(localList.map(w => [w.id, w]));
+        const mergedById = new Map(records.map(r => {
+          const localRec = localById.get(r.id);
+          const localPhoto = localRec?.hr?.photo || localRec?.photo || '';
+          const mergedRecord = (!r.hr?.photo && r.hasPhoto && localPhoto)
+            ? { ...r, hr: { ...r.hr, photo: localPhoto, hasPhoto: true } }
+            : r;
+          return [r.id, mergedRecord];
+        }));
+        localList.forEach(localRec => {
+          const existing = mergedById.get(localRec.id);
+          if (!existing) {
+            const resolved = resolveEffectiveStageAndStatus(localRec);
+            mergedById.set(localRec.id, { ...localRec, ...resolved, _fabricPendingSync: true });
+            return;
+          }
+          const localUpdatedMs = toTimeMs(localRec.updatedAt);
+          const fabricUpdatedMs = toTimeMs(existing.updatedAt);
+          const isLocalNewer = Boolean(localRec._fabricPendingSync) && localUpdatedMs >= fabricUpdatedMs;
+          const hasNewerLocalStage = localUpdatedMs > fabricUpdatedMs && (
+            Number(localRec.stage || 0) > Number(existing.stage || 0) ||
+            (!existing.it && Boolean(localRec.it)) ||
+            (!existing.cwms && Boolean(localRec.cwms)) ||
+            (!existing.camp && Boolean(localRec.camp))
+          );
+          if (isLocalNewer || hasNewerLocalStage) {
+            const resolved = resolveEffectiveStageAndStatus({
+              ...existing,
+              ...localRec,
+              hr: { ...existing.hr, ...localRec.hr, photo: localRec.hr?.photo || existing.hr?.photo || '' },
+              medical: localRec.medical || existing.medical,
+              safety: localRec.safety || existing.safety,
+              cwms: localRec.cwms || existing.cwms,
+              it: localRec.it || existing.it,
+              camp: localRec.camp || existing.camp
+            });
+            mergedById.set(localRec.id, {
+              ...existing,
+              ...localRec,
+              ...resolved,
+              hr: { ...existing.hr, ...localRec.hr, photo: localRec.hr?.photo || existing.hr?.photo || '' },
+              medical: localRec.medical || existing.medical,
+              safety: localRec.safety || existing.safety,
+              cwms: localRec.cwms || existing.cwms,
+              it: localRec.it || existing.it,
+              camp: localRec.camp || existing.camp,
+              _fabricPendingSync: true
+            });
+          }
+        });
+        const finalRecords = Array.from(mergedById.values()).sort(
+          (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        );
+
+        const changedFromFallback = finalRecords.length !== fallbackWorkersCache.length || idsNeedingPhoto.length > 0 || currentWatermark !== workersWatermarkCache || workersCacheDirty;
+        fallbackWorkersCache = finalRecords;
+        workersMemoryCache = finalRecords;
+        workersWatermarkCache = currentWatermark;
+        workersCacheVerifiedAt = Date.now();
+        workersCacheDirty = false;
+        if (changedFromFallback) {
+          saveJsonStore(WORKERS_STORE_PATH, finalRecords);
+        }
+        return finalRecords;
+      } catch (err) {
+        console.error('[Microsoft Fabric] Query error in dbGetAllWorkers, using fallback:', err.message);
+      }
+    }
+
+    const resolvedFallback = (fallbackWorkersCache || []).map(w => ({ ...w, ...resolveEffectiveStageAndStatus(w) }));
+    workersMemoryCache = resolvedFallback;
+    workersCacheVerifiedAt = Date.now();
+    workersCacheDirty = false;
+    return resolvedFallback;
+  })();
+
+  try {
+    return await workersReadInFlightPromise;
+  } finally {
+    workersReadInFlightPromise = null;
+  }
 };
 
 /**
@@ -1494,7 +1706,6 @@ export const dbRegisterWorkerHR = async (newWorker) => {
 
   // Keep fallback cache synced and preserve _fabricPendingSync if Fabric write failed
   upsertFallbackWorker(newWorker.id, newWorker, !fabricSaved);
-  syncToPyBridge('register', newWorker);
   return newWorker;
 };
 
@@ -1502,25 +1713,33 @@ export const dbRegisterWorkerHR = async (newWorker) => {
  * Update Worker Photograph (Direct live update to Fabric SQL)
  */
 export const dbUpdateWorkerPhoto = async (workerId, photoUrl) => {
+  const now = new Date().toISOString();
   const fabricSaved = await runFabricWriteWithRetry(`Update Photo ${workerId}`, async (targetPool) => {
     const request = new sql.Request(targetPool);
     await request
       .input('workerId', sql.VarChar(50), clipStr(workerId, 50))
       .input('photo', sql.VarChar(sql.MAX), photoUrl || '')
+      .input('updatedAt', sql.VarChar(50), now)
       .query(`
         UPDATE dbo.WorkerHRData
         SET photo = @photo
         WHERE workerId = @workerId;
+
+        UPDATE dbo.WorkersMaster
+        SET updatedAt = @updatedAt
+        WHERE id = @workerId;
       `);
     console.log(`[Microsoft Fabric] Worker ${workerId} photo updated in live Fabric database.`);
   });
 
   fallbackWorkersCache = fallbackWorkersCache.map(w => {
     if (w.id === workerId) {
+      const hasPhoto = Boolean(String(photoUrl || '').trim());
       const next = {
         ...w,
-        updatedAt: new Date().toISOString(),
-        hr: { ...w.hr, photo: photoUrl }
+        updatedAt: now,
+        hasPhoto,
+        hr: { ...w.hr, photo: photoUrl, hasPhoto }
       };
       if (!fabricSaved) next._fabricPendingSync = true;
       else delete next._fabricPendingSync;
@@ -1529,6 +1748,7 @@ export const dbUpdateWorkerPhoto = async (workerId, photoUrl) => {
     return w;
   });
   saveJsonStore(WORKERS_STORE_PATH, fallbackWorkersCache);
+  invalidateWorkersReadCache(fallbackWorkersCache);
 
   return { success: true, workerId, photo: photoUrl };
 };
@@ -1538,6 +1758,8 @@ export const dbUpdateWorkerPhoto = async (workerId, photoUrl) => {
  */
 export const dbUpdateMedical = async (workerId, medicalData, updatedWorker) => {
   const now = new Date().toISOString();
+  const masterUpdatedAt = updatedWorker?.updatedAt || now;
+  const examinedAt = medicalData.examinedAt || now;
   const historyJson = Array.isArray(medicalData.history) ? JSON.stringify(medicalData.history) : '[]';
   const fabricSaved = await runFabricWriteWithRetry(`Update Medical ${workerId}`, async (targetPool) => {
     const request = new sql.Request(targetPool);
@@ -1574,7 +1796,8 @@ export const dbUpdateMedical = async (workerId, medicalData, updatedWorker) => {
       .input('trade', sql.VarChar(100), clipStr(updatedWorker.hr?.trade, 100))
       .input('mobileNumber', sql.VarChar(20), clipStr(updatedWorker.hr?.mobileNumber, 20))
       .input('createdAt', sql.VarChar(50), clipStr(updatedWorker.createdAt || now, 50))
-      .input('updatedAt', sql.VarChar(50), medicalData.examinedAt || now)
+      .input('updatedAt', sql.VarChar(50), examinedAt)
+      .input('masterUpdatedAt', sql.VarChar(50), masterUpdatedAt)
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerMedicalVitals WHERE workerId = @workerId)
         BEGIN
@@ -1591,18 +1814,17 @@ export const dbUpdateMedical = async (workerId, medicalData, updatedWorker) => {
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WHERE id = @workerId)
         BEGIN
           INSERT INTO dbo.WorkersMaster (id, assignedWorkerId, stage, status, fullName, contractorName, trade, mobileNumber, createdAt, updatedAt)
-          VALUES (@workerId, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @updatedAt);
+          VALUES (@workerId, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @masterUpdatedAt);
         END
         ELSE
         BEGIN
-          UPDATE dbo.WorkersMaster SET stage = @stage, status = @status, updatedAt = @updatedAt WHERE id = @workerId;
+          UPDATE dbo.WorkersMaster SET stage = @stage, status = @status, updatedAt = @masterUpdatedAt WHERE id = @workerId;
         END;
       `);
     console.log(`[Microsoft Fabric] Medical update saved for ${workerId}`);
   });
 
-  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: now }, !fabricSaved);
-  syncToPyBridge('update_medical', { workerId, medical: medicalData, worker: updatedWorker });
+  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: masterUpdatedAt }, !fabricSaved);
   return updatedWorker;
 };
 
@@ -1611,6 +1833,8 @@ export const dbUpdateMedical = async (workerId, medicalData, updatedWorker) => {
  */
 export const dbUpdateSafety = async (workerId, safetyData, updatedWorker) => {
   const now = new Date().toISOString();
+  const masterUpdatedAt = updatedWorker?.updatedAt || now;
+  const inductedAt = safetyData.inductedAt || now;
   const fabricSaved = await runFabricWriteWithRetry(`Update Safety ${workerId}`, async (targetPool) => {
     const topicsStr = (safetyData.topicsCovered || []).join(' | ');
     const ppeStr = (safetyData.ppeIssued || []).join(' | ');
@@ -1632,7 +1856,8 @@ export const dbUpdateSafety = async (workerId, safetyData, updatedWorker) => {
       .input('trade', sql.VarChar(100), clipStr(updatedWorker.hr?.trade, 100))
       .input('mobileNumber', sql.VarChar(20), clipStr(updatedWorker.hr?.mobileNumber, 20))
       .input('createdAt', sql.VarChar(50), clipStr(updatedWorker.createdAt || now, 50))
-      .input('updatedAt', sql.VarChar(50), safetyData.inductedAt || now)
+      .input('updatedAt', sql.VarChar(50), inductedAt)
+      .input('masterUpdatedAt', sql.VarChar(50), masterUpdatedAt)
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerSafetyInduction WHERE workerId = @workerId)
         BEGIN
@@ -1649,18 +1874,17 @@ export const dbUpdateSafety = async (workerId, safetyData, updatedWorker) => {
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WHERE id = @workerId)
         BEGIN
           INSERT INTO dbo.WorkersMaster (id, assignedWorkerId, stage, status, fullName, contractorName, trade, mobileNumber, createdAt, updatedAt)
-          VALUES (@workerId, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @updatedAt);
+          VALUES (@workerId, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @masterUpdatedAt);
         END
         ELSE
         BEGIN
-          UPDATE dbo.WorkersMaster SET stage = @stage, status = @status, updatedAt = @updatedAt WHERE id = @workerId;
+          UPDATE dbo.WorkersMaster SET stage = @stage, status = @status, updatedAt = @masterUpdatedAt WHERE id = @workerId;
         END;
       `);
     console.log(`[Microsoft Fabric] Safety induction saved for ${workerId}`);
   });
 
-  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: now }, !fabricSaved);
-  syncToPyBridge('update_safety', { workerId, safety: safetyData, worker: updatedWorker });
+  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: masterUpdatedAt }, !fabricSaved);
   return updatedWorker;
 };
 
@@ -1711,7 +1935,6 @@ export const dbUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: now }, !fabricSaved);
-  syncToPyBridge('update_cwms', { workerId, cwms: cwmsData, worker: updatedWorker });
   return updatedWorker;
 };
 
@@ -1720,6 +1943,8 @@ export const dbUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
  */
 export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
   const now = new Date().toISOString();
+  const masterUpdatedAt = updatedWorker?.updatedAt || now;
+  const enrolledAt = itData.enrolledAt || now;
   const fabricSaved = await runFabricWriteWithRetry(`Update IT ${workerId}`, async (targetPool) => {
     const request = new sql.Request(targetPool);
     await request
@@ -1741,7 +1966,8 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
       .input('trade', sql.VarChar(100), clipStr(updatedWorker.hr?.trade, 100))
       .input('mobileNumber', sql.VarChar(20), clipStr(updatedWorker.hr?.mobileNumber, 20))
       .input('createdAt', sql.VarChar(50), clipStr(updatedWorker.createdAt || now, 50))
-      .input('updatedAt', sql.VarChar(50), itData.enrolledAt || now)
+      .input('updatedAt', sql.VarChar(50), enrolledAt)
+      .input('masterUpdatedAt', sql.VarChar(50), masterUpdatedAt)
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerITBiometrics WHERE workerId = @workerId)
         BEGIN
@@ -1758,18 +1984,17 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WHERE id = @workerId)
         BEGIN
           INSERT INTO dbo.WorkersMaster (id, assignedWorkerId, stage, status, fullName, contractorName, trade, mobileNumber, createdAt, updatedAt)
-          VALUES (@workerId, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @updatedAt);
+          VALUES (@workerId, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @masterUpdatedAt);
         END
         ELSE
         BEGIN
-          UPDATE dbo.WorkersMaster SET assignedWorkerId = @assignedWorkerId, stage = @stage, status = @status, updatedAt = @updatedAt WHERE id = @workerId;
+          UPDATE dbo.WorkersMaster SET assignedWorkerId = @assignedWorkerId, stage = @stage, status = @status, updatedAt = @masterUpdatedAt WHERE id = @workerId;
         END;
       `);
     console.log(`[Microsoft Fabric] IT Biometrics saved for ${workerId}`);
   });
 
-  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: now }, !fabricSaved);
-  syncToPyBridge('update_it', { workerId, it: itData, worker: updatedWorker });
+  upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: masterUpdatedAt }, !fabricSaved);
   return updatedWorker;
 };
 
@@ -1830,7 +2055,6 @@ export const dbUpdateCamp = async (workerId, campData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, persistedWorker, !fabricSaved);
-  syncToPyBridge('update_camp', { workerId, camp: campData, worker: persistedWorker });
   return persistedWorker;
 };
 
@@ -1869,6 +2093,7 @@ export const dbOverrideWorkerStage = async (workerId, newStage, newStatus = null
     return w;
   });
   saveJsonStore(WORKERS_STORE_PATH, fallbackWorkersCache);
+  invalidateWorkersReadCache(fallbackWorkersCache);
 
   return updatedRecord || { id: workerId, stage: newStage, status: resolvedStatus, updatedAt: now, completedAt };
 };
@@ -1878,28 +2103,35 @@ export const dbOverrideWorkerStage = async (workerId, newStage, newStatus = null
  */
 export const dbLogAudit = async (entry) => {
   const now = new Date().toISOString();
-  const logId = `AUD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const logId = entry?.logId || entry?.id || `AUD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const ts = entry?.timestamp || now;
+  await connectToFabricFast(1500);
   if (pool && pool.connected) {
     try {
+      await ensureFabricSchema(pool);
       const request = new sql.Request(pool);
       await request
-        .input('logId', sql.VarChar(50), logId)
-        .input('role', sql.VarChar(50), entry.role || 'SYSTEM')
-        .input('action', sql.VarChar(100), entry.action || 'UNKNOWN')
-        .input('workerId', sql.VarChar(50), entry.workerId || '')
-        .input('workerName', sql.VarChar(200), entry.workerName || '')
-        .input('details', sql.VarChar(2000), entry.details || '')
-        .input('timestamp', sql.VarChar(50), entry.timestamp || now)
+        .input('logId', sql.VarChar(50), clipStr(logId, 50))
+        .input('role', sql.VarChar(50), clipStr(entry?.role || 'SYSTEM', 50))
+        .input('action', sql.VarChar(100), clipStr(entry?.action || 'UNKNOWN', 100))
+        .input('workerId', sql.VarChar(50), clipStr(entry?.workerId || '', 50))
+        .input('workerName', sql.VarChar(200), clipStr(entry?.workerName || '', 200))
+        .input('details', sql.VarChar(2000), clipStr(entry?.details || '', 2000))
+        .input('userId', sql.VarChar(50), clipStr(entry?.userId || '', 50))
+        .input('userEmail', sql.VarChar(200), clipStr(entry?.userEmail || '', 200))
+        .input('ipAddress', sql.VarChar(60), clipStr(entry?.ipAddress || '', 60))
+        .input('timestamp', sql.VarChar(50), clipStr(ts, 50))
         .query(`
-          INSERT INTO dbo.AuditTrailLogs (logId, role, action, workerId, workerName, details, timestamp)
-          VALUES (@logId, @role, @action, @workerId, @workerName, @details, @timestamp);
+          IF NOT EXISTS (SELECT 1 FROM dbo.AuditTrailLogs WHERE logId = @logId)
+          INSERT INTO dbo.AuditTrailLogs (logId, role, action, workerId, workerName, details, userId, userEmail, ipAddress, timestamp)
+          VALUES (@logId, @role, @action, @workerId, @workerName, @details, @userId, @userEmail, @ipAddress, @timestamp);
         `);
     } catch (err) {
       console.error('[Microsoft Fabric] Audit log error:', err.message);
     }
   }
 
-  fallbackAuditLogs.unshift({ ...entry, id: logId, timestamp: entry.timestamp || now });
+  fallbackAuditLogs.unshift({ ...entry, id: logId, timestamp: ts });
   if (fallbackAuditLogs.length > 500) fallbackAuditLogs = fallbackAuditLogs.slice(0, 500);
   saveJsonStore(AUDIT_STORE_PATH, fallbackAuditLogs);
   return entry;
@@ -1930,9 +2162,11 @@ export const dbGetAllContractors = async () => {
     try {
       const result = await pool.request().query('SELECT * FROM dbo.ContractorsMaster ORDER BY createdAt DESC');
       const rows = Array.isArray(result.recordset) ? result.recordset : [];
-      fallbackContractorsCache = rows;
-      saveJsonStore(CONTRACTORS_STORE_PATH, rows);
-      return rows;
+      if (rows.length > 0 || fallbackContractorsCache.length === 0) {
+        fallbackContractorsCache = rows;
+        saveJsonStore(CONTRACTORS_STORE_PATH, rows);
+        return rows;
+      }
     } catch (err) {
       console.error('[Microsoft Fabric] Query error in dbGetAllContractors, using local store:', err.message);
     }
@@ -1940,99 +2174,105 @@ export const dbGetAllContractors = async () => {
   return fallbackContractorsCache;
 };
 
+const normalizeContractorRecord = (contractor = {}) => ({
+  id: contractor.id || `CTR-${Date.now().toString().slice(-6)}`,
+  contractorCode: String(contractor.contractorCode || '').trim().toUpperCase(),
+  locationCode: String(contractor.locationCode || '15').trim().toUpperCase() || '15',
+  locationName: contractor.locationName || '',
+  companyName: String(contractor.companyName || '').trim(),
+  licenseNo: contractor.licenseNo || '',
+  department: contractor.department || 'Civil',
+  contactPerson: contractor.contactPerson || '',
+  contactMobile: contractor.contactMobile || '',
+  email: contractor.email || '',
+  address: contractor.address || '',
+  registrationNo: contractor.registrationNo || '',
+  labourLicenseNo: contractor.labourLicenseNo || '',
+  pfCode: contractor.pfCode || '',
+  esicCode: contractor.esicCode || '',
+  gstNo: contractor.gstNo || '',
+  panNo: contractor.panNo || '',
+  validFrom: contractor.validFrom || '',
+  validUpto: contractor.validUpto || '',
+  status: contractor.status || 'ACTIVE',
+  createdAt: contractor.createdAt || new Date().toISOString()
+});
+
+const upsertContractorInFabric = async (targetPool, normalized) => {
+  const request = new sql.Request(targetPool);
+  await request
+    .input('id', sql.VarChar(50), clipStr(normalized.id, 50))
+    .input('contractorCode', sql.VarChar(50), clipStr(normalized.contractorCode, 50))
+    .input('locationCode', sql.VarChar(20), clipStr(normalized.locationCode, 20))
+    .input('locationName', sql.VarChar(200), clipStr(normalized.locationName, 200))
+    .input('companyName', sql.VarChar(200), clipStr(normalized.companyName || 'Unnamed Contractor', 200))
+    .input('licenseNo', sql.VarChar(100), clipStr(normalized.licenseNo, 100))
+    .input('department', sql.VarChar(100), clipStr(normalized.department, 100))
+    .input('contactPerson', sql.VarChar(200), clipStr(normalized.contactPerson, 200))
+    .input('contactMobile', sql.VarChar(30), clipStr(normalized.contactMobile, 30))
+    .input('email', sql.VarChar(200), clipStr(normalized.email, 200))
+    .input('address', sql.VarChar(500), clipStr(normalized.address, 500))
+    .input('registrationNo', sql.VarChar(100), clipStr(normalized.registrationNo, 100))
+    .input('labourLicenseNo', sql.VarChar(100), clipStr(normalized.labourLicenseNo, 100))
+    .input('pfCode', sql.VarChar(100), clipStr(normalized.pfCode, 100))
+    .input('esicCode', sql.VarChar(100), clipStr(normalized.esicCode, 100))
+    .input('gstNo', sql.VarChar(50), clipStr(normalized.gstNo, 50))
+    .input('panNo', sql.VarChar(50), clipStr(normalized.panNo, 50))
+    .input('validFrom', sql.VarChar(50), clipStr(normalized.validFrom, 50))
+    .input('validUpto', sql.VarChar(50), clipStr(normalized.validUpto, 50))
+    .input('status', sql.VarChar(30), clipStr(normalized.status || 'ACTIVE', 30))
+    .input('createdAt', sql.VarChar(50), clipStr(normalized.createdAt, 50))
+    .query(`
+      IF EXISTS (SELECT 1 FROM dbo.ContractorsMaster WHERE id = @id)
+      BEGIN
+        UPDATE dbo.ContractorsMaster SET
+          contractorCode = @contractorCode,
+          locationCode = @locationCode,
+          locationName = @locationName,
+          companyName = @companyName,
+          licenseNo = @licenseNo,
+          department = @department,
+          contactPerson = @contactPerson,
+          contactMobile = @contactMobile,
+          email = @email,
+          address = @address,
+          registrationNo = @registrationNo,
+          labourLicenseNo = @labourLicenseNo,
+          pfCode = @pfCode,
+          esicCode = @esicCode,
+          gstNo = @gstNo,
+          panNo = @panNo,
+          validFrom = @validFrom,
+          validUpto = @validUpto,
+          status = @status
+        WHERE id = @id;
+      END
+      ELSE
+      BEGIN
+        INSERT INTO dbo.ContractorsMaster (
+          id, contractorCode, locationCode, locationName, companyName, licenseNo, department, contactPerson, contactMobile,
+          email, address, registrationNo, labourLicenseNo, pfCode, esicCode,
+          gstNo, panNo, validFrom, validUpto, status, createdAt
+        ) VALUES (
+          @id, @contractorCode, @locationCode, @locationName, @companyName, @licenseNo, @department, @contactPerson, @contactMobile,
+          @email, @address, @registrationNo, @labourLicenseNo, @pfCode, @esicCode,
+          @gstNo, @panNo, @validFrom, @validUpto, @status, @createdAt
+        );
+      END
+    `);
+};
+
 /**
  * Create or update a contractor in dbo.ContractorsMaster (and local JSON store)
  */
 export const dbSaveContractor = async (contractor) => {
-  const now = new Date().toISOString();
-  const normalized = {
-    id: contractor.id || `CTR-${Date.now().toString().slice(-6)}`,
-    contractorCode: String(contractor.contractorCode || '').trim().toUpperCase(),
-    locationCode: String(contractor.locationCode || '15').trim().toUpperCase() || '15',
-    locationName: contractor.locationName || '',
-    companyName: String(contractor.companyName || '').trim(),
-    licenseNo: contractor.licenseNo || '',
-    department: contractor.department || 'Civil',
-    contactPerson: contractor.contactPerson || '',
-    contactMobile: contractor.contactMobile || '',
-    email: contractor.email || '',
-    address: contractor.address || '',
-    registrationNo: contractor.registrationNo || '',
-    labourLicenseNo: contractor.labourLicenseNo || '',
-    pfCode: contractor.pfCode || '',
-    esicCode: contractor.esicCode || '',
-    gstNo: contractor.gstNo || '',
-    panNo: contractor.panNo || '',
-    validFrom: contractor.validFrom || '',
-    validUpto: contractor.validUpto || '',
-    status: contractor.status || 'ACTIVE',
-    createdAt: contractor.createdAt || now
-  };
+  const normalized = normalizeContractorRecord(contractor);
 
   await connectToFabricFast(2000);
   if (pool && pool.connected) {
     try {
-      const request = new sql.Request(pool);
-      await request
-        .input('id', sql.VarChar(50), normalized.id)
-        .input('contractorCode', sql.VarChar(50), normalized.contractorCode)
-        .input('locationCode', sql.VarChar(20), normalized.locationCode)
-        .input('locationName', sql.VarChar(200), normalized.locationName)
-        .input('companyName', sql.VarChar(200), normalized.companyName)
-        .input('licenseNo', sql.VarChar(100), normalized.licenseNo)
-        .input('department', sql.VarChar(100), normalized.department)
-        .input('contactPerson', sql.VarChar(200), normalized.contactPerson)
-        .input('contactMobile', sql.VarChar(30), normalized.contactMobile)
-        .input('email', sql.VarChar(200), normalized.email)
-        .input('address', sql.VarChar(500), normalized.address)
-        .input('registrationNo', sql.VarChar(100), normalized.registrationNo)
-        .input('labourLicenseNo', sql.VarChar(100), normalized.labourLicenseNo)
-        .input('pfCode', sql.VarChar(100), normalized.pfCode)
-        .input('esicCode', sql.VarChar(100), normalized.esicCode)
-        .input('gstNo', sql.VarChar(50), normalized.gstNo)
-        .input('panNo', sql.VarChar(50), normalized.panNo)
-        .input('validFrom', sql.VarChar(50), normalized.validFrom)
-        .input('validUpto', sql.VarChar(50), normalized.validUpto)
-        .input('status', sql.VarChar(30), normalized.status)
-        .input('createdAt', sql.VarChar(50), normalized.createdAt)
-        .query(`
-          IF EXISTS (SELECT 1 FROM dbo.ContractorsMaster WHERE id = @id)
-          BEGIN
-            UPDATE dbo.ContractorsMaster SET
-              contractorCode = @contractorCode,
-              locationCode = @locationCode,
-              locationName = @locationName,
-              companyName = @companyName,
-              licenseNo = @licenseNo,
-              department = @department,
-              contactPerson = @contactPerson,
-              contactMobile = @contactMobile,
-              email = @email,
-              address = @address,
-              registrationNo = @registrationNo,
-              labourLicenseNo = @labourLicenseNo,
-              pfCode = @pfCode,
-              esicCode = @esicCode,
-              gstNo = @gstNo,
-              panNo = @panNo,
-              validFrom = @validFrom,
-              validUpto = @validUpto,
-              status = @status
-            WHERE id = @id;
-          END
-          ELSE
-          BEGIN
-            INSERT INTO dbo.ContractorsMaster (
-              id, contractorCode, locationCode, locationName, companyName, licenseNo, department, contactPerson, contactMobile,
-              email, address, registrationNo, labourLicenseNo, pfCode, esicCode,
-              gstNo, panNo, validFrom, validUpto, status, createdAt
-            ) VALUES (
-              @id, @contractorCode, @locationCode, @locationName, @companyName, @licenseNo, @department, @contactPerson, @contactMobile,
-              @email, @address, @registrationNo, @labourLicenseNo, @pfCode, @esicCode,
-              @gstNo, @panNo, @validFrom, @validUpto, @status, @createdAt
-            );
-          END
-        `);
+      await ensureFabricSchema(pool);
+      await upsertContractorInFabric(pool, normalized);
       console.log(`[Microsoft Fabric] Saved contractor ${normalized.companyName} (${normalized.id})`);
     } catch (err) {
       console.error('[Microsoft Fabric] Contractor save error:', err.message);
@@ -2111,6 +2351,7 @@ export const dbSaveLocation = async (loc) => {
   await connectToFabricFast(2000);
   if (pool && pool.connected) {
     try {
+      await ensureFabricSchema(pool);
       const request = new sql.Request(pool);
       await request
         .input('id', sql.VarChar(50), normalized.id)
@@ -2218,9 +2459,525 @@ export const dbSaveDropdownMasters = async (config) => {
           VALUES (@masterKey, @configJson, @updatedAt);
         END
       `);
+    if (payload.campHierarchy && typeof payload.campHierarchy === 'object') {
+      await syncCampHierarchyWithPool(targetPool, payload.campHierarchy);
+    }
   });
 
   fallbackDropdownMastersCache = payload;
   saveJsonStore(DROPDOWN_MASTERS_STORE_PATH, payload);
   return payload;
+};
+
+// ============================================================================
+// FULL FABRIC SYNCHRONIZATION HELPERS (Camps, Masters, Users, Audit, Emails)
+// ============================================================================
+
+const syncCampHierarchyWithPool = async (targetPool, campHierarchy) => {
+  if (!targetPool || !targetPool.connected || !campHierarchy || typeof campHierarchy !== 'object') {
+    return { facilities: 0, rooms: 0 };
+  }
+  const now = new Date().toISOString();
+  const facilities = [];
+  const rooms = [];
+  for (const [campName, campMeta] of Object.entries(campHierarchy)) {
+    const blocksObj = campMeta?.blocks && typeof campMeta.blocks === 'object' ? campMeta.blocks : {};
+    const blockNames = Object.keys(blocksObj);
+    let roomCount = 0;
+    let computedCap = 0;
+    for (const blockNo of blockNames) {
+      const list = Array.isArray(blocksObj[blockNo]) ? blocksObj[blockNo] : [];
+      for (const r of list) {
+        const roomNo = String(r?.room ?? '').trim();
+        if (!roomNo) continue;
+        const cap = Number(r?.capacity || 0);
+        roomCount += 1;
+        computedCap += cap;
+        rooms.push({
+          id: `${campName}|${blockNo}|${roomNo}`,
+          campName,
+          blockNo,
+          roomNo,
+          bedQty: String(r?.bedQty || '').trim(),
+          capacity: cap
+        });
+      }
+    }
+    facilities.push({
+      campName,
+      blockCount: blockNames.length,
+      roomCount,
+      totalCapacity: Number(campMeta?.totalCapacity ?? computedCap)
+    });
+  }
+
+  await targetPool.request().query('DELETE FROM dbo.CampFacilities; DELETE FROM dbo.CampRoomsMaster;');
+
+  for (const f of facilities) {
+    await targetPool.request()
+      .input('campName', sql.VarChar(120), clipStr(f.campName, 120))
+      .input('blockCount', sql.Int, f.blockCount)
+      .input('roomCount', sql.Int, f.roomCount)
+      .input('totalCapacity', sql.Int, f.totalCapacity)
+      .input('updatedAt', sql.VarChar(50), now)
+      .query(`
+        INSERT INTO dbo.CampFacilities (campName, blockCount, roomCount, totalCapacity, updatedAt)
+        VALUES (@campName, @blockCount, @roomCount, @totalCapacity, @updatedAt);
+      `);
+  }
+
+  for (let i = 0; i < rooms.length; i += 25) {
+    const chunk = rooms.slice(i, i + 25);
+    const req = targetPool.request().input('updatedAt', sql.VarChar(50), now);
+    const valueClauses = chunk.map((rm, idx) => {
+      req.input(`id${idx}`, sql.VarChar(160), clipStr(rm.id, 160));
+      req.input(`c${idx}`, sql.VarChar(120), clipStr(rm.campName, 120));
+      req.input(`b${idx}`, sql.VarChar(50), clipStr(rm.blockNo, 50));
+      req.input(`r${idx}`, sql.VarChar(50), clipStr(rm.roomNo, 50));
+      req.input(`q${idx}`, sql.VarChar(50), clipStr(rm.bedQty, 50));
+      req.input(`cap${idx}`, sql.Int, rm.capacity);
+      return `(@id${idx}, @c${idx}, @b${idx}, @r${idx}, @q${idx}, @cap${idx}, @updatedAt)`;
+    });
+    await req.query(`
+      INSERT INTO dbo.CampRoomsMaster (id, campName, blockNo, roomNo, bedQty, capacity, updatedAt)
+      VALUES ${valueClauses.join(', ')};
+    `);
+  }
+  return { facilities: facilities.length, rooms: rooms.length };
+};
+
+export const dbSyncCampHierarchy = async (campHierarchy) => {
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { facilities: 0, rooms: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const res = await syncCampHierarchyWithPool(pool, campHierarchy);
+  return { ...res, synced: true };
+};
+
+export const dbSyncAllContractors = async (contractors = []) => {
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { count: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const existingRes = await pool.request().query('SELECT id FROM dbo.ContractorsMaster;');
+  const existingIds = new Set((existingRes?.recordset || []).map(r => String(r.id)));
+  const toInsert = [];
+  const toUpdate = [];
+  for (const raw of contractors) {
+    const c = normalizeContractorRecord(raw);
+    if (existingIds.has(c.id)) toUpdate.push(c);
+    else {
+      existingIds.add(c.id);
+      toInsert.push(c);
+    }
+  }
+  for (let i = 0; i < toInsert.length; i += 20) {
+    const chunk = toInsert.slice(i, i + 20);
+    const req = pool.request();
+    const values = chunk.map((c, idx) => {
+      req
+        .input(`id${idx}`, sql.VarChar(50), clipStr(c.id, 50))
+        .input(`cc${idx}`, sql.VarChar(50), clipStr(c.contractorCode, 50))
+        .input(`lc${idx}`, sql.VarChar(20), clipStr(c.locationCode, 20))
+        .input(`ln${idx}`, sql.VarChar(200), clipStr(c.locationName, 200))
+        .input(`cn${idx}`, sql.VarChar(200), clipStr(c.companyName, 200))
+        .input(`lic${idx}`, sql.VarChar(100), clipStr(c.licenseNo, 100))
+        .input(`dep${idx}`, sql.VarChar(100), clipStr(c.department, 100))
+        .input(`cp${idx}`, sql.VarChar(200), clipStr(c.contactPerson, 200))
+        .input(`cm${idx}`, sql.VarChar(30), clipStr(c.contactMobile, 30))
+        .input(`em${idx}`, sql.VarChar(200), clipStr(c.email, 200))
+        .input(`ad${idx}`, sql.VarChar(500), clipStr(c.address, 500))
+        .input(`reg${idx}`, sql.VarChar(100), clipStr(c.registrationNo, 100))
+        .input(`ll${idx}`, sql.VarChar(100), clipStr(c.labourLicenseNo, 100))
+        .input(`pf${idx}`, sql.VarChar(100), clipStr(c.pfCode, 100))
+        .input(`es${idx}`, sql.VarChar(100), clipStr(c.esicCode, 100))
+        .input(`gst${idx}`, sql.VarChar(50), clipStr(c.gstNo, 50))
+        .input(`pan${idx}`, sql.VarChar(50), clipStr(c.panNo, 50))
+        .input(`vf${idx}`, sql.VarChar(50), clipStr(c.validFrom, 50))
+        .input(`vu${idx}`, sql.VarChar(50), clipStr(c.validUpto, 50))
+        .input(`st${idx}`, sql.VarChar(30), clipStr(c.status, 30))
+        .input(`ca${idx}`, sql.VarChar(50), clipStr(c.createdAt, 50));
+      return `(@id${idx}, @cc${idx}, @lc${idx}, @ln${idx}, @cn${idx}, @lic${idx}, @dep${idx}, @cp${idx}, @cm${idx}, @em${idx}, @ad${idx}, @reg${idx}, @ll${idx}, @pf${idx}, @es${idx}, @gst${idx}, @pan${idx}, @vf${idx}, @vu${idx}, @st${idx}, @ca${idx})`;
+    });
+    await req.query(`
+      INSERT INTO dbo.ContractorsMaster (
+        id, contractorCode, locationCode, locationName, companyName, licenseNo,
+        department, contactPerson, contactMobile, email, address, registrationNo,
+        labourLicenseNo, pfCode, esicCode, gstNo, panNo, validFrom, validUpto, status, createdAt
+      ) VALUES ${values.join(', ')};
+    `);
+  }
+  for (const c of toUpdate) {
+    await upsertContractorInFabric(pool, c);
+  }
+  return { count: contractors.length, inserted: toInsert.length, updated: toUpdate.length, synced: true };
+};
+
+export const dbSyncAllLocations = async (locations = []) => {
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { count: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const now = new Date().toISOString();
+  let count = 0;
+  for (const loc of locations) {
+    const cleanCode = String(loc.locationCode || '').trim().toUpperCase();
+    const id = loc.id || `LOC-${cleanCode || Date.now().toString().slice(-6)}`;
+    await pool.request()
+      .input('id', sql.VarChar(50), clipStr(id, 50))
+      .input('locationCode', sql.VarChar(20), clipStr(cleanCode, 20))
+      .input('locationName', sql.VarChar(200), clipStr(loc.locationName || '', 200))
+      .input('status', sql.VarChar(30), clipStr(loc.status || 'ACTIVE', 30))
+      .input('createdAt', sql.VarChar(50), clipStr(loc.createdAt || now, 50))
+      .query(`
+        IF EXISTS (SELECT 1 FROM dbo.LocationsMaster WHERE id = @id)
+          UPDATE dbo.LocationsMaster SET locationCode = @locationCode, locationName = @locationName, status = @status WHERE id = @id;
+        ELSE
+          INSERT INTO dbo.LocationsMaster (id, locationCode, locationName, status, createdAt) VALUES (@id, @locationCode, @locationName, @status, @createdAt);
+      `);
+    count += 1;
+  }
+  return { count, synced: true };
+};
+
+const upsertUserWithPool = async (targetPool, u) => {
+  if (!targetPool || !targetPool.connected || !u?.id) return;
+  const now = new Date().toISOString();
+  await targetPool.request()
+    .input('id', sql.VarChar(50), clipStr(u.id, 50))
+    .input('name', sql.VarChar(200), clipStr(u.name || u.email || 'User', 200))
+    .input('email', sql.VarChar(200), clipStr((u.email || '').toLowerCase(), 200))
+    .input('role', sql.VarChar(50), clipStr(u.role || 'HR', 50))
+    .input('designation', sql.VarChar(200), clipStr(u.designation || '', 200))
+    .input('department', sql.VarChar(200), clipStr(u.department || '', 200))
+    .input('status', sql.VarChar(20), clipStr(u.status || 'ACTIVE', 20))
+    .input('aliasesJson', sql.VarChar(1000), clipStr(JSON.stringify(Array.isArray(u.aliases) ? u.aliases : []), 1000))
+    .input('passwordHash', sql.VarChar(255), clipStr(u.passwordHash || '', 255))
+    .input('locationCode', sql.VarChar(20), clipStr(u.locationCode || 'ALL', 20))
+    .input('permissionsJson', sql.VarChar(1000), u.permissions ? clipStr(JSON.stringify(u.permissions), 1000) : '')
+    .input('receiveEmails', sql.Bit, u.receiveEmails !== false ? 1 : 0)
+    .input('signature', sql.VarChar(sql.MAX), u.signature ? String(u.signature) : '')
+    .input('createdAt', sql.VarChar(50), clipStr(u.createdAt || now, 50))
+    .input('updatedAt', sql.VarChar(50), now)
+    .input('passwordUpdatedAt', sql.VarChar(50), clipStr(u.passwordUpdatedAt || '', 50))
+    .input('signatureUpdatedAt', sql.VarChar(50), clipStr(u.signatureUpdatedAt || '', 50))
+    .query(`
+      IF EXISTS (SELECT 1 FROM dbo.SystemUsers WHERE id = @id)
+      BEGIN
+        UPDATE dbo.SystemUsers SET
+          name = @name,
+          email = @email,
+          role = @role,
+          designation = @designation,
+          department = @department,
+          status = @status,
+          aliasesJson = @aliasesJson,
+          passwordHash = CASE WHEN @passwordHash <> '' THEN @passwordHash ELSE passwordHash END,
+          locationCode = @locationCode,
+          permissionsJson = NULLIF(@permissionsJson, ''),
+          receiveEmails = @receiveEmails,
+          signature = NULLIF(@signature, ''),
+          updatedAt = @updatedAt,
+          passwordUpdatedAt = COALESCE(NULLIF(@passwordUpdatedAt, ''), passwordUpdatedAt),
+          signatureUpdatedAt = COALESCE(NULLIF(@signatureUpdatedAt, ''), signatureUpdatedAt)
+        WHERE id = @id;
+      END
+      ELSE
+      BEGIN
+        INSERT INTO dbo.SystemUsers (
+          id, name, email, role, designation, department, status,
+          aliasesJson, passwordHash, locationCode, permissionsJson,
+          receiveEmails, signature, createdAt, updatedAt, passwordUpdatedAt, signatureUpdatedAt
+        ) VALUES (
+          @id, @name, @email, @role, @designation, @department, @status,
+          @aliasesJson, NULLIF(@passwordHash, ''), @locationCode, NULLIF(@permissionsJson, ''),
+          @receiveEmails, NULLIF(@signature, ''), @createdAt, @updatedAt, NULLIF(@passwordUpdatedAt, ''), NULLIF(@signatureUpdatedAt, '')
+        );
+      END
+    `);
+};
+
+export const dbUpsertUser = async (userObj) => {
+  await connectToFabricFast(2000);
+  if (!pool || !pool.connected) return false;
+  try {
+    await ensureFabricSchema(pool);
+    await upsertUserWithPool(pool, userObj);
+    return true;
+  } catch (err) {
+    console.warn('[Microsoft Fabric] SystemUsers upsert error:', err.message);
+    return false;
+  }
+};
+
+export const dbDeleteUserById = async (userId) => {
+  await connectToFabricFast(2000);
+  if (!pool || !pool.connected || !userId) return false;
+  try {
+    await ensureFabricSchema(pool);
+    await pool.request().input('id', sql.VarChar(50), clipStr(userId, 50)).query('DELETE FROM dbo.SystemUsers WHERE id = @id;');
+    return true;
+  } catch (err) {
+    console.warn('[Microsoft Fabric] SystemUsers delete error:', err.message);
+    return false;
+  }
+};
+
+export const dbSyncAllUsers = async (accounts = [], removeMissing = false) => {
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { count: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const validIds = [];
+  for (const acc of accounts) {
+    if (!acc?.id) continue;
+    validIds.push(acc.id);
+    await upsertUserWithPool(pool, acc);
+  }
+  if (removeMissing && validIds.length > 0) {
+    const req = pool.request();
+    const params = validIds.map((id, idx) => {
+      req.input(`uid${idx}`, sql.VarChar(50), clipStr(id, 50));
+      return `@uid${idx}`;
+    });
+    await req.query(`DELETE FROM dbo.SystemUsers WHERE id NOT IN (${params.join(', ')});`);
+  }
+  return { count: validIds.length, synced: true };
+};
+
+export const dbSaveAppConfig = async (configKey, configObj) => {
+  await connectToFabricFast(2000);
+  if (!pool || !pool.connected || !configKey) return false;
+  try {
+    await ensureFabricSchema(pool);
+    const now = new Date().toISOString();
+    await pool.request()
+      .input('configKey', sql.VarChar(100), clipStr(configKey, 100))
+      .input('configJson', sql.VarChar(sql.MAX), JSON.stringify(configObj ?? {}))
+      .input('updatedAt', sql.VarChar(50), now)
+      .query(`
+        IF EXISTS (SELECT 1 FROM dbo.AppConfigStore WHERE configKey = @configKey)
+          UPDATE dbo.AppConfigStore SET configJson = @configJson, updatedAt = @updatedAt WHERE configKey = @configKey;
+        ELSE
+          INSERT INTO dbo.AppConfigStore (configKey, configJson, updatedAt) VALUES (@configKey, @configJson, @updatedAt);
+      `);
+    return true;
+  } catch (err) {
+    console.warn(`[Microsoft Fabric] AppConfigStore save error (${configKey}):`, err.message);
+    return false;
+  }
+};
+
+const upsertEmailLogWithPool = async (targetPool, logEntry) => {
+  if (!targetPool || !targetPool.connected || !logEntry?.id) return;
+  await targetPool.request()
+    .input('id', sql.VarChar(80), clipStr(logEntry.id, 80))
+    .input('timestamp', sql.VarChar(50), clipStr(logEntry.timestamp || new Date().toISOString(), 50))
+    .input('transitionKey', sql.VarChar(80), clipStr(logEntry.transitionKey || '', 80))
+    .input('workerId', sql.VarChar(50), clipStr(logEntry.workerId || '', 50))
+    .input('assignedWorkerId', sql.VarChar(50), clipStr(logEntry.assignedWorkerId || '', 50))
+    .input('workerName', sql.VarChar(200), clipStr(logEntry.workerName || '', 200))
+    .input('nextRolesJson', sql.VarChar(300), clipStr(JSON.stringify(logEntry.nextRoles || []), 300))
+    .input('recipientsJson', sql.VarChar(2000), clipStr(JSON.stringify(logEntry.recipients || []), 2000))
+    .input('ccRecipientsJson', sql.VarChar(2000), clipStr(JSON.stringify(logEntry.ccRecipients || []), 2000))
+    .input('subject', sql.VarChar(500), clipStr(logEntry.subject || '', 500))
+    .input('status', sql.VarChar(40), clipStr(logEntry.status || '', 40))
+    .input('messageId', sql.VarChar(200), clipStr(logEntry.messageId || '', 200))
+    .input('error', sql.VarChar(1000), clipStr(logEntry.error || '', 1000))
+    .query(`
+      IF NOT EXISTS (SELECT 1 FROM dbo.EmailNotificationLogs WHERE id = @id)
+      INSERT INTO dbo.EmailNotificationLogs (
+        id, timestamp, transitionKey, workerId, assignedWorkerId, workerName,
+        nextRolesJson, recipientsJson, ccRecipientsJson, subject, status, messageId, error
+      ) VALUES (
+        @id, @timestamp, @transitionKey, @workerId, @assignedWorkerId, @workerName,
+        @nextRolesJson, @recipientsJson, @ccRecipientsJson, @subject, @status, @messageId, @error
+      );
+    `);
+};
+
+export const dbLogEmailNotification = async (logEntry) => {
+  await connectToFabricFast(1500);
+  if (!pool || !pool.connected) return false;
+  try {
+    await ensureFabricSchema(pool);
+    await upsertEmailLogWithPool(pool, logEntry);
+    return true;
+  } catch (err) {
+    console.warn('[Microsoft Fabric] Email log sync error:', err.message);
+    return false;
+  }
+};
+
+export const dbSyncEmailLogsBatch = async (logs = []) => {
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { count: 0, inserted: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const existingRes = await pool.request().query('SELECT id FROM dbo.EmailNotificationLogs;');
+  const existingIds = new Set((existingRes?.recordset || []).map(r => String(r.id)));
+  let inserted = 0;
+  for (const item of logs) {
+    if (!item?.id || existingIds.has(String(item.id))) continue;
+    await upsertEmailLogWithPool(pool, item);
+    existingIds.add(String(item.id));
+    inserted += 1;
+  }
+  return { count: logs.length, inserted, synced: true };
+};
+
+export const dbSyncAuditLogsBatch = async (logs = []) => {
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { count: 0, inserted: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const existingRes = await pool.request().query('SELECT logId FROM dbo.AuditTrailLogs;');
+  const existingIds = new Set((existingRes?.recordset || []).map(r => String(r.logId)));
+  let inserted = 0;
+  for (const entry of logs) {
+    const logId = entry?.logId || entry?.id;
+    if (!logId || existingIds.has(String(logId))) continue;
+    await pool.request()
+      .input('logId', sql.VarChar(50), clipStr(logId, 50))
+      .input('role', sql.VarChar(50), clipStr(entry.role || 'SYSTEM', 50))
+      .input('action', sql.VarChar(100), clipStr(entry.action || 'UNKNOWN', 100))
+      .input('workerId', sql.VarChar(50), clipStr(entry.workerId || '', 50))
+      .input('workerName', sql.VarChar(200), clipStr(entry.workerName || '', 200))
+      .input('details', sql.VarChar(2000), clipStr(entry.details || '', 2000))
+      .input('userId', sql.VarChar(50), clipStr(entry.userId || '', 50))
+      .input('userEmail', sql.VarChar(200), clipStr(entry.userEmail || '', 200))
+      .input('ipAddress', sql.VarChar(60), clipStr(entry.ipAddress || '', 60))
+      .input('timestamp', sql.VarChar(50), clipStr(entry.timestamp || new Date().toISOString(), 50))
+      .query(`
+        IF NOT EXISTS (SELECT 1 FROM dbo.AuditTrailLogs WHERE logId = @logId)
+        INSERT INTO dbo.AuditTrailLogs (logId, role, action, workerId, workerName, details, userId, userEmail, ipAddress, timestamp)
+        VALUES (@logId, @role, @action, @workerId, @workerName, @details, @userId, @userEmail, @ipAddress, @timestamp);
+      `);
+    existingIds.add(String(logId));
+    inserted += 1;
+  }
+  return { count: logs.length, inserted, synced: true };
+};
+
+export const getActiveFabricPool = async () => {
+  await connectToFabricFast(5000);
+  if (pool && pool.connected) {
+    await ensureFabricSchema(pool, true);
+  }
+  return pool;
+};
+
+export const dbHydrateStoresFromFabricIfMissing = async ({ usersStorePath, dailyReportConfigPath } = {}) => {
+  await connectToFabricFast(4000);
+  if (!pool || !pool.connected) return { hydrated: false };
+  await ensureFabricSchema(pool, true);
+  const res = { hydrated: true, usersRestored: false, dailyConfigRestored: false };
+  const restoreConfigFile = async (configKey, targetPath, mode = 0o600) => {
+    if (!targetPath || fs.existsSync(targetPath)) return false;
+    const q = await pool.request()
+      .input('configKey', sql.VarChar(100), configKey)
+      .query('SELECT configJson FROM dbo.AppConfigStore WHERE configKey = @configKey;');
+    const raw = q?.recordset?.[0]?.configJson;
+    if (!raw) return false;
+    const dir = path.dirname(targetPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(targetPath, JSON.stringify(JSON.parse(raw), null, 2), { encoding: 'utf8', mode });
+    return true;
+  };
+  if (usersStorePath) {
+    res.usersRestored = await restoreConfigFile('USERS_STORE_RAW', usersStorePath, 0o600).catch(() => false);
+    if (!res.usersRestored && !fs.existsSync(usersStorePath)) {
+      const uRes = await pool.request().query('SELECT * FROM dbo.SystemUsers;');
+      const rows = uRes?.recordset || [];
+      if (rows.length > 0) {
+        const customUsers = rows.map(r => ({
+          id: r.id,
+          name: r.name,
+          email: r.email,
+          aliases: (() => { try { return JSON.parse(r.aliasesJson || '[]'); } catch { return []; } })(),
+          passwordHash: r.passwordHash || null,
+          role: r.role,
+          designation: r.designation || '',
+          department: r.department || '',
+          locationCode: r.locationCode || 'ALL',
+          permissions: (() => { try { return r.permissionsJson ? JSON.parse(r.permissionsJson) : null; } catch { return null; } })(),
+          receiveEmails: r.receiveEmails !== false && r.receiveEmails !== 0,
+          signature: r.signature || null,
+          status: r.status || 'ACTIVE',
+          createdAt: r.createdAt || new Date().toISOString()
+        }));
+        const dir = path.dirname(usersStorePath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(usersStorePath, JSON.stringify({ customUsers }, null, 2), { encoding: 'utf8', mode: 0o600 });
+        res.usersRestored = true;
+      }
+    }
+  }
+  if (dailyReportConfigPath) {
+    res.dailyConfigRestored = await restoreConfigFile('DAILY_REPORT_CONFIG', dailyReportConfigPath, 0o600).catch(() => false);
+  }
+  return res;
+};
+
+export const dbSyncMasterSnapshotToFabric = async ({ force = false } = {}) => {
+  await connectToFabricFast(5000);
+  if (!pool || !pool.connected) {
+    return { synced: false, reason: 'Fabric offline' };
+  }
+  await ensureFabricSchema(pool, true);
+
+  const countTable = async (tbl) => {
+    const r = await pool.request().query(`SELECT COUNT(*) AS cnt FROM dbo.${tbl};`);
+    return Number(r?.recordset?.[0]?.cnt || 0);
+  };
+
+  const contractors = Array.isArray(fallbackContractorsCache) && fallbackContractorsCache.length > 0
+    ? fallbackContractorsCache
+    : loadJsonStore(CONTRACTORS_STORE_PATH, []);
+  const locations = Array.isArray(fallbackLocationsCache) && fallbackLocationsCache.length > 0
+    ? fallbackLocationsCache
+    : loadJsonStore(LOCATIONS_STORE_PATH, DEFAULT_LOCATIONS);
+  const dropdowns = fallbackDropdownMastersCache && typeof fallbackDropdownMastersCache === 'object'
+    ? fallbackDropdownMastersCache
+    : loadJsonStore(DROPDOWN_MASTERS_STORE_PATH, null);
+  const auditLogs = Array.isArray(fallbackAuditLogs) && fallbackAuditLogs.length > 0
+    ? fallbackAuditLogs
+    : loadJsonStore(AUDIT_STORE_PATH, []);
+
+  const summary = {
+    synced: true,
+    contractors: 0,
+    locations: 0,
+    dropdownMastersSaved: false,
+    campFacilities: 0,
+    campRooms: 0,
+    auditInserted: 0
+  };
+
+  if (contractors.length > 0 && (force || (await countTable('ContractorsMaster')) < contractors.length)) {
+    const r = await dbSyncAllContractors(contractors);
+    summary.contractors = r.count;
+  }
+
+  if (locations.length > 0 && (force || (await countTable('LocationsMaster')) < locations.length)) {
+    const r = await dbSyncAllLocations(locations);
+    summary.locations = r.count;
+  }
+
+  if (dropdowns && typeof dropdowns === 'object') {
+    const dmCount = await countTable('DropdownMastersConfig');
+    const crCount = await countTable('CampRoomsMaster');
+    const expectedRooms = Object.values(dropdowns.campHierarchy || {}).reduce((acc, c) => {
+      const blocks = c?.blocks && typeof c.blocks === 'object' ? Object.values(c.blocks) : [];
+      return acc + blocks.reduce((bAcc, list) => bAcc + (Array.isArray(list) ? list.length : 0), 0);
+    }, 0);
+    if (force || dmCount === 0 || (expectedRooms > 0 && crCount !== expectedRooms)) {
+      await dbSaveDropdownMasters(dropdowns);
+      summary.dropdownMastersSaved = true;
+      summary.campFacilities = await countTable('CampFacilities');
+      summary.campRooms = await countTable('CampRoomsMaster');
+    }
+  }
+
+  if (auditLogs.length > 0) {
+    const r = await dbSyncAuditLogsBatch(auditLogs);
+    summary.auditInserted = r.inserted || 0;
+  }
+
+  return summary;
 };

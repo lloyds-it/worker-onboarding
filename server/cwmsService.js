@@ -5,23 +5,6 @@
 
 const CWMS_BASE_URL = (process.env.CWMS_BASE_URL || 'https://cwms.lloyds.in/AtTrackPlusAPI').replace(/\/$/, '');
 
-const DEFAULT_SITE_CREDENTIALS = process.env.NODE_ENV === 'production'
-  ? {}
-  : {
-      '5500': {
-        userid: process.env.CWMS_USER_5500 || 'Hedri-admin',
-        password: process.env.CWMS_PASS_5500 || 'Hedriadmin#'
-      },
-      '2207': {
-        userid: process.env.CWMS_USER_2207 || 'admin-aldandi',
-        password: process.env.CWMS_PASS_2207 || 'Aldadmin#'
-      },
-      '2050': {
-        userid: process.env.CWMS_USER_2050 || 'mp-admin',
-        password: process.env.CWMS_PASS_2050 || 'mp-admin'
-      }
-    };
-
 const tokenCache = new Map();
 const TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
 
@@ -32,7 +15,7 @@ export const getSiteCredentials = (siteCode) => {
   if (envUser && envPass) {
     return { userid: envUser, password: envPass };
   }
-  return DEFAULT_SITE_CREDENTIALS[cleanSite] || null;
+  return null;
 };
 
 export const authenticateCwmsSite = async (siteCode, forceRefresh = false) => {
@@ -133,21 +116,21 @@ export const buildCwmsEmployeePayload = (worker, authSession) => {
     function_code: String(hr.functionCode || '').trim(),
     leave_group: String(hr.leaveGroup || '').trim(),
     map: '0',
-    l1_manager: '71002255',
-    l2_manager: '71002961',
+    l1_manager: process.env.CWMS_L1_MANAGER || '71002255',
+    l2_manager: process.env.CWMS_L2_MANAGER || '71002961',
     l3_manager: null,
-    present_address1: 'NA',
+    present_address1: String(hr.address || '').trim().slice(0, 120) || 'NA',
     present_address2: 'NA',
-    present_city: 'NA',
+    present_city: String(hr.workingLocation || '').trim().slice(0, 50) || 'NA',
     present_district: 'NA',
     present_state: 'NA',
     present_pin_code: 'NA',
-    permanent_address1: 'NA',
+    permanent_address1: String(hr.address || '').trim().slice(0, 120) || 'NA',
     permanent_address2: 'NA',
-    permanent_city: 'NA',
+    permanent_city: String(hr.workingLocation || '').trim().slice(0, 50) || 'NA',
     permanent_district: 'NA',
     permanent_state: 'NA',
-    permanent_pin_code: '123456',
+    permanent_pin_code: String(process.env.CWMS_DEFAULT_PIN || '442704'),
     mobile_no: mobile,
     alternate_mobile_no: mobile,
     email_id: String(hr.emailId || '').trim() || null,

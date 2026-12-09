@@ -38,7 +38,7 @@ import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms } = useWorkers();
+  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms, ensureWorkerPhotos } = useWorkers();
   const [pushingCwmsId, setPushingCwmsId] = useState(null);
   const [lastCwmsPushResult, setLastCwmsPushResult] = useState(null);
   const getDefaultTab = (role) => (
@@ -336,6 +336,28 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const paginatedWorkers = pageSize === 'ALL'
     ? sortedWorkers
     : sortedWorkers.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const pageWorkerIdsKey = paginatedWorkers.map(w => w.id).join(',');
+  useEffect(() => {
+    if (ensureWorkerPhotos && paginatedWorkers.length > 0) {
+      void ensureWorkerPhotos(paginatedWorkers.map(w => w.id));
+    }
+  }, [pageWorkerIdsKey, ensureWorkerPhotos]);
+
+  useEffect(() => {
+    if (ensureWorkerPhotos && drawerWorker?.id) {
+      void ensureWorkerPhotos([drawerWorker.id]);
+    }
+  }, [drawerWorker?.id, ensureWorkerPhotos]);
+
+  useEffect(() => {
+    if (ensureWorkerPhotos && lightboxWorker?.id) {
+      void ensureWorkerPhotos([lightboxWorker.id]);
+    }
+  }, [lightboxWorker?.id, ensureWorkerPhotos]);
+
+  const liveDrawerWorker = drawerWorker ? (workers.find(w => w.id === drawerWorker.id) || drawerWorker) : null;
+  const liveLightboxWorker = lightboxWorker ? (workers.find(w => w.id === lightboxWorker.id) || lightboxWorker) : null;
 
   useEffect(() => {
     setCurrentPage(1);
@@ -1571,14 +1593,14 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
       )}
 
       <WorkerPhotoLightbox
-        isOpen={Boolean(lightboxWorker)}
+        isOpen={Boolean(liveLightboxWorker)}
         onClose={() => setLightboxWorker(null)}
-        photo={lightboxWorker?.hr?.photo || lightboxWorker?.photo}
-        worker={lightboxWorker}
+        photo={liveLightboxWorker?.hr?.photo || liveLightboxWorker?.photo}
+        worker={liveLightboxWorker}
       />
 
       {/* Slide-Over Candidate Preview Drawer */}
-      {drawerWorker && (
+      {liveDrawerWorker && (
         <div className="candidate-drawer-overlay" onClick={() => setDrawerWorker(null)}>
           <div className="candidate-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
@@ -1587,7 +1609,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                   Quick Candidate Overview
                 </div>
                 <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  {drawerWorker.hr?.fullName || 'Untitled Candidate'}
+                  {liveDrawerWorker.hr?.fullName || 'Untitled Candidate'}
                 </h3>
               </div>
               <button
@@ -1614,22 +1636,22 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                   backgroundColor: 'var(--bg-surface-subtle)',
                   flexShrink: 0
                 }}>
-                  {drawerWorker.hr?.photo ? (
-                    <img src={drawerWorker.hr.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  {liveDrawerWorker.hr?.photo ? (
+                    <img src={liveDrawerWorker.hr.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   ) : (
                     <span style={{ fontWeight: 800, fontSize: '1.2rem', color: 'var(--brand-primary)' }}>
-                      {drawerWorker.hr?.fullName?.charAt(0) || 'W'}
+                      {liveDrawerWorker.hr?.fullName?.charAt(0) || 'W'}
                     </span>
                   )}
                 </div>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 800, fontSize: '0.9rem' }}>
-                    {drawerWorker.assignedWorkerId || drawerWorker.id}
+                    {liveDrawerWorker.assignedWorkerId || liveDrawerWorker.id}
                   </div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-                    {drawerWorker.hr?.contractorName || '—'} • {drawerWorker.hr?.trade || 'No Trade'}
+                    {liveDrawerWorker.hr?.contractorName || '—'} • {liveDrawerWorker.hr?.trade || 'No Trade'}
                   </div>
-                  {getStageBadge(drawerWorker.stage)}
+                  {getStageBadge(liveDrawerWorker.stage)}
                 </div>
               </div>
 
@@ -1643,24 +1665,24 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 border: '1px solid var(--border-light)',
                 fontSize: '0.78rem'
               }}>
-                <div><span style={{ color: 'var(--text-muted)' }}>Token:</span> <strong>{drawerWorker.hr?.tokenNumber || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Mobile:</span> <strong>{drawerWorker.hr?.mobileNumber || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Site:</span> <strong>{drawerWorker.hr?.cwmsSite || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Dept / Div:</span> <strong>{drawerWorker.hr?.deptCode || '—'} / {drawerWorker.hr?.divisionCode || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Medical:</span> <strong>{drawerWorker.medical?.fitnessStatus || 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>EHS Safety:</span> <strong>{drawerWorker.safety?.briefingDone ? 'Briefed' : 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>IT Biometric:</span> <strong>{drawerWorker.it?.faceBiometricRegistered ? 'Enrolled' : 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Push:</span> <strong>{drawerWorker.it?.cwmsSyncStatus || (drawerWorker.it?.cwmsRegistered ? 'SYNCED' : 'PENDING')}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Camp Bed:</span> <strong>{drawerWorker.camp?.campName ? `${drawerWorker.camp.campName} (${drawerWorker.camp.bedNumber})` : 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Started:</span> <strong>{formatTimestamp(drawerWorker.createdAt)}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Token:</span> <strong>{liveDrawerWorker.hr?.tokenNumber || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Mobile:</span> <strong>{liveDrawerWorker.hr?.mobileNumber || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Site:</span> <strong>{liveDrawerWorker.hr?.cwmsSite || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Dept / Div:</span> <strong>{liveDrawerWorker.hr?.deptCode || '—'} / {liveDrawerWorker.hr?.divisionCode || '—'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Medical:</span> <strong>{liveDrawerWorker.medical?.fitnessStatus || 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>EHS Safety:</span> <strong>{liveDrawerWorker.safety?.briefingDone ? 'Briefed' : 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>IT Biometric:</span> <strong>{liveDrawerWorker.it?.faceBiometricRegistered ? 'Enrolled' : 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Push:</span> <strong>{liveDrawerWorker.it?.cwmsSyncStatus || (liveDrawerWorker.it?.cwmsRegistered ? 'SYNCED' : 'PENDING')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Camp Bed:</span> <strong>{liveDrawerWorker.camp?.campName ? `${liveDrawerWorker.camp.campName} (${liveDrawerWorker.camp.bedNumber})` : 'Pending'}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Started:</span> <strong>{formatTimestamp(liveDrawerWorker.createdAt)}</strong></div>
               </div>
 
-              {(currentRole === ROLES.IT || drawerWorker.it?.cwmsLastMessage) && (
+              {(currentRole === ROLES.IT || liveDrawerWorker.it?.cwmsLastMessage) && (
                 <div style={{
                   padding: '0.75rem 0.85rem',
                   borderRadius: 'var(--radius-sm)',
-                  border: `1px solid ${drawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-border)' : drawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-border)' : 'var(--border-medium)'}`,
-                  backgroundColor: drawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-bg)' : drawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-bg)' : 'var(--bg-surface-subtle)',
+                  border: `1px solid ${liveDrawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-border)' : liveDrawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-border)' : 'var(--border-medium)'}`,
+                  backgroundColor: liveDrawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-bg)' : liveDrawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-bg)' : 'var(--bg-surface-subtle)',
                   fontSize: '0.76rem'
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', fontWeight: 800 }}>
@@ -1670,16 +1692,16 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                         type="button"
                         className="btn btn-primary"
                         style={{ padding: '0.28rem 0.7rem', fontSize: '0.74rem' }}
-                        disabled={pushingCwmsId === drawerWorker.id}
-                        onClick={() => handleRowCwmsPush(drawerWorker)}
+                        disabled={pushingCwmsId === liveDrawerWorker.id}
+                        onClick={() => handleRowCwmsPush(liveDrawerWorker)}
                       >
                         <UploadCloud size={12} />
-                        <span>{pushingCwmsId === drawerWorker.id ? 'Pushing...' : 'Push CWMS API'}</span>
+                        <span>{pushingCwmsId === liveDrawerWorker.id ? 'Pushing...' : 'Push CWMS API'}</span>
                       </button>
                     )}
                   </div>
                   <div style={{ fontWeight: 600 }}>
-                    {drawerWorker.it?.cwmsLastMessage || 'No API response recorded yet. Click Push CWMS API to send and inspect the live result.'}
+                    {liveDrawerWorker.it?.cwmsLastMessage || 'No API response recorded yet. Click Push CWMS API to send and inspect the live result.'}
                   </div>
                 </div>
               )}
@@ -1690,7 +1712,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => {
-                  const target = drawerWorker;
+                  const target = liveDrawerWorker;
                   setDrawerWorker(null);
                   setQrModalWorker(target);
                 }}
@@ -1703,7 +1725,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => {
-                    const target = drawerWorker;
+                    const target = liveDrawerWorker;
                     setDrawerWorker(null);
                     onGenerateIdCard(target);
                   }}
@@ -1716,7 +1738,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 type="button"
                 className="btn btn-primary"
                 onClick={() => {
-                  const target = drawerWorker;
+                  const target = liveDrawerWorker;
                   setDrawerWorker(null);
                   onOpenProcessModal(target);
                 }}

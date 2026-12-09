@@ -16,6 +16,7 @@ import logoMetals from '../../assets/logo_metals.png';
 import logoInfra from '../../assets/logo_infra.png';
 import { TRADES, SAFETY_TOPICS, PPE_ITEMS } from '../../types/constants';
 import { useAuth } from '../../context/AuthContext';
+import { useWorkers } from '../../context/WorkerContext';
 import { getWorkerMissingDetails, getMedicalFitnessMeta } from '../../services/validationService';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
@@ -113,8 +114,16 @@ const getLocalizedCopy = (langCode) => {
   };
 };
 
-export const PrintableInductionDoc = ({ worker, onBack, onGenerateIdCard }) => {
+export const PrintableInductionDoc = ({ worker: propWorker, onBack, onGenerateIdCard }) => {
   const { users = [] } = useAuth();
+  const { workers = [], ensureWorkerPhotos } = useWorkers();
+  const worker = (propWorker?.id && workers.find(w => w.id === propWorker.id)) || propWorker;
+
+  useEffect(() => {
+    if (ensureWorkerPhotos && worker?.id) {
+      void ensureWorkerPhotos([worker.id]);
+    }
+  }, [worker?.id, ensureWorkerPhotos]);
 
   const hr = worker?.hr || {};
   const medical = worker?.medical || {};

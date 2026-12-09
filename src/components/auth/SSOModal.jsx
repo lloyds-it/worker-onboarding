@@ -83,7 +83,7 @@ export const SSOModal = ({ isOpen, onClose, initialProvider = 'GOOGLE', autoFill
     setErrorMsg('');
 
     // Strict domain guard for @lloyds.in Google Workspace
-    if (!account.email.toLowerCase().endsWith('@lloyds.in')) {
+    if (!(account?.email || '').toLowerCase().endsWith('@lloyds.in')) {
       setErrorMsg('Access Restricted: Only verified @lloyds.in Google Workspace accounts are permitted for Single Sign-On.');
       return;
     }
@@ -144,7 +144,7 @@ export const SSOModal = ({ isOpen, onClose, initialProvider = 'GOOGLE', autoFill
       return;
     }
 
-    const matchedAccount = directoryAccounts.find(a => a.email.toLowerCase() === cleanInput);
+    const matchedAccount = directoryAccounts.find(a => (a?.email || '').toLowerCase() === cleanInput);
 
     const accountToUse = matchedAccount || {
       name: cleanInput.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),

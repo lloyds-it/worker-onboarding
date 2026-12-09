@@ -1,53 +1,124 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Home, CheckCircle2, Building, ShieldCheck, KeyRound } from 'lucide-react';
-import { CAMPS, BLOCKS, DEFAULT_DROPDOWN_MASTERS } from '../../types/constants';
+import { CAMPS, BLOCKS, CAMP_HIERARCHY, DEFAULT_DROPDOWN_MASTERS } from '../../types/constants';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
+import { hasWorkerPhoto } from '../../services/validationService';
+
+const parseRoomBedCapacity = (roomMeta) => {
+  const numericCap = Number(roomMeta?.capacity || 0);
+  if (numericCap > 0) return numericCap;
+  const qty = String(roomMeta?.bedQty || '').trim().toUpperCase();
+  if (!qty) return 0;
+  if (qty.includes('WARDEN')) return 1;
+  const m = /^(\d+)\s*\*\s*(\d+)$/.exec(qty);
+  return m ? parseInt(m[1], 10) * parseInt(m[2], 10) : 0;
+};
 
 export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser } = useAuth();
-  const { dropdownMasters = {}, updateWorkerPhoto } = useWorkers();
+  const { workers = [], dropdownMasters = {}, updateWorkerPhoto } = useWorkers();
   const workerPhoto = String(worker?.hr?.photo || worker?.photo || '').trim();
+  const candidateHasPhoto = hasWorkerPhoto(worker);
+
+  const campHierarchy = useMemo(() => {
+    const raw = dropdownMasters?.campHierarchy;
+    return raw && typeof raw === 'object' && Object.keys(raw).length > 0 ? raw : CAMP_HIERARCHY;
+  }, [dropdownMasters]);
 
   const campOptions = useMemo(() => {
     const base = dropdownMasters?.camps?.length ? dropdownMasters.camps : CAMPS;
     return initialData?.campName && !base.includes(initialData.campName) ? [...base, initialData.campName] : base;
   }, [dropdownMasters, initialData]);
 
-  const blockOptions = useMemo(() => {
-    const base = dropdownMasters?.blocks?.length ? dropdownMasters.blocks : BLOCKS;
-    return initialData?.blockNumber && !base.includes(initialData.blockNumber) ? [...base, initialData.blockNumber] : base;
-  }, [dropdownMasters, initialData]);
-
-  const bedOptions = useMemo(() => {
-    const base = dropdownMasters?.beds?.length ? dropdownMasters.beds : DEFAULT_DROPDOWN_MASTERS.beds;
-    return initialData?.bedNumber && !base.some(b => b.value === initialData.bedNumber)
-      ? [...base, { value: initialData.bedNumber, label: initialData.bedNumber }]
-      : base;
-  }, [dropdownMasters, initialData]);
-
   const loggedInCampOfficer = currentUser?.name
     ? `${currentUser.name}${currentUser.designation ? ` (${currentUser.designation})` : ''}`
     : '';
 
-  const buildInitialCamp = (data, officer) => ({
-    campName: data?.campName || campOptions[0] || CAMPS[0],
-    blockNumber: data?.blockNumber || blockOptions[0] || BLOCKS[0],
-    roomNumber: data?.roomNumber || '',
-    bedNumber: data?.bedNumber || bedOptions[0]?.value || 'Bed 1',
-    contractorSupervisor: data?.contractorSupervisor || '',
-    supervisorMobile: data?.supervisorMobile || '',
-    allocatedBy: (data?.allocatedBy || officer || '').toUpperCase(),
-    allocationDate: data?.allocationDate || new Date().toISOString().slice(0, 10)
-  });
+  const buildInitialCamp = (data, officer) => {
+    const defaultCamp = data?.campName || campOptions[0] || CAMPS[0];
+    const campBlocksObj = campHierarchy?.[defaultCamp]?.blocks || {};
+    const campBlockKeys = Object.keys(campBlocksObj);
+    const defaultBlock = data?.blockNumber || campBlockKeys[0] || dropdownMasters?.blocks?.[0] || BLOCKS[0];
+    const roomsInBlock = campBlocksObj?.[defaultBlock] || [];
+    const defaultRoom = data?.roomNumber || (roomsInBlock.find(r => parseRoomBedCapacity(r) > 0)?.room || roomsInBlock[0]?.room || '');
+    return {
+      campName: defaultCamp,
+      blockNumber: defaultBlock,
+      roomNumber: defaultRoom,
+      bedNumber: data?.bedNumber || 'Bed 1',
+      contractorSupervisor: data?.contractorSupervisor || '',
+      supervisorMobile: data?.supervisorMobile || '',
+      allocatedBy: (data?.allocatedBy || officer || '').toUpperCase(),
+      allocationDate: data?.allocationDate || new Date().toISOString().slice(0, 10)
+    };
+  };
 
   const [formData, setFormData] = useState(() => buildInitialCamp(initialData, loggedInCampOfficer));
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
+
+  const blockOptions = useMemo(() => {
+    const campBlocks = Object.keys(campHierarchy?.[formData.campName]?.blocks || {});
+    const base = campBlocks.length > 0
+      ? campBlocks
+      : (dropdownMasters?.blocks?.length ? dropdownMasters.blocks : BLOCKS);
+    return initialData?.blockNumber && !base.includes(initialData.blockNumber) && formData.campName === initialData.campName
+      ? [...base, initialData.blockNumber]
+      : base;
+  }, [campHierarchy, dropdownMasters, formData.campName, initialData]);
+
+  const roomRecords = useMemo(() => {
+    return campHierarchy?.[formData.campName]?.blocks?.[formData.blockNumber] || [];
+  }, [campHierarchy, formData.campName, formData.blockNumber]);
+
+  const selectedRoomMeta = useMemo(() => {
+    return roomRecords.find(r => String(r.room) === String(formData.roomNumber)) || null;
+  }, [roomRecords, formData.roomNumber]);
+
+  const occupiedBedMap = useMemo(() => {
+    const map = new Map();
+    if (!formData.campName || !formData.blockNumber || !formData.roomNumber) return map;
+    workers.forEach(w => {
+      if (!w || w.id === worker?.id || !w.camp?.campName) return;
+      if (
+        w.camp.campName === formData.campName &&
+        w.camp.blockNumber === formData.blockNumber &&
+        String(w.camp.roomNumber) === String(formData.roomNumber) &&
+        w.camp.bedNumber
+      ) {
+        map.set(String(w.camp.bedNumber), w.hr?.fullName || w.assignedWorkerId || w.id);
+      }
+    });
+    return map;
+  }, [workers, worker?.id, formData.campName, formData.blockNumber, formData.roomNumber]);
+
+  const bedOptions = useMemo(() => {
+    const roomCap = parseRoomBedCapacity(selectedRoomMeta);
+    let base = [];
+    if (roomCap > 0) {
+      base = Array.from({ length: roomCap }, (_, idx) => {
+        const val = `Bed ${idx + 1}`;
+        const occ = occupiedBedMap.get(val);
+        return { value: val, label: occ ? `${val} (Occupied: ${occ})` : val };
+      });
+    } else {
+      const rawBeds = dropdownMasters?.beds?.length ? dropdownMasters.beds : DEFAULT_DROPDOWN_MASTERS.beds;
+      base = rawBeds.map(b => {
+        const val = typeof b === 'string' ? b : b.value;
+        const lbl = typeof b === 'string' ? b : b.label;
+        const occ = occupiedBedMap.get(val);
+        return { value: val, label: occ ? `${lbl} (Occupied: ${occ})` : lbl };
+      });
+    }
+    return formData.bedNumber && !base.some(b => b.value === formData.bedNumber)
+      ? [...base, { value: formData.bedNumber, label: formData.bedNumber }]
+      : base;
+  }, [selectedRoomMeta, occupiedBedMap, dropdownMasters, formData.bedNumber]);
 
   useEffect(() => {
     const serialized = JSON.stringify(initialData || null);
@@ -72,7 +143,40 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
     const normalizedVal = (typeof val === 'string' && ['roomNumber', 'contractorSupervisor', 'allocatedBy'].includes(field))
       ? val.toUpperCase()
       : val;
-    setFormData(prev => ({ ...prev, [field]: normalizedVal }));
+
+    if (field === 'campName') {
+      const blocksObj = campHierarchy?.[normalizedVal]?.blocks || {};
+      const nextBlockKeys = Object.keys(blocksObj);
+      const nextBlock = nextBlockKeys[0] || BLOCKS[0];
+      const nextRooms = blocksObj?.[nextBlock] || [];
+      const nextRoom = nextRooms.find(r => parseRoomBedCapacity(r) > 0)?.room || nextRooms[0]?.room || '';
+      setFormData(prev => ({
+        ...prev,
+        campName: normalizedVal,
+        blockNumber: nextBlock,
+        roomNumber: nextRoom,
+        bedNumber: 'Bed 1'
+      }));
+    } else if (field === 'blockNumber') {
+      const nextRooms = campHierarchy?.[formData.campName]?.blocks?.[normalizedVal] || [];
+      const nextRoom = nextRooms.find(r => parseRoomBedCapacity(r) > 0)?.room || nextRooms[0]?.room || '';
+      setFormData(prev => ({
+        ...prev,
+        blockNumber: normalizedVal,
+        roomNumber: nextRoom,
+        bedNumber: 'Bed 1'
+      }));
+    } else if (field === 'roomNumber') {
+      const roomMeta = roomRecords.find(r => String(r.room) === String(normalizedVal));
+      const nextCap = parseRoomBedCapacity(roomMeta);
+      setFormData(prev => {
+        const currentBedNum = parseInt(String(prev.bedNumber || '').replace(/\D+/g, ''), 10) || 1;
+        const nextBed = nextCap > 0 && currentBedNum > nextCap ? 'Bed 1' : (prev.bedNumber || 'Bed 1');
+        return { ...prev, roomNumber: normalizedVal, bedNumber: nextBed };
+      });
+    } else {
+      setFormData(prev => ({ ...prev, [field]: normalizedVal }));
+    }
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: null }));
     }
@@ -85,7 +189,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
     const errs = {};
     if (!formData.campName) errs.campName = 'Camp selection is required.';
     if (!formData.roomNumber?.trim()) errs.roomNumber = 'Room number is required.';
-    if (!workerPhoto) {
+    if (!candidateHasPhoto) {
       errs.photo = 'Worker portrait photograph is required before final induction completion & Gate Pass activation.';
     }
 
@@ -212,15 +316,40 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
         {/* Room */}
         <div className="form-group">
           <label htmlFor="camp-room">Room Number <span className="required">*</span></label>
-          <input
-            id="camp-room"
-            type="text"
-            className={`form-input ${errors.roomNumber ? 'error' : ''}`}
-            placeholder="e.g. A-102"
-            value={formData.roomNumber}
-            onChange={(e) => handleChange('roomNumber', e.target.value)}
-            disabled={isReadOnly}
-          />
+          {roomRecords.length > 0 ? (
+            <SearchableSelect
+              id="camp-room"
+              className={`form-select ${errors.roomNumber ? 'error' : ''}`}
+              value={formData.roomNumber}
+              onChange={(e) => handleChange('roomNumber', e.target.value)}
+              disabled={isReadOnly}
+              searchPlaceholder="Search room number..."
+            >
+              {!roomRecords.some(r => String(r.room) === String(formData.roomNumber)) && formData.roomNumber && (
+                <option value={formData.roomNumber}>{`Room ${formData.roomNumber}`}</option>
+              )}
+              {roomRecords.map(r => {
+                const cap = parseRoomBedCapacity(r);
+                const qtyTag = r.bedQty ? ` • ${r.bedQty}` : '';
+                const capTag = r.capacity > 0 ? `${r.capacity} beds` : (cap > 0 ? `${cap} beds` : '0 strength');
+                return (
+                  <option key={`${formData.campName}-${formData.blockNumber}-${r.room}`} value={r.room}>
+                    {`Room ${r.room} (${capTag}${qtyTag})`}
+                  </option>
+                );
+              })}
+            </SearchableSelect>
+          ) : (
+            <input
+              id="camp-room"
+              type="text"
+              className={`form-input ${errors.roomNumber ? 'error' : ''}`}
+              placeholder="e.g. 1"
+              value={formData.roomNumber}
+              onChange={(e) => handleChange('roomNumber', e.target.value)}
+              disabled={isReadOnly}
+            />
+          )}
           {errors.roomNumber && <span className="error-text">{errors.roomNumber}</span>}
         </div>
 
@@ -242,6 +371,26 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
           {errors.bedNumber && <span className="error-text">{errors.bedNumber}</span>}
         </div>
       </div>
+
+      {selectedRoomMeta && (
+        <div style={{
+          marginTop: '0.65rem',
+          padding: '0.55rem 0.85rem',
+          borderRadius: '8px',
+          backgroundColor: 'var(--bg-surface-subtle)',
+          border: '1px solid var(--border-light)',
+          fontSize: '0.78rem',
+          color: 'var(--text-secondary)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '0.75rem'
+        }}>
+          <span><strong>Camp:</strong> {formData.campName}</span>
+          <span><strong>Block:</strong> {formData.blockNumber}</span>
+          <span><strong>Room {selectedRoomMeta.room}:</strong> {selectedRoomMeta.capacity} Beds{selectedRoomMeta.bedQty ? ` (${selectedRoomMeta.bedQty})` : ''}</span>
+          <span><strong>Allocated Here:</strong> {occupiedBedMap.size}</span>
+        </div>
+      )}
 
       {/* Contractor Confirmation */}
       <h4 style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '1.75rem', marginBottom: '0.75rem' }}>

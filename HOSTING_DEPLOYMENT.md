@@ -1,5 +1,3 @@
-sign 
-
 # Worker Onboarding Hosting & Deployment Documentation
 
 This document provides a comprehensive runbook of how the **Lloyds Worker Onboarding & Camp Management Application** (Frontend, Backend, and Database) is configured, built, and hosted in production on the Linux server under the domain **`taskai.lloyds.in`**.
@@ -44,22 +42,23 @@ graph TD
 ## 3. Database Layer Setup
 
 - **Platform**: Microsoft Fabric SQL Database / Azure SQL Server.
-- **Database Name**: `Worker_onboarding-ef0fbf2a-a528-4ed3-ae76-4fcc1f9e531a`
-- **Authentication**: Azure Active Directory Service Principal (`@azure/identity`) or AD Password.
-- **DDL Scripts**: Found in [`database/fabric_schema.sql`](database/fabric_schema.sql).
+- **Database Name**: `Worker_onboarding-<workspace-guid>`
+- **Authentication**: Azure Active Directory Service Principal (`@azure/identity` / direct OAuth2 IPv4) or AD Password.
+- **DDL Scripts**: Found in [`database/fabric_schema.sql`](database/fabric_schema.sql) (auto-applied on boot by [`server/fabricDb.js`](server/fabricDb.js)).
 - **Connection Configuration**: Configured in `.env`:
 
 ```env
 PORT=5000
-FABRIC_SERVER=2xv4ddeoefeuhhgixzuzuy3udm-s2pfycav32ku5anvzm7d4vfmqi.database.fabric.microsoft.com
-FABRIC_DATABASE=Worker_onboarding-ef0fbf2a-a528-4ed3-ae76-4fcc1f9e531a
+FABRIC_SERVER=your-fabric-server.database.fabric.microsoft.com
+FABRIC_DATABASE=Worker_onboarding-your-guid-here
 FABRIC_PORT=1433
 FABRIC_AUTH_TYPE=azure-active-directory-service-principal-secret
 
-AZURE_TENANT_ID=8cc1ebd5-218e-4349-9cc8-be699a63741b
-AZURE_CLIENT_ID=ab0981e7-bc93-4d13-81b2-4f7d08871064
-AZURE_CLIENT_SECRET=your-secret-here
+AZURE_TENANT_ID=your-tenant-id-here
+AZURE_CLIENT_ID=your-client-id-here
+AZURE_CLIENT_SECRET=your-client-secret-here
 FABRIC_WORKSPACE="Software Databases"
+JWT_SECRET=replace-with-random-64-char-hex-secret
 ```
 
 ---
@@ -240,9 +239,11 @@ sudo systemctl start worker-onboarding
 sudo nginx -t
 sudo systemctl reload nginx
 
-# 7. Set permissions for www-data
+# 7. Set least-privilege permissions for www-data
 sudo chown -R www-data:www-data /var/www/worker-onboarding
-sudo chmod -R 755 /var/www/worker-onboarding
+sudo find /var/www/worker-onboarding -type d -exec chmod 755 {} +
+sudo chmod 770 /var/www/worker-onboarding/server/data
+sudo chmod 600 /var/www/worker-onboarding/.env /var/www/worker-onboarding/server/data/.jwt_secret
 ```
 
 ---

@@ -22,7 +22,8 @@ import {
   CreditCard,
   Briefcase,
   ClipboardCheck,
-  X
+  X,
+  Mail
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -252,6 +253,17 @@ export const Sidebar = ({
             >
               <BarChart3 size={18} />
               <span>Executive Reports & Excel</span>
+            </button>
+
+            <button
+              id="nav-email-reports"
+              className={`nav-item ${activeView === 'email_reports' ? 'active' : ''}`}
+              onClick={() => setActiveView('email_reports')}
+              data-tooltip="Daily Email Reports"
+              title={isCollapsed ? "Daily Email Reports" : undefined}
+            >
+              <Mail size={18} />
+              <span>Daily Email Reports</span>
             </button>
 
             <button

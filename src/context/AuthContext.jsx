@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { ROLES, ROLE_LABELS } from '../types/constants';
-import { logAuditEvent } from '../services/auditService';
-import { clearStoredWorkers } from '../services/storageService';
+import { logAuditEvent, clearAuditLogs } from '../services/auditService';
+import { clearAllSensitiveClientStorage } from '../services/storageService';
 import { 
   apiLogin, 
   apiSSOLogin, 
@@ -311,14 +311,33 @@ export const AuthProvider = ({ children }) => {
       if (saved) {
         const parsed = JSON.parse(saved);
         let baseUser = null;
-        if (parsed.email === 'admin@lloyds.in' || parsed.email === 'hmk@lloydsprojects.in' || parsed.role === ROLES.ADMIN) {
+        if (parsed.email === 'admin@lloyds.in' || parsed.email === 'hmk@lloyds.in' || parsed.role === ROLES.ADMIN) {
           baseUser = HARDCODED_ADMIN;
         } else {
-          baseUser = users?.find(u => u.email === parsed.email) || INITIAL_SYSTEM_USERS.find(u => u.email === parsed.email);
+          const targetEmail = (parsed.email || '').toLowerCase();
+          baseUser =
+            users?.find(u => (u.email || '').toLowerCase() === targetEmail) ||
+            INITIAL_SYSTEM_USERS.find(u => (u.email || '').toLowerCase() === targetEmail) ||
+            parsed.user ||
+            (parsed.email && parsed.role
+              ? {
+                  id: parsed.user?.id || parsed.email,
+                  name: parsed.user?.name || parsed.email.split('@')[0],
+                  email: parsed.email,
+                  role: parsed.role,
+                  designation: ROLE_LABELS[parsed.role] || parsed.role,
+                  department: parsed.role,
+                  locationCode: 'ALL',
+                  permissions: null,
+                  status: 'ACTIVE'
+                }
+              : null);
         }
         if (baseUser) {
           return {
             ...baseUser,
+            ...(parsed.user || {}),
+            role: parsed.user?.role || baseUser.role || parsed.role || ROLES.HR,
             authMethod: parsed.authMethod || 'PASSWORD',
             ssoProvider: parsed.ssoProvider || null,
             ssoTenant: parsed.ssoTenant || null
@@ -352,6 +371,17 @@ export const AuthProvider = ({ children }) => {
         if (res && res.success && res.user) {
           setCurrentUser(prev => ({ ...prev, ...res.user }));
           if (res.user.role) setCurrentRole(res.user.role);
+          upsertUserInDirectory(res.user);
+          try {
+            const parsed = JSON.parse(raw);
+            persistAuthSession({
+              user: res.user,
+              token: parsed?.token,
+              authMethod: parsed?.authMethod,
+              ssoProvider: parsed?.ssoProvider,
+              ssoTenant: parsed?.ssoTenant
+            });
+          } catch { }
         } else if (res && res.error && (res.error.includes('expired') || res.error.includes('invalid') || res.error.includes('missing') || res.error.includes('Session expired'))) {
           console.warn('[Auth] Remote session token expired or invalid, clearing local session.');
           setIsAuthenticated(false);
@@ -366,14 +396,88 @@ export const AuthProvider = ({ children }) => {
     verifySession();
   }, []);
 
-  // Helper to persist users
-  const commitUsers = (updatedUsers) => {
-    setUsers(updatedUsers);
+  const safeSaveUsersStorage = (updatedUsers) => {
     try {
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updatedUsers));
+      const sanitized = Array.isArray(updatedUsers)
+        ? updatedUsers.map(({ password: _strippedPassword, ...rest }) => rest)
+        : [];
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(sanitized));
     } catch (err) {
       console.error('Failed to save users:', err);
     }
+  };
+
+  const buildSessionUserProfile = (user) => {
+    if (!user) return null;
+    return {
+      id: user.id || user.email,
+      name: user.name || user.email || 'User',
+      email: user.email || '',
+      role: user.role || ROLES.HR,
+      designation: user.designation || '',
+      department: user.department || '',
+      locationCode: user.locationCode || 'ALL',
+      permissions: user.permissions || null,
+      status: user.status || 'ACTIVE'
+    };
+  };
+
+  const persistAuthSession = ({ user, token, authMethod = null, ssoProvider = null, ssoTenant = null }) => {
+    try {
+      const profile = buildSessionUserProfile(user);
+      const payload = {
+        role: profile?.role || ROLES.HR,
+        email: profile?.email || '',
+        token,
+        user: profile
+      };
+      if (authMethod) payload.authMethod = authMethod;
+      if (ssoProvider) payload.ssoProvider = ssoProvider;
+      if (ssoTenant) payload.ssoTenant = ssoTenant;
+      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(payload));
+    } catch (err) {
+      console.warn('[Auth] Unable to persist full auth session in localStorage:', err);
+    }
+  };
+
+  const upsertUserInDirectory = (userObj) => {
+    if (!userObj || (!userObj.email && !userObj.id)) return;
+    const emailLower = (userObj.email || '').toLowerCase();
+    setUsers(prev => {
+      const idx = prev.findIndex(u =>
+        (userObj.id && u.id === userObj.id) ||
+        (emailLower && (u.email || '').toLowerCase() === emailLower)
+      );
+      const existing = idx >= 0 ? prev[idx] : {};
+      const mergedEntry = {
+        ...existing,
+        id: userObj.id || existing.id || userObj.email,
+        name: userObj.name || existing.name || userObj.email,
+        email: userObj.email || existing.email || '',
+        alias: existing.alias || (userObj.email || userObj.name || userObj.id || '').split('@')[0],
+        aliases: existing.aliases || (emailLower ? [emailLower, emailLower.split('@')[0]] : []),
+        role: userObj.role || existing.role || ROLES.HR,
+        designation: userObj.designation ?? existing.designation ?? '',
+        department: userObj.department ?? existing.department ?? '',
+        locationCode: userObj.locationCode || existing.locationCode || 'ALL',
+        permissions: userObj.permissions ?? existing.permissions ?? null,
+        receiveEmails: userObj.receiveEmails ?? existing.receiveEmails ?? true,
+        status: userObj.status || existing.status || 'ACTIVE',
+        signature: existing.signature || null,
+        createdAt: existing.createdAt || userObj.createdAt || new Date().toISOString()
+      };
+      const updated = idx >= 0
+        ? prev.map((u, i) => (i === idx ? mergedEntry : u))
+        : [...prev, mergedEntry];
+      safeSaveUsersStorage(updated);
+      return updated;
+    });
+  };
+
+  // Helper to persist users
+  const commitUsers = (updatedUsers) => {
+    setUsers(updatedUsers);
+    safeSaveUsersStorage(updatedUsers);
   };
 
   // Login strictly via server-side bcrypt + JWT authentication (no client-side password bypass)
@@ -389,11 +493,11 @@ export const AuthProvider = ({ children }) => {
         setCurrentRole(apiRes.user.role || ROLES.HR);
         setCurrentUser(apiRes.user);
         setIsAuthenticated(true);
-        localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
-          role: apiRes.user.role || ROLES.HR,
-          email: apiRes.user.email,
+        persistAuthSession({
+          user: apiRes.user,
           token: apiRes.token
-        }));
+        });
+        upsertUserInDirectory(apiRes.user);
 
         logAuditEvent({
           role: apiRes.user.role || ROLES.HR,
@@ -439,14 +543,14 @@ export const AuthProvider = ({ children }) => {
         setCurrentRole(authedUser.role || ROLES.HR);
         setCurrentUser(authedUser);
         setIsAuthenticated(true);
-        localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
-          role: authedUser.role || ROLES.HR,
-          email: authedUser.email,
+        persistAuthSession({
+          user: authedUser,
+          token: apiRes.token,
           authMethod: 'SSO',
           ssoProvider: 'GOOGLE',
-          ssoTenant: 'lloyds.in',
-          token: apiRes.token
-        }));
+          ssoTenant: 'lloyds.in'
+        });
+        upsertUserInDirectory(authedUser);
 
         logAuditEvent({
           role: authedUser.role || ROLES.HR,
@@ -502,7 +606,9 @@ export const AuthProvider = ({ children }) => {
     setCurrentRole(null);
     setCurrentUser(null);
     localStorage.removeItem(AUTH_SESSION_KEY);
-    clearStoredWorkers();
+    localStorage.removeItem(USERS_STORAGE_KEY);
+    clearAuditLogs();
+    clearAllSensitiveClientStorage();
 
     // Strip stale URL hash (e.g. #departments, #users, #pipeline) upon logout
     try {
@@ -527,7 +633,7 @@ export const AuthProvider = ({ children }) => {
     const cleanName = (name || '').trim();
 
     // Check duplicate email
-    if (users.some(u => u.email.toLowerCase() === cleanEmail)) {
+    if (users.some(u => (u?.email || '').toLowerCase() === cleanEmail)) {
       alert('A user with this email address already exists.');
       return false;
     }
@@ -575,7 +681,6 @@ export const AuthProvider = ({ children }) => {
       email: cleanEmail,
       alias: cleanEmail.split('@')[0],
       aliases: aliasList,
-      password: rawPassword,
       role,
       designation: cleanDesignation,
       department: dept,
@@ -810,12 +915,18 @@ export const AuthProvider = ({ children }) => {
           setUsers(prevUsers => {
             const merged = [...prevUsers];
             res.users.forEach(ru => {
-              const idx = merged.findIndex(u => u.id === ru.id || u.email.toLowerCase() === ru.email.toLowerCase());
+              if (!ru) return;
+              const ruEmail = typeof ru.email === 'string' ? ru.email.trim().toLowerCase() : '';
+              const ruId = ru.id;
+              const idx = merged.findIndex(u =>
+                (ruId && u.id === ruId) ||
+                (ruEmail && typeof u?.email === 'string' && u.email.trim().toLowerCase() === ruEmail)
+              );
               if (idx !== -1) {
                 merged[idx] = {
                   ...merged[idx],
                   name: ru.name || merged[idx].name,
-                  email: ru.email || merged[idx].email,
+                  email: ru.email || merged[idx].email || '',
                   role: ru.role || merged[idx].role,
                   status: ru.status || merged[idx].status,
                   designation: ru.designation || merged[idx].designation,
@@ -826,12 +937,13 @@ export const AuthProvider = ({ children }) => {
                   signature: ru.signature !== undefined ? ru.signature : merged[idx].signature
                 };
               } else {
+                const safeIdentifier = String(ru.email || ru.name || ru.id || 'user');
                 merged.push({
                   id: ru.id,
-                  name: ru.name,
+                  name: ru.name || safeIdentifier,
                   email: ru.email || '',
-                  alias: (ru.email || ru.name || ru.id).split('@')[0],
-                  aliases: ru.email ? [ru.email.toLowerCase(), ru.email.split('@')[0].toLowerCase()] : [],
+                  alias: safeIdentifier.split('@')[0],
+                  aliases: ruEmail ? [ruEmail, ruEmail.split('@')[0]] : [],
                   role: ru.role,
                   designation: ru.designation,
                   department: ru.department,
@@ -844,7 +956,7 @@ export const AuthProvider = ({ children }) => {
                 });
               }
             });
-            localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(merged));
+            safeSaveUsersStorage(merged);
             return merged;
           });
         }
@@ -859,71 +971,43 @@ export const AuthProvider = ({ children }) => {
     syncBackendUsers();
   }, [isAuthenticated]);
 
-  // Change password for any account or self
+  // Change password strictly via authenticated backend API
   const changePassword = async ({ username, currentPassword, newPassword, isAdminReset = false, targetUserId = null }) => {
-    if (!newPassword || newPassword.trim().length < 6) {
-      return { success: false, error: 'New password must contain at least 6 characters.' };
+    if (!newPassword || newPassword.trim().length < 8) {
+      return { success: false, error: 'New password must contain at least 8 characters.' };
     }
 
     const cleanUser = (username || currentUser?.email || '').trim().toLowerCase();
 
-    // 1. Attempt backend API first
-    let remoteSuccess = false;
-    let remoteMsg = '';
-    try {
-      const res = await apiChangePassword({
-        username: cleanUser,
-        currentPassword,
-        newPassword: newPassword.trim(),
-        isAdminReset,
-        targetUserId
-      });
-      if (res && res.success) {
-        remoteSuccess = true;
-        remoteMsg = res.message;
-      } else if (res && res.error) {
-        if (!res.error.includes('Unable to connect') && !res.error.includes('not found') && !res.error.includes('Invalid or expired session')) {
-          return { success: false, error: res.error };
-        }
-      }
-    } catch (e) {
-      console.warn('[Auth] Remote change-password call fallback:', e);
+    const res = await apiChangePassword({
+      username: cleanUser,
+      currentPassword,
+      newPassword: newPassword.trim(),
+      isAdminReset,
+      targetUserId
+    });
+    if (!res || !res.success) {
+      return { success: false, error: res?.error || 'Unable to change password on authentication server.' };
     }
 
-    // 2. Local resilient update
-    const targetIdx = users.findIndex(u => 
+    const targetIdx = users.findIndex(u =>
       (targetUserId && u.id === targetUserId) ||
-      u.email.toLowerCase() === cleanUser ||
-      (u.role && u.role.toLowerCase() === cleanUser)
+      (typeof u?.email === 'string' && u.email.toLowerCase() === cleanUser) ||
+      (u?.role && u.role.toLowerCase() === cleanUser)
     );
-
-    if (targetIdx === -1 && !remoteSuccess) {
-      return { success: false, error: 'User account not found.' };
-    }
 
     if (targetIdx !== -1) {
       const targetUser = users[targetIdx];
-
-      // If not admin reset and not verified remotely, check local current password
-      if (!isAdminReset && !remoteSuccess && targetUser.password && currentPassword !== targetUser.password) {
-        return { success: false, error: 'Current password does not match.' };
-      }
-
       const updatedUser = {
         ...targetUser,
-        password: newPassword.trim(),
         passwordUpdatedAt: new Date().toISOString()
       };
-
       const updatedUsers = [...users];
       updatedUsers[targetIdx] = updatedUser;
       commitUsers(updatedUsers);
-
-      // If changing own password, update currentUser
       if (currentUser && (currentUser.id === targetUser.id || currentUser.email === targetUser.email)) {
         setCurrentUser(updatedUser);
       }
-
       logAuditEvent({
         role: currentRole || ROLES.ADMIN,
         action: isAdminReset ? 'ADMIN_PASSWORD_RESET' : 'USER_PASSWORD_CHANGED',
@@ -931,16 +1015,11 @@ export const AuthProvider = ({ children }) => {
         workerName: targetUser.name,
         details: `${isAdminReset ? 'Administrator reset password' : 'Password changed'} for ${targetUser.name} (${targetUser.email}).`
       });
-
-      return {
-        success: true,
-        message: remoteMsg || `Password successfully updated for ${targetUser.name}.`
-      };
     }
 
     return {
       success: true,
-      message: remoteMsg || 'Password successfully updated.'
+      message: res.message || 'Password successfully updated.'
     };
   };
 
