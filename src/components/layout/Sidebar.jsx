@@ -24,7 +24,8 @@ import {
   Briefcase,
   ClipboardCheck,
   X,
-  Mail
+  Mail,
+  UploadCloud
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -242,6 +243,7 @@ export const Sidebar = ({
             <SidebarNavItem {...navProps('nav-user-mgmt', 'user_management', UserCog, 'Staff, Roles & SSO', { tooltip: 'Staff, Roles & Enterprise SSO' })} />
             <SidebarNavItem {...navProps('nav-reports', 'reports', BarChart3, 'Executive Reports & Excel')} />
             <SidebarNavItem {...navProps('nav-email-reports', 'email_reports', Mail, 'Daily Email Reports')} />
+            <SidebarNavItem {...navProps('nav-cwms-push', 'cwms_push', UploadCloud, 'CWMS Push & API Logs')} />
             <SidebarNavItem {...navProps('nav-admin-id-cards', 'id_card', CreditCard, 'Gate Pass ID Cards', { tooltip: 'Generate Gate Pass ID Cards' })} />
             <SidebarNavItem {...navProps('nav-audit-trail', 'audit_log', History, 'System Compliance Audit')} />
 
@@ -345,6 +347,12 @@ export const Sidebar = ({
               {...navProps('nav-pipeline', 'pipeline', Fingerprint, 'IT Enrollment Queue', {
                 tooltip: `IT Enrollment Queue (${workers.filter(w => w.stage === STAGES.IT).length})`,
                 counter: workers.filter(w => w.stage === STAGES.IT).length
+              })}
+            />
+            <SidebarNavItem
+              {...navProps('nav-cwms-push', 'cwms_push', UploadCloud, 'CWMS Batch Push & Logs', {
+                tooltip: 'Sequential CWMS Push & Saved API Logs',
+                counter: workers.filter(w => w.stage >= STAGES.IT && w.stage !== STAGES.FLAGGED && !w.it?.cwmsRegistered && w.it?.cwmsSyncStatus !== 'SYNCED').length || null
               })}
             />
             <SidebarNavItem {...navProps('nav-dept-dashboards', 'dept_dashboards', Activity, 'IT Systems & CWMS Sync')} />

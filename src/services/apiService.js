@@ -643,11 +643,12 @@ export const apiUpdateIT = async (workerId, itData, updatedWorker) => {
 /**
  * Push Worker Employee Master to CWMS AtTrackPlusAPI (Strictly IT Login)
  */
-export const apiPushWorkerToCwms = async (workerId) => {
+export const apiPushWorkerToCwms = async (workerId, options = {}) => {
   try {
     const res = await fetch(`${API_BASE}/workers/${encodeURIComponent(workerId)}/push-cwms`, {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ batchId: options?.batchId || 'SINGLE' }),
       signal: AbortSignal.timeout(25000)
     });
     const json = await res.json().catch(() => ({}));
@@ -656,6 +657,7 @@ export const apiPushWorkerToCwms = async (workerId) => {
       err.workerData = json.data || null;
       err.apiStatus = json.apiStatus || res.status;
       err.cwmsResult = json.cwmsResult || null;
+      err.logEntry = json.logEntry || null;
       throw err;
     }
     return json;
@@ -665,6 +667,30 @@ export const apiPushWorkerToCwms = async (workerId) => {
     }
     throw err;
   }
+};
+
+/**
+ * Fetch Persistent CWMS API Push Result Logs (IT & Admin)
+ */
+export const apiGetCwmsLogs = async ({ workerId = '', siteCode = '', status = '', batchId = '', search = '', limit = 500 } = {}) => {
+  const qs = new URLSearchParams();
+  if (workerId) qs.set('workerId', workerId);
+  if (siteCode && siteCode !== 'ALL') qs.set('siteCode', siteCode);
+  if (status && status !== 'ALL') qs.set('status', status);
+  if (batchId) qs.set('batchId', batchId);
+  if (search) qs.set('search', search);
+  if (limit) qs.set('limit', String(limit));
+
+  const res = await fetch(`${API_BASE}/cwms/logs${qs.toString() ? `?${qs.toString()}` : ''}`, {
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.success === false) {
+    throw new Error(json.error || `Failed to load CWMS logs (HTTP ${res.status})`);
+  }
+  return Array.isArray(json.data) ? json.data : [];
 };
 
 /**

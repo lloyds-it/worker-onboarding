@@ -63,3 +63,27 @@ test('StageProcessModal awaits stage save completion and WorkerTable uses semant
   const ctrSrc = readSrc('src/components/admin/ContractorMaster.jsx');
   assert.doesNotMatch(ctrSrc, /<td[^>]*onClick=/);
 });
+
+test('CwmsPushCenter executes sequential one-by-one push and IT stage + backend persist API logs', () => {
+  const pushPageSrc = readSrc('src/components/stages/CwmsPushCenter.jsx');
+  assert.match(pushPageSrc, /for\s*\(let i = 0; i < orderedTargets\.length; i\+\+\)/);
+  assert.match(pushPageSrc, /await pushWorkerToCwms\(target\.id/);
+  assert.doesNotMatch(pushPageSrc, /Promise\.all\(/);
+
+  const step4Src = readSrc('src/components/stages/Step4IT.jsx');
+  assert.match(step4Src, /fetchCwmsLogs/);
+  assert.match(step4Src, /id="cwms-worker-api-history"/);
+
+  const appSrc = readSrc('src/App.jsx');
+  assert.match(appSrc, /cwms_push:\s*'cwms-push'/);
+  assert.match(appSrc, /stageAllowed\.add\('cwms_push'\)/);
+
+  const serverSrc = readSrc('server/server.js');
+  assert.match(serverSrc, /app\.get\('\/api\/cwms\/logs'/);
+  assert.match(serverSrc, /cwmsPushLimiter/);
+  assert.match(serverSrc, /dbLogCwmsPushResult/);
+
+  const schemaSql = readSrc('database/fabric_schema.sql');
+  assert.match(schemaSql, /CREATE TABLE dbo\.CwmsPushLogs/);
+  assert.match(schemaSql, /cwmsLastResponseJson/);
+});

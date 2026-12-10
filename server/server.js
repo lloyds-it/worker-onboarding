@@ -47,6 +47,9 @@ import {
   flushPendingSyncToFabric,
   dbLogAudit,
   dbGetAuditLogs,
+  dbLogCwmsPushResult,
+  dbGetCwmsPushLogs,
+  dbSyncCwmsPushLogsBatch,
   dbGetAllContractors,
   dbSaveContractor,
   dbDeleteContractor,
@@ -211,6 +214,12 @@ const adminHeavyLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
   max: 30,
   message: 'Too many heavy sync requests. Please wait before retrying.'
+});
+
+const cwmsPushLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 600,
+  message: 'CWMS push queue rate limit reached. Please pause briefly and resume.'
 });
 
 app.use(express.json({ limit: '10mb' }));
@@ -2483,10 +2492,23 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
   }
 });
 
+// GET Persistent CWMS API Push Logs (IT & Admin visibility)
+app.get('/api/cwms/logs', authenticateToken, requireRole(['IT', 'ADMIN']), async (req, res) => {
+  try {
+    const { workerId, siteCode, status, batchId, search, limit } = req.query || {};
+    const logs = await dbGetCwmsPushLogs({ workerId, siteCode, status, batchId, search, limit });
+    res.json({ success: true, count: logs.length, data: logs });
+  } catch (err) {
+    console.error('[API GET /api/cwms/logs] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to retrieve CWMS API push logs.' });
+  }
+});
+
 // POST Push Worker Employee Master to CWMS (Strictly Restricted to IT Login)
-app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), adminHeavyLimiter, async (req, res) => {
+app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), cwmsPushLimiter, async (req, res) => {
   try {
     const { id } = req.params;
+    const batchId = String(req.body?.batchId || 'SINGLE').trim().slice(0, 80) || 'SINGLE';
     const worker = await dbGetWorkerById(id);
     if (!worker) {
       return res.status(404).json({ success: false, error: 'Worker record not found.' });
@@ -2494,14 +2516,23 @@ app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), a
 
     const pushResult = await pushWorkerToCwms(worker);
     const now = new Date().toISOString();
+    const apiStatus = pushResult.apiStatus || pushResult.status || (pushResult.success ? 200 : 400);
+    const rawCwmsObj = pushResult.rawResponse || pushResult.result || {
+      status: apiStatus,
+      ...(pushResult.success ? { message: pushResult.message } : { error: pushResult.error })
+    };
+    const statusLabel = pushResult.success ? 'SYNCED' : 'FAILED';
+    const resultMsg = pushResult.success ? pushResult.message : pushResult.error;
 
     const updatedIt = {
       ...(worker.it || {}),
       assignedWorkerId: worker.assignedWorkerId,
       cwmsRegistered: pushResult.success ? true : Boolean(worker.it?.cwmsRegistered),
-      cwmsSyncStatus: pushResult.success ? 'SYNCED' : 'FAILED',
+      cwmsSyncStatus: statusLabel,
       cwmsSyncedAt: pushResult.success ? now : (worker.it?.cwmsSyncedAt || null),
-      cwmsLastMessage: pushResult.success ? pushResult.message : pushResult.error,
+      cwmsLastMessage: resultMsg,
+      cwmsLastResponse: rawCwmsObj,
+      cwmsLastResponseJson: JSON.stringify(rawCwmsObj),
       itDate: worker.it?.itDate || now.slice(0, 10),
       enrolledAt: worker.it?.enrolledAt || now
     };
@@ -2514,14 +2545,36 @@ app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), a
 
     await dbUpdateIT(id, updatedIt, updatedWorker);
 
+    const logEntry = await dbLogCwmsPushResult({
+      timestamp: now,
+      batchId,
+      workerId: id,
+      assignedWorkerId: worker.assignedWorkerId || '',
+      workerName: worker.hr?.fullName || '',
+      contractorName: worker.hr?.contractorName || '',
+      contractorCode: worker.hr?.contractorCode || '',
+      siteCode: worker.hr?.cwmsSite || '',
+      deptCode: worker.hr?.deptCode || '',
+      divisionCode: worker.hr?.divisionCode || '',
+      designationCode: worker.hr?.designationCode || '',
+      categoryCode: worker.hr?.categoryCode || '',
+      status: statusLabel,
+      apiStatus,
+      message: resultMsg,
+      rawResponse: rawCwmsObj,
+      pushedBy: req.user?.name || req.user?.email || 'IT Operator',
+      pushedByEmail: req.user?.email || '',
+      pushedByRole: req.user?.role || 'IT'
+    });
+
     await dbLogAudit({
       role: req.user.role,
       action: pushResult.success ? 'IT_CWMS_EMPLOYEE_PUSHED' : 'IT_CWMS_PUSH_FAILED',
       workerId: id,
       workerName: worker.hr?.fullName || worker.assignedWorkerId,
       details: pushResult.success
-        ? `Pushed Employee Master (${worker.assignedWorkerId}) to CWMS Site ${worker.hr?.cwmsSite}: ${pushResult.message}`
-        : `CWMS push failed for ${worker.assignedWorkerId}: ${pushResult.error}`,
+        ? `Pushed Employee Master (${worker.assignedWorkerId}) to CWMS Site ${worker.hr?.cwmsSite} [${batchId}]: ${pushResult.message}`
+        : `CWMS push failed for ${worker.assignedWorkerId} [${batchId}]: ${pushResult.error}`,
       userId: req.user.id,
       userEmail: req.user.email,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
@@ -2530,18 +2583,20 @@ app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), a
     if (!pushResult.success) {
       return res.status(pushResult.status >= 400 && pushResult.status < 600 ? pushResult.status : 400).json({
         success: false,
-        apiStatus: pushResult.apiStatus || pushResult.status || 400,
+        apiStatus,
         error: pushResult.error,
-        cwmsResult: pushResult.rawResponse || { status: pushResult.apiStatus || pushResult.status || 400, error: pushResult.error },
+        cwmsResult: rawCwmsObj,
+        logEntry,
         data: updatedWorker
       });
     }
 
     return res.json({
       success: true,
-      apiStatus: pushResult.apiStatus || 200,
+      apiStatus,
       message: pushResult.message,
-      cwmsResult: pushResult.rawResponse || pushResult.result || { status: 200, message: pushResult.message },
+      cwmsResult: rawCwmsObj,
+      logEntry,
       data: updatedWorker
     });
   } catch (err) {
@@ -2973,6 +3028,7 @@ const syncAllLocalStoresToFabric = async ({ force = false } = {}) => {
   await dbSaveAppConfig('USERS_STORE_RAW', loadUserStore());
   await dbSaveAppConfig('DAILY_REPORT_CONFIG', getDailyReportConfig());
   const emailRes = await dbSyncEmailLogsBatch(getEmailLogs());
+  const cwmsLogsRes = await dbSyncCwmsPushLogsBatch();
   let flushRes = null;
   let reconRes = null;
   if (force) {
@@ -2984,6 +3040,7 @@ const syncAllLocalStoresToFabric = async ({ force = false } = {}) => {
     masters: masterSync,
     users: usersRes,
     emails: emailRes,
+    cwmsLogs: cwmsLogsRes,
     pendingFlush: flushRes,
     reconcile: reconRes
   };

@@ -14,6 +14,7 @@ import {
   apiUpdateCwmsData,
   apiUpdateIT,
   apiPushWorkerToCwms,
+  apiGetCwmsLogs,
   apiUpdateCamp,
   apiOverrideWorker,
   apiLogAudit,
@@ -1182,14 +1183,17 @@ export const WorkerProvider = ({ children }) => {
   };
 
   // Step 4 (IT Only): Push Employee Master to CWMS AtTrackPlusAPI
-  const pushWorkerToCwms = async (workerId) => {
+  const pushWorkerToCwms = async (workerId, options = {}) => {
+    const { batchId = 'SINGLE', silentToast = false, skipBackgroundSync = false } = options || {};
     if (currentRole !== ROLES.IT) {
-      showToast('Access Restricted: Only IT login is authorized to push Employee Master to CWMS.', 'danger');
+      if (!silentToast) {
+        showToast('Access Restricted: Only IT login is authorized to push Employee Master to CWMS.', 'danger');
+      }
       return { ok: false, error: 'Unauthorized: IT login required.' };
     }
 
     try {
-      const res = await apiPushWorkerToCwms(workerId);
+      const res = await apiPushWorkerToCwms(workerId, { batchId });
       const savedWorker = res?.data;
       lastMutationAtRef.current = Date.now();
       if (savedWorker && savedWorker.id) {
@@ -1205,15 +1209,20 @@ export const WorkerProvider = ({ children }) => {
         action: 'IT_CWMS_EMPLOYEE_PUSHED',
         workerId,
         workerName: savedWorker?.hr?.fullName || workerId,
-        details: `CWMS API Push Success: ${res?.message || 'Employee Record Saved.'}`
+        details: `CWMS API Push Success [${batchId}]: ${res?.message || 'Employee Record Saved.'}`
       });
-      showToast(`CWMS Push Success: ${res?.message || 'Employee Record Saved.'}`, 'success');
-      void syncFabricData(true, true).catch(() => { });
+      if (!silentToast) {
+        showToast(`CWMS Push Success: ${res?.message || 'Employee Record Saved.'}`, 'success');
+      }
+      if (!skipBackgroundSync) {
+        void syncFabricData(true, true).catch(() => { });
+      }
       return {
         ok: true,
         apiStatus: res?.apiStatus || 200,
         message: res?.message || 'Employee Record Saved.',
         cwmsResult: res?.cwmsResult || null,
+        logEntry: res?.logEntry || null,
         data: savedWorker
       };
     } catch (err) {
@@ -1225,16 +1234,23 @@ export const WorkerProvider = ({ children }) => {
         });
         setActiveWorker(prev => (prev?.id === err.workerData.id ? err.workerData : prev));
       }
-      showToast(err?.message || 'CWMS push failed.', 'danger');
+      if (!silentToast) {
+        showToast(err?.message || 'CWMS push failed.', 'danger');
+      }
       return {
         ok: false,
         apiStatus: err?.apiStatus || 500,
         error: err?.message || 'CWMS push failed.',
         cwmsResult: err?.cwmsResult || null,
+        logEntry: err?.logEntry || null,
         data: err?.workerData || null
       };
     }
   };
+
+  const fetchCwmsLogs = useCallback(async (params = {}) => {
+    return await apiGetCwmsLogs(params);
+  }, []);
 
   // Step 5: Camp Housing & Final Onboarding
   const updateWorkerCamp = async (workerId, campData) => {
@@ -1526,6 +1542,7 @@ export const WorkerProvider = ({ children }) => {
     updateWorkerCWMS,
     updateWorkerIT,
     pushWorkerToCwms,
+    fetchCwmsLogs,
     updateWorkerCamp,
     adminOverrideWorker,
     updateWorkerPhoto,
@@ -1557,6 +1574,7 @@ export const WorkerProvider = ({ children }) => {
     clearLocalCache,
     updateWorkerPhoto,
     ensureWorkerPhotos,
+    fetchCwmsLogs,
     currentRole
   ]);
 

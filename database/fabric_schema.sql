@@ -127,6 +127,7 @@ CREATE TABLE dbo.WorkerITBiometrics (
     cwmsSyncStatus VARCHAR(30) NULL,
     cwmsSyncedAt VARCHAR(50) NULL,
     cwmsLastMessage VARCHAR(500) NULL,
+    cwmsLastResponseJson VARCHAR(MAX) NULL,
     enrolledAt VARCHAR(50) NULL
 );
 
@@ -273,4 +274,29 @@ CREATE TABLE dbo.EmailNotificationLogs (
     status VARCHAR(40) NULL,
     messageId VARCHAR(200) NULL,
     error VARCHAR(1000) NULL
+);
+
+-- 16. CWMS AtTrackPlusAPI Push Result Logs (Single & Sequential Batch Queue)
+IF OBJECT_ID('dbo.CwmsPushLogs', 'U') IS NULL
+CREATE TABLE dbo.CwmsPushLogs (
+    id VARCHAR(80) NOT NULL PRIMARY KEY,
+    timestamp VARCHAR(50) NOT NULL,
+    batchId VARCHAR(80) NULL,
+    workerId VARCHAR(50) NOT NULL,
+    assignedWorkerId VARCHAR(50) NULL,
+    workerName VARCHAR(200) NULL,
+    contractorName VARCHAR(200) NULL,
+    contractorCode VARCHAR(50) NULL,
+    siteCode VARCHAR(20) NULL,
+    deptCode VARCHAR(30) NULL,
+    divisionCode VARCHAR(30) NULL,
+    designationCode VARCHAR(30) NULL,
+    categoryCode VARCHAR(30) NULL,
+    status VARCHAR(30) NOT NULL,
+    apiStatus INT NULL,
+    message VARCHAR(1000) NULL,
+    rawResponseJson VARCHAR(MAX) NULL,
+    pushedBy VARCHAR(200) NULL,
+    pushedByEmail VARCHAR(200) NULL,
+    pushedByRole VARCHAR(30) NULL
 );

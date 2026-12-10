@@ -26,6 +26,7 @@ const UserManagement = lazy(() => import('./components/admin/UserManagement').th
 const TemporaryGatePassIdCard = lazy(() => import('./components/induction/TemporaryGatePassIdCard').then(m => ({ default: m.default || m.TemporaryGatePassIdCard })));
 const ContractorMaster = lazy(() => import('./components/admin/ContractorMaster').then(m => ({ default: m.ContractorMaster })));
 const EmailNotificationsCenter = lazy(() => import('./components/admin/EmailNotificationsCenter').then(m => ({ default: m.EmailNotificationsCenter })));
+const CwmsPushCenter = lazy(() => import('./components/stages/CwmsPushCenter').then(m => ({ default: m.CwmsPushCenter })));
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -122,7 +123,8 @@ const VIEW_TO_HASH = {
   id_card: 'idcard',
   user_management: 'users',
   contractors: 'contractors',
-  email_reports: 'daily-report'
+  email_reports: 'daily-report',
+  cwms_push: 'cwms-push'
 };
 
 const HASH_TO_VIEW = {
@@ -140,7 +142,8 @@ const HASH_TO_VIEW = {
   idcard: 'id_card',
   users: 'user_management',
   contractors: 'contractors',
-  'daily-report': 'email_reports'
+  'daily-report': 'email_reports',
+  'cwms-push': 'cwms_push'
 };
 
 const ROLE_STAGE_DEFAULTS = {
@@ -173,6 +176,9 @@ const canRoleAccessView = (role, view) => {
     stageAllowed.add('register_worker');
     stageAllowed.add('hr_review');
     stageAllowed.add('id_card');
+  }
+  if (role === ROLES.IT) {
+    stageAllowed.add('cwms_push');
   }
   return stageAllowed.has(view);
 };
@@ -535,6 +541,11 @@ const AppContent = () => {
               {/* VIEW 11: DAILY EOD SUMMARY & EMAIL NOTIFICATION CENTER (Admin Only) */}
               {renderedView === 'email_reports' && currentRole === ROLES.ADMIN && (
                 <EmailNotificationsCenter />
+              )}
+
+              {/* VIEW 12: CWMS SEQUENTIAL BATCH PUSH & PERSISTENT LOGS (IT & Admin) */}
+              {renderedView === 'cwms_push' && (currentRole === ROLES.IT || currentRole === ROLES.ADMIN) && (
+                <CwmsPushCenter />
               )}
 
               {/* VIEW 8: PRINTABLE INDUCTION DOCUMENT (Admin Only) */}

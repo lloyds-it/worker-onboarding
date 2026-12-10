@@ -38,6 +38,7 @@ const FABRIC_DISABLED_COOLDOWN_MS = 300000;
 
 const WORKERS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'workers_store.json');
 const AUDIT_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'audit_store.json');
+const CWMS_PUSH_LOGS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'cwms_push_logs.json');
 const CONTRACTORS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'contractors_store.json');
 const LOCATIONS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'locations_store.json');
 const DROPDOWN_MASTERS_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'dropdown_masters.json');
@@ -195,6 +196,7 @@ let connectionStatus = {
 let fallbackWorkersCache = [];
 
 let fallbackAuditLogs = loadJsonStore(AUDIT_STORE_PATH, []);
+let fallbackCwmsPushLogs = loadJsonStore(CWMS_PUSH_LOGS_STORE_PATH, []);
 
 // Hydrate local worker, contractor, and location stores from disk if available
 fallbackWorkersCache = loadJsonStore(WORKERS_STORE_PATH, fallbackWorkersCache);
@@ -301,7 +303,7 @@ const SCHEMA_STATEMENTS = [
   `IF OBJECT_ID('dbo.WorkerHRData', 'U') IS NULL CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL PRIMARY KEY, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, tokenNumber VARCHAR(50) NULL, formLanguage VARCHAR(30) NULL, declarationAccepted BIT NULL, submittedByRole VARCHAR(30) NULL, submittedBy VARCHAR(200) NULL, submittedByEmail VARCHAR(200) NULL, submittedAt VARCHAR(50) NULL, hrReviewedBy VARCHAR(200) NULL, hrReviewedAt VARCHAR(50) NULL, cwmsSite VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, areaCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, esicNo VARCHAR(50) NULL, uanNo VARCHAR(50) NULL, functionCode VARCHAR(50) NULL, leaveGroup VARCHAR(50) NULL, emailId VARCHAR(200) NULL, cwmsEnteredBy VARCHAR(200) NULL, cwmsEnteredAt VARCHAR(50) NULL, registeredAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.WorkerMedicalVitals', 'U') IS NULL CREATE TABLE dbo.WorkerMedicalVitals (workerId VARCHAR(50) NOT NULL PRIMARY KEY, bloodGroup VARCHAR(20) NULL, heightCm INT NULL, weightKg INT NULL, bmi VARCHAR(20) NULL, bmiCategory VARCHAR(50) NULL, bpSystolic INT NULL, bpDiastolic INT NULL, spo2 INT NULL, pulseRate INT NULL, respirationRate INT NULL, rbs INT NULL, alcoholTest VARCHAR(20) NULL, visionTest VARCHAR(50) NULL, hearingTest VARCHAR(50) NULL, vertigoTest VARCHAR(50) NULL, existingIllness VARCHAR(500) NULL, fitnessStatus VARCHAR(50) NULL, examinerName VARCHAR(200) NULL, remarks VARCHAR(1000) NULL, followUpDays INT NULL, followUpDate VARCHAR(50) NULL, followUpNotified BIT NULL, medicalHistoryJson VARCHAR(MAX) NULL, examinedAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.WorkerSafetyInduction', 'U') IS NULL CREATE TABLE dbo.WorkerSafetyInduction (workerId VARCHAR(50) NOT NULL PRIMARY KEY, briefingDone BIT NULL, topicsCovered VARCHAR(2000) NULL, ppeIssued VARCHAR(2000) NULL, ppeNotes VARCHAR(500) NULL, safetyOfficerName VARCHAR(200) NULL, safetyDate VARCHAR(50) NULL, inductedAt VARCHAR(50) NULL);`,
-  `IF OBJECT_ID('dbo.WorkerITBiometrics', 'U') IS NULL CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL PRIMARY KEY, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, cwmsSyncStatus VARCHAR(30) NULL, cwmsSyncedAt VARCHAR(50) NULL, cwmsLastMessage VARCHAR(500) NULL, enrolledAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerITBiometrics', 'U') IS NULL CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL PRIMARY KEY, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, cwmsSyncStatus VARCHAR(30) NULL, cwmsSyncedAt VARCHAR(50) NULL, cwmsLastMessage VARCHAR(500) NULL, cwmsLastResponseJson VARCHAR(MAX) NULL, enrolledAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.WorkerCampAllocation', 'U') IS NULL CREATE TABLE dbo.WorkerCampAllocation (workerId VARCHAR(50) NOT NULL PRIMARY KEY, campName VARCHAR(100) NULL, blockNo VARCHAR(50) NULL, roomNo VARCHAR(50) NULL, bedNo VARCHAR(50) NULL, gatePassActive BIT NULL, allocatedBy VARCHAR(200) NULL, allocationDate VARCHAR(50) NULL, contractorSupervisor VARCHAR(200) NULL, supervisorMobile VARCHAR(30) NULL, allocatedAt VARCHAR(50) NULL);`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkersMaster' AND COLUMN_NAME = 'completedAt') BEGIN ALTER TABLE dbo.WorkersMaster ADD completedAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'photo') BEGIN ALTER TABLE dbo.WorkerHRData ADD photo VARCHAR(MAX) NULL; END;`,
@@ -337,6 +339,7 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsSyncStatus') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsSyncStatus VARCHAR(30) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsSyncedAt') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsSyncedAt VARCHAR(50) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsLastMessage') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsLastMessage VARCHAR(500) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerITBiometrics' AND COLUMN_NAME = 'cwmsLastResponseJson') BEGIN ALTER TABLE dbo.WorkerITBiometrics ADD cwmsLastResponseJson VARCHAR(MAX) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'contractorSupervisor') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD contractorSupervisor VARCHAR(200) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'supervisorMobile') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD supervisorMobile VARCHAR(30) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerCampAllocation' AND COLUMN_NAME = 'allocatedAt') BEGIN ALTER TABLE dbo.WorkerCampAllocation ADD allocatedAt VARCHAR(50) NULL; END;`,
@@ -373,7 +376,8 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'AuditTrailLogs' AND COLUMN_NAME = 'userEmail') BEGIN ALTER TABLE dbo.AuditTrailLogs ADD userEmail VARCHAR(200) NULL; END;`,
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'AuditTrailLogs' AND COLUMN_NAME = 'ipAddress') BEGIN ALTER TABLE dbo.AuditTrailLogs ADD ipAddress VARCHAR(60) NULL; END;`,
   `IF OBJECT_ID('dbo.AppConfigStore', 'U') IS NULL CREATE TABLE dbo.AppConfigStore (configKey VARCHAR(100) NOT NULL PRIMARY KEY, configJson VARCHAR(MAX) NOT NULL, updatedAt VARCHAR(50) NULL);`,
-  `IF OBJECT_ID('dbo.EmailNotificationLogs', 'U') IS NULL CREATE TABLE dbo.EmailNotificationLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NULL, transitionKey VARCHAR(80) NULL, workerId VARCHAR(50) NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, nextRolesJson VARCHAR(300) NULL, recipientsJson VARCHAR(2000) NULL, ccRecipientsJson VARCHAR(2000) NULL, subject VARCHAR(500) NULL, status VARCHAR(40) NULL, messageId VARCHAR(200) NULL, error VARCHAR(1000) NULL);`
+  `IF OBJECT_ID('dbo.EmailNotificationLogs', 'U') IS NULL CREATE TABLE dbo.EmailNotificationLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NULL, transitionKey VARCHAR(80) NULL, workerId VARCHAR(50) NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, nextRolesJson VARCHAR(300) NULL, recipientsJson VARCHAR(2000) NULL, ccRecipientsJson VARCHAR(2000) NULL, subject VARCHAR(500) NULL, status VARCHAR(40) NULL, messageId VARCHAR(200) NULL, error VARCHAR(1000) NULL);`,
+  `IF OBJECT_ID('dbo.CwmsPushLogs', 'U') IS NULL CREATE TABLE dbo.CwmsPushLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NOT NULL, batchId VARCHAR(80) NULL, workerId VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, siteCode VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, status VARCHAR(30) NOT NULL, apiStatus INT NULL, message VARCHAR(1000) NULL, rawResponseJson VARCHAR(MAX) NULL, pushedBy VARCHAR(200) NULL, pushedByEmail VARCHAR(200) NULL, pushedByRole VARCHAR(30) NULL);`
 ];
 
 const ensureFabricSchema = async (targetPool, force = false) => {
@@ -1205,7 +1209,7 @@ const WORKER_SELECT_COLUMNS_SQL = `
   hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, COALESCE(DATALENGTH(hr.photo), 0) AS photoBytes, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId, hr.cwmsEnteredBy, hr.cwmsEnteredAt,
   m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
   s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
-  it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.enrolledAt,
+  it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.cwmsLastResponseJson, it.enrolledAt,
   c.campName, c.blockNo, c.roomNo, c.bedNo, c.gatePassActive, c.allocatedBy, c.allocationDate, c.allocatedAt, c.contractorSupervisor, c.supervisorMobile
 `;
 
@@ -1349,6 +1353,10 @@ const mapWorkerSqlRow = (row, resolvedPhoto = '') => {
       cwmsSyncStatus: row.cwmsSyncStatus || (row.cwmsRegistered ? 'SYNCED' : ''),
       cwmsSyncedAt: row.cwmsSyncedAt || null,
       cwmsLastMessage: row.cwmsLastMessage || '',
+      cwmsLastResponse: (() => {
+        if (!row.cwmsLastResponseJson) return null;
+        try { return JSON.parse(row.cwmsLastResponseJson); } catch { return null; }
+      })(),
       enrolledAt: row.enrolledAt || null
     } : null,
     camp: (row.campName || row.roomNo) ? {
@@ -1945,6 +1953,11 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
   const now = new Date().toISOString();
   const masterUpdatedAt = updatedWorker?.updatedAt || now;
   const enrolledAt = itData.enrolledAt || now;
+  const serializedCwmsResponse = itData.cwmsLastResponseJson
+    ? String(itData.cwmsLastResponseJson)
+    : (itData.cwmsLastResponse && typeof itData.cwmsLastResponse === 'object'
+        ? JSON.stringify(itData.cwmsLastResponse)
+        : '');
   const fabricSaved = await runFabricWriteWithRetry(`Update IT ${workerId}`, async (targetPool) => {
     const request = new sql.Request(targetPool);
     await request
@@ -1959,6 +1972,7 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
       .input('cwmsSyncStatus', sql.VarChar(30), clipStr(itData.cwmsSyncStatus || (itData.cwmsRegistered ? 'SYNCED' : ''), 30))
       .input('cwmsSyncedAt', sql.VarChar(50), clipStr(itData.cwmsSyncedAt, 50))
       .input('cwmsLastMessage', sql.VarChar(500), clipStr(itData.cwmsLastMessage, 500))
+      .input('cwmsLastResponseJson', sql.VarChar(sql.MAX), serializedCwmsResponse)
       .input('stage', sql.Int, Number(updatedWorker.stage) || 6)
       .input('status', sql.VarChar(50), clipStr(updatedWorker.status || 'IN_PROGRESS', 50))
       .input('fullName', sql.VarChar(200), clipStr(updatedWorker.hr?.fullName || 'Unnamed Candidate', 200))
@@ -1971,13 +1985,13 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
       .query(`
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerITBiometrics WHERE workerId = @workerId)
         BEGIN
-          INSERT INTO dbo.WorkerITBiometrics (workerId, assignedWorkerId, faceBiometricRegistered, cwmsRegistered, campusMasterUploaded, undertakingAccepted, itAdminSignature, itDate, cwmsSyncStatus, cwmsSyncedAt, cwmsLastMessage, enrolledAt)
-          VALUES (@workerId, @assignedWorkerId, @faceBiometricRegistered, @cwmsRegistered, @campusMasterUploaded, @undertakingAccepted, @itAdminSignature, @itDate, @cwmsSyncStatus, @cwmsSyncedAt, @cwmsLastMessage, @updatedAt);
+          INSERT INTO dbo.WorkerITBiometrics (workerId, assignedWorkerId, faceBiometricRegistered, cwmsRegistered, campusMasterUploaded, undertakingAccepted, itAdminSignature, itDate, cwmsSyncStatus, cwmsSyncedAt, cwmsLastMessage, cwmsLastResponseJson, enrolledAt)
+          VALUES (@workerId, @assignedWorkerId, @faceBiometricRegistered, @cwmsRegistered, @campusMasterUploaded, @undertakingAccepted, @itAdminSignature, @itDate, @cwmsSyncStatus, @cwmsSyncedAt, @cwmsLastMessage, @cwmsLastResponseJson, @updatedAt);
         END
         ELSE
         BEGIN
           UPDATE dbo.WorkerITBiometrics
-          SET assignedWorkerId = @assignedWorkerId, faceBiometricRegistered = @faceBiometricRegistered, cwmsRegistered = @cwmsRegistered, campusMasterUploaded = @campusMasterUploaded, undertakingAccepted = @undertakingAccepted, itAdminSignature = @itAdminSignature, itDate = @itDate, cwmsSyncStatus = COALESCE(NULLIF(@cwmsSyncStatus, ''), cwmsSyncStatus), cwmsSyncedAt = COALESCE(NULLIF(@cwmsSyncedAt, ''), cwmsSyncedAt), cwmsLastMessage = COALESCE(NULLIF(@cwmsLastMessage, ''), cwmsLastMessage), enrolledAt = @updatedAt
+          SET assignedWorkerId = @assignedWorkerId, faceBiometricRegistered = @faceBiometricRegistered, cwmsRegistered = @cwmsRegistered, campusMasterUploaded = @campusMasterUploaded, undertakingAccepted = @undertakingAccepted, itAdminSignature = @itAdminSignature, itDate = @itDate, cwmsSyncStatus = COALESCE(NULLIF(@cwmsSyncStatus, ''), cwmsSyncStatus), cwmsSyncedAt = COALESCE(NULLIF(@cwmsSyncedAt, ''), cwmsSyncedAt), cwmsLastMessage = COALESCE(NULLIF(@cwmsLastMessage, ''), cwmsLastMessage), cwmsLastResponseJson = COALESCE(NULLIF(@cwmsLastResponseJson, ''), cwmsLastResponseJson), enrolledAt = @updatedAt
           WHERE workerId = @workerId;
         END;
 
@@ -2852,6 +2866,203 @@ export const dbSyncAuditLogsBatch = async (logs = []) => {
     inserted += 1;
   }
   return { count: logs.length, inserted, synced: true };
+};
+
+const parseRawResponseSafe = (rawJson, fallbackObj = null) => {
+  if (fallbackObj && typeof fallbackObj === 'object') return fallbackObj;
+  if (!rawJson) return null;
+  try { return JSON.parse(rawJson); } catch { return null; }
+};
+
+const upsertCwmsPushLogWithPool = async (targetPool, logEntry) => {
+  if (!targetPool || !targetPool.connected || !logEntry?.id) return;
+  const serializedRaw = typeof logEntry.rawResponseJson === 'string'
+    ? logEntry.rawResponseJson
+    : JSON.stringify(logEntry.rawResponse ?? null);
+  await targetPool.request()
+    .input('id', sql.VarChar(80), clipStr(logEntry.id, 80))
+    .input('timestamp', sql.VarChar(50), clipStr(logEntry.timestamp || new Date().toISOString(), 50))
+    .input('batchId', sql.VarChar(80), clipStr(logEntry.batchId || 'SINGLE', 80))
+    .input('workerId', sql.VarChar(50), clipStr(logEntry.workerId || '', 50))
+    .input('assignedWorkerId', sql.VarChar(50), clipStr(logEntry.assignedWorkerId || '', 50))
+    .input('workerName', sql.VarChar(200), clipStr(logEntry.workerName || '', 200))
+    .input('contractorName', sql.VarChar(200), clipStr(logEntry.contractorName || '', 200))
+    .input('contractorCode', sql.VarChar(50), clipStr(logEntry.contractorCode || '', 50))
+    .input('siteCode', sql.VarChar(20), clipStr(logEntry.siteCode || '', 20))
+    .input('deptCode', sql.VarChar(30), clipStr(logEntry.deptCode || '', 30))
+    .input('divisionCode', sql.VarChar(30), clipStr(logEntry.divisionCode || '', 30))
+    .input('designationCode', sql.VarChar(30), clipStr(logEntry.designationCode || '', 30))
+    .input('categoryCode', sql.VarChar(30), clipStr(logEntry.categoryCode || '', 30))
+    .input('status', sql.VarChar(30), clipStr(logEntry.status || 'FAILED', 30))
+    .input('apiStatus', sql.Int, Number.isFinite(Number(logEntry.apiStatus)) ? Number(logEntry.apiStatus) : null)
+    .input('message', sql.VarChar(1000), clipStr(logEntry.message || '', 1000))
+    .input('rawResponseJson', sql.VarChar(sql.MAX), serializedRaw || '')
+    .input('pushedBy', sql.VarChar(200), clipStr(logEntry.pushedBy || '', 200))
+    .input('pushedByEmail', sql.VarChar(200), clipStr(logEntry.pushedByEmail || '', 200))
+    .input('pushedByRole', sql.VarChar(30), clipStr(logEntry.pushedByRole || 'IT', 30))
+    .query(`
+      IF NOT EXISTS (SELECT 1 FROM dbo.CwmsPushLogs WHERE id = @id)
+      INSERT INTO dbo.CwmsPushLogs (
+        id, timestamp, batchId, workerId, assignedWorkerId, workerName, contractorName, contractorCode,
+        siteCode, deptCode, divisionCode, designationCode, categoryCode, status, apiStatus, message,
+        rawResponseJson, pushedBy, pushedByEmail, pushedByRole
+      ) VALUES (
+        @id, @timestamp, @batchId, @workerId, @assignedWorkerId, @workerName, @contractorName, @contractorCode,
+        @siteCode, @deptCode, @divisionCode, @designationCode, @categoryCode, @status, @apiStatus, @message,
+        @rawResponseJson, @pushedBy, @pushedByEmail, @pushedByRole
+      );
+    `);
+};
+
+export const dbLogCwmsPushResult = async (entry) => {
+  const now = entry?.timestamp || new Date().toISOString();
+  const id = entry?.id || `CWMSLOG-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const rawResponse = parseRawResponseSafe(entry?.rawResponseJson, entry?.rawResponse || null);
+  const rawResponseJson = entry?.rawResponseJson || (rawResponse ? JSON.stringify(rawResponse) : '');
+  const normalized = {
+    id,
+    timestamp: now,
+    batchId: String(entry?.batchId || 'SINGLE').slice(0, 80),
+    workerId: String(entry?.workerId || '').slice(0, 50),
+    assignedWorkerId: String(entry?.assignedWorkerId || '').slice(0, 50),
+    workerName: String(entry?.workerName || '').slice(0, 200),
+    contractorName: String(entry?.contractorName || '').slice(0, 200),
+    contractorCode: String(entry?.contractorCode || '').slice(0, 50),
+    siteCode: String(entry?.siteCode || '').slice(0, 20),
+    deptCode: String(entry?.deptCode || '').slice(0, 30),
+    divisionCode: String(entry?.divisionCode || '').slice(0, 30),
+    designationCode: String(entry?.designationCode || '').slice(0, 30),
+    categoryCode: String(entry?.categoryCode || '').slice(0, 30),
+    status: String(entry?.status || 'FAILED').toUpperCase(),
+    apiStatus: Number.isFinite(Number(entry?.apiStatus)) ? Number(entry.apiStatus) : null,
+    message: String(entry?.message || '').slice(0, 1000),
+    rawResponse,
+    rawResponseJson,
+    pushedBy: String(entry?.pushedBy || '').slice(0, 200),
+    pushedByEmail: String(entry?.pushedByEmail || '').slice(0, 200),
+    pushedByRole: String(entry?.pushedByRole || 'IT').slice(0, 30)
+  };
+
+  fallbackCwmsPushLogs.unshift(normalized);
+  if (fallbackCwmsPushLogs.length > 2000) {
+    fallbackCwmsPushLogs = fallbackCwmsPushLogs.slice(0, 2000);
+  }
+  saveJsonStore(CWMS_PUSH_LOGS_STORE_PATH, fallbackCwmsPushLogs);
+
+  await connectToFabricFast(1500);
+  if (pool && pool.connected) {
+    try {
+      await ensureFabricSchema(pool);
+      await upsertCwmsPushLogWithPool(pool, normalized);
+    } catch (err) {
+      console.warn('[Microsoft Fabric] CWMS push log sync error:', err.message);
+    }
+  }
+  return normalized;
+};
+
+export const dbGetCwmsPushLogs = async ({ workerId = '', siteCode = '', status = '', batchId = '', search = '', limit = 500 } = {}) => {
+  const safeLimit = Math.min(2000, Math.max(1, Number(limit) || 500));
+  const byId = new Map();
+  for (const item of fallbackCwmsPushLogs) {
+    if (item?.id) {
+      byId.set(item.id, {
+        ...item,
+        rawResponse: parseRawResponseSafe(item.rawResponseJson, item.rawResponse)
+      });
+    }
+  }
+
+  await connectToFabricFast(1500);
+  if (pool && pool.connected) {
+    try {
+      await ensureFabricSchema(pool);
+      const req = new sql.Request(pool);
+      const clauses = [];
+      if (workerId) {
+        req.input('workerId', sql.VarChar(50), clipStr(workerId, 50));
+        clauses.push('workerId = @workerId');
+      }
+      if (siteCode) {
+        req.input('siteCode', sql.VarChar(20), clipStr(siteCode, 20));
+        clauses.push('siteCode = @siteCode');
+      }
+      if (status) {
+        req.input('status', sql.VarChar(30), clipStr(status.toUpperCase(), 30));
+        clauses.push('status = @status');
+      }
+      if (batchId) {
+        req.input('batchId', sql.VarChar(80), clipStr(batchId, 80));
+        clauses.push('batchId = @batchId');
+      }
+      const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const qRes = await req.query(`SELECT TOP ${safeLimit} * FROM dbo.CwmsPushLogs ${whereSql} ORDER BY timestamp DESC;`);
+      for (const row of qRes?.recordset || []) {
+        byId.set(row.id, {
+          id: row.id,
+          timestamp: row.timestamp,
+          batchId: row.batchId || 'SINGLE',
+          workerId: row.workerId || '',
+          assignedWorkerId: row.assignedWorkerId || '',
+          workerName: row.workerName || '',
+          contractorName: row.contractorName || '',
+          contractorCode: row.contractorCode || '',
+          siteCode: row.siteCode || '',
+          deptCode: row.deptCode || '',
+          divisionCode: row.divisionCode || '',
+          designationCode: row.designationCode || '',
+          categoryCode: row.categoryCode || '',
+          status: row.status || 'FAILED',
+          apiStatus: row.apiStatus ?? null,
+          message: row.message || '',
+          rawResponse: parseRawResponseSafe(row.rawResponseJson, null),
+          pushedBy: row.pushedBy || '',
+          pushedByEmail: row.pushedByEmail || '',
+          pushedByRole: row.pushedByRole || 'IT'
+        });
+      }
+    } catch (err) {
+      console.warn('[Microsoft Fabric] dbGetCwmsPushLogs fallback notice:', err.message);
+    }
+  }
+
+  const cleanWorkerId = String(workerId || '').trim();
+  const cleanSite = String(siteCode || '').trim();
+  const cleanStatus = String(status || '').trim().toUpperCase();
+  const cleanBatch = String(batchId || '').trim();
+  const cleanSearch = String(search || '').trim().toLowerCase();
+
+  return Array.from(byId.values())
+    .filter(item => {
+      if (cleanWorkerId && item.workerId !== cleanWorkerId) return false;
+      if (cleanSite && cleanSite !== 'ALL' && item.siteCode !== cleanSite) return false;
+      if (cleanStatus && cleanStatus !== 'ALL' && String(item.status || '').toUpperCase() !== cleanStatus) return false;
+      if (cleanBatch && item.batchId !== cleanBatch) return false;
+      if (cleanSearch) {
+        const hay = `${item.workerId} ${item.assignedWorkerId} ${item.workerName} ${item.contractorName} ${item.siteCode} ${item.message} ${item.batchId}`.toLowerCase();
+        if (!hay.includes(cleanSearch)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+    .slice(0, safeLimit);
+};
+
+export const dbSyncCwmsPushLogsBatch = async (logs = []) => {
+  const source = Array.isArray(logs) && logs.length > 0 ? logs : fallbackCwmsPushLogs;
+  await connectToFabricFast(3000);
+  if (!pool || !pool.connected) return { count: source.length, inserted: 0, synced: false };
+  await ensureFabricSchema(pool);
+  const existingRes = await pool.request().query('SELECT id FROM dbo.CwmsPushLogs;');
+  const existingIds = new Set((existingRes?.recordset || []).map(r => String(r.id)));
+  let inserted = 0;
+  for (const item of source) {
+    if (!item?.id || existingIds.has(String(item.id))) continue;
+    await upsertCwmsPushLogWithPool(pool, item);
+    existingIds.add(String(item.id));
+    inserted += 1;
+  }
+  return { count: source.length, inserted, synced: true };
 };
 
 export const getActiveFabricPool = async () => {

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Fingerprint, CheckCircle2, ShieldCheck, UserCheck, UploadCloud, RefreshCw, AlertCircle } from 'lucide-react';
+import { Fingerprint, CheckCircle2, ShieldCheck, UserCheck, UploadCloud, RefreshCw, AlertCircle, History, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { ROLES } from '../../types/constants';
@@ -7,7 +7,7 @@ import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 
 export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser, currentRole } = useAuth();
-  const { updateWorkerPhoto, pushWorkerToCwms } = useWorkers();
+  const { updateWorkerPhoto, pushWorkerToCwms, fetchCwmsLogs } = useWorkers();
   const isITRole = currentRole === ROLES.IT;
   const loggedInIT = currentUser?.name
     ? `${currentUser.name}${currentUser.designation ? ` (${currentUser.designation})` : ''}`
@@ -31,8 +31,35 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPushingCwms, setIsPushingCwms] = useState(false);
   const [cwmsFeedback, setCwmsFeedback] = useState(null);
+  const [cwmsHistory, setCwmsHistory] = useState([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
+
+  useEffect(() => {
+    let cancelled = false;
+    setCwmsFeedback(null);
+    setExpandedHistoryId(null);
+    if (!worker?.id || !fetchCwmsLogs) {
+      setCwmsHistory([]);
+      return undefined;
+    }
+    setIsLoadingHistory(true);
+    fetchCwmsLogs({ workerId: worker.id, limit: 50 })
+      .then((rows) => {
+        if (!cancelled) setCwmsHistory(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (!cancelled) setCwmsHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingHistory(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [worker?.id, fetchCwmsLogs]);
 
   useEffect(() => {
     const serialized = JSON.stringify(initialData || null);
@@ -60,6 +87,11 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
     setCwmsFeedback(null);
     try {
       const res = await pushWorkerToCwms(worker.id);
+      if (res?.logEntry) {
+        setCwmsHistory(prev => [res.logEntry, ...prev.filter(item => item.id !== res.logEntry.id)]);
+      } else if (fetchCwmsLogs) {
+        fetchCwmsLogs({ workerId: worker.id, limit: 50 }).then(rows => setCwmsHistory(Array.isArray(rows) ? rows : [])).catch(() => {});
+      }
       if (res?.ok) {
         setCwmsRegistered(true);
         const empCode = res.cwmsResult?.result?.emp_code || res.cwmsResult?.emp_code || worker.assignedWorkerId || '';
@@ -344,80 +376,186 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
             )}
           </div>
 
-          {/* Always-Visible CWMS API Result Viewing Block */}
+          {/* Always-Visible CWMS API Result Viewing Block + Saved Call Log */}
           {(() => {
-            const hasResult = Boolean(cwmsFeedback || worker?.it?.cwmsLastMessage || worker?.it?.cwmsSyncedAt);
+            const latestSavedLog = cwmsHistory[0] || null;
+            const hasResult = Boolean(cwmsFeedback || latestSavedLog || worker?.it?.cwmsLastMessage || worker?.it?.cwmsSyncedAt);
             const isErr = cwmsFeedback
               ? cwmsFeedback.type === 'error'
-              : worker?.it?.cwmsSyncStatus === 'FAILED';
-            const displayMsg = cwmsFeedback?.text || worker?.it?.cwmsLastMessage || 'No CWMS API push has been executed for this worker yet.';
+              : (latestSavedLog
+                ? String(latestSavedLog.status || '').toUpperCase() !== 'SYNCED'
+                : worker?.it?.cwmsSyncStatus === 'FAILED');
+            const displayMsg = cwmsFeedback?.text || latestSavedLog?.message || worker?.it?.cwmsLastMessage || 'No CWMS API push has been executed for this worker yet.';
             const statusLabel = cwmsFeedback?.status
               ? `HTTP / API Status ${cwmsFeedback.status}`
-              : (hasResult ? (isErr ? 'FAILED' : 'SYNCED') : 'AWAITING PUSH');
+              : latestSavedLog?.apiStatus
+                ? `${latestSavedLog.status} (${latestSavedLog.apiStatus})`
+                : (hasResult ? (isErr ? 'FAILED' : 'SYNCED') : 'AWAITING PUSH');
             const syncedEmpCode = cwmsFeedback?.empCode || (!isErr && hasResult ? worker?.assignedWorkerId : '');
-            const syncedAtDisplay = cwmsFeedback?.timestamp || (worker?.it?.cwmsSyncedAt ? new Date(worker.it.cwmsSyncedAt).toLocaleString('en-IN') : '');
+            const syncedAtDisplay = cwmsFeedback?.timestamp
+              || (latestSavedLog?.timestamp ? new Date(latestSavedLog.timestamp).toLocaleString('en-IN') : '')
+              || (worker?.it?.cwmsSyncedAt ? new Date(worker.it.cwmsSyncedAt).toLocaleString('en-IN') : '');
+            const persistedRawJson = cwmsFeedback?.rawJson || latestSavedLog?.rawResponse || worker?.it?.cwmsLastResponse || null;
 
             return (
-              <div
-                id="cwms-api-response-banner"
-                style={{
-                  marginTop: '0.75rem',
-                  padding: '0.75rem 0.9rem',
-                  borderRadius: 'var(--radius-sm)',
-                  border: `1px solid ${!hasResult ? 'var(--border-medium)' : (isErr ? 'var(--danger-border)' : 'var(--success-border)')}`,
-                  backgroundColor: !hasResult ? 'var(--bg-surface-subtle)' : (isErr ? 'var(--danger-bg)' : 'var(--success-bg)'),
-                  color: !hasResult ? 'var(--text-secondary)' : (isErr ? 'var(--danger-text)' : 'var(--success-text)'),
-                  fontSize: '0.78rem',
-                  lineHeight: 1.45
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', fontWeight: 800, marginBottom: '0.25rem' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                    {!hasResult ? (
-                      <UploadCloud size={14} />
-                    ) : isErr ? (
-                      <AlertCircle size={14} />
-                    ) : (
-                      <CheckCircle2 size={14} />
+              <>
+                <div
+                  id="cwms-api-response-banner"
+                  style={{
+                    marginTop: '0.75rem',
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: 'var(--radius-sm)',
+                    border: `1px solid ${!hasResult ? 'var(--border-medium)' : (isErr ? 'var(--danger-border)' : 'var(--success-border)')}`,
+                    backgroundColor: !hasResult ? 'var(--bg-surface-subtle)' : (isErr ? 'var(--danger-bg)' : 'var(--success-bg)'),
+                    color: !hasResult ? 'var(--text-secondary)' : (isErr ? 'var(--danger-text)' : 'var(--success-text)'),
+                    fontSize: '0.78rem',
+                    lineHeight: 1.45
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', fontWeight: 800, marginBottom: '0.25rem' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                      {!hasResult ? (
+                        <UploadCloud size={14} />
+                      ) : isErr ? (
+                        <AlertCircle size={14} />
+                      ) : (
+                        <CheckCircle2 size={14} />
+                      )}
+                      <span>
+                        CWMS API Result Viewer — {statusLabel}
+                      </span>
+                    </span>
+                    {syncedAtDisplay && (
+                      <span style={{ fontSize: '0.7rem', opacity: 0.85, fontFamily: 'var(--font-family-mono)' }}>
+                        {syncedAtDisplay}
+                      </span>
                     )}
-                    <span>
-                      CWMS API Result Viewer — {statusLabel}
-                    </span>
-                  </span>
-                  {syncedAtDisplay && (
-                    <span style={{ fontSize: '0.7rem', opacity: 0.85, fontFamily: 'var(--font-family-mono)' }}>
-                      {syncedAtDisplay}
-                    </span>
+                  </div>
+
+                  <div style={{ fontWeight: 600 }}>{displayMsg}</div>
+
+                  {syncedEmpCode && (
+                    <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
+                      Employee Code: {syncedEmpCode}
+                    </div>
+                  )}
+
+                  {persistedRawJson && (
+                    <pre style={{
+                      marginTop: '0.5rem',
+                      marginBottom: 0,
+                      padding: '0.55rem 0.7rem',
+                      borderRadius: '6px',
+                      backgroundColor: 'rgba(15, 23, 42, 0.08)',
+                      border: '1px solid rgba(15, 23, 42, 0.12)',
+                      fontSize: '0.72rem',
+                      fontFamily: 'var(--font-family-mono)',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: '220px',
+                      overflowY: 'auto'
+                    }}>
+                      {JSON.stringify(persistedRawJson, null, 2)}
+                    </pre>
                   )}
                 </div>
 
-                <div style={{ fontWeight: 600 }}>{displayMsg}</div>
+                {/* Persistent Per-Worker API Call History Log */}
+                {(cwmsHistory.length > 0 || isLoadingHistory) && (
+                  <div
+                    id="cwms-worker-api-history"
+                    style={{
+                      marginTop: '0.75rem',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-light)',
+                      backgroundColor: 'var(--bg-surface-subtle)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.45rem' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                        <History size={14} aria-hidden="true" />
+                        <span>Saved API Call History ({cwmsHistory.length})</span>
+                      </span>
+                      {isLoadingHistory && (
+                        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Loading logs...</span>
+                      )}
+                    </div>
 
-                {syncedEmpCode && (
-                  <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>
-                    Employee Code: {syncedEmpCode}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '220px', overflowY: 'auto' }}>
+                      {cwmsHistory.map(log => {
+                        const ok = String(log.status || '').toUpperCase() === 'SYNCED';
+                        const isOpen = expandedHistoryId === log.id;
+                        const rawObj = log.rawResponse || (() => {
+                          if (!log.rawResponseJson) return null;
+                          try { return JSON.parse(log.rawResponseJson); } catch { return null; }
+                        })();
+                        return (
+                          <div
+                            key={log.id}
+                            style={{
+                              padding: '0.45rem 0.65rem',
+                              borderRadius: '6px',
+                              border: `1px solid ${ok ? 'var(--success-border)' : 'var(--danger-border)'}`,
+                              backgroundColor: 'var(--bg-surface)',
+                              fontSize: '0.74rem'
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                <span className={`badge ${ok ? 'badge-success' : 'badge-danger'}`} style={{ fontSize: '0.64rem' }}>
+                                  {log.status} {log.apiStatus ? `(${log.apiStatus})` : ''}
+                                </span>
+                                <span style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                  Site {log.siteCode || '—'} • {log.batchId || 'SINGLE'}
+                                </span>
+                                {log.pushedBy && (
+                                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>by {log.pushedBy}</span>
+                                )}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'var(--font-family-mono)' }}>
+                                  {log.timestamp ? new Date(log.timestamp).toLocaleString('en-IN') : ''}
+                                </span>
+                                {rawObj && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.12rem 0.45rem', fontSize: '0.66rem', minHeight: '26px' }}
+                                    onClick={() => setExpandedHistoryId(isOpen ? null : log.id)}
+                                  >
+                                    {isOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                                    <span>{isOpen ? 'Hide' : 'JSON'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ marginTop: '0.2rem', fontWeight: 600, color: ok ? 'var(--text-primary)' : 'var(--danger-text)', wordBreak: 'break-word' }}>
+                              {log.message}
+                            </div>
+                            {isOpen && rawObj && (
+                              <pre style={{
+                                marginTop: '0.35rem',
+                                marginBottom: 0,
+                                padding: '0.45rem 0.6rem',
+                                borderRadius: '6px',
+                                backgroundColor: 'var(--bg-surface-subtle)',
+                                border: '1px solid var(--border-light)',
+                                fontSize: '0.7rem',
+                                fontFamily: 'var(--font-family-mono)',
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-word'
+                              }}>
+                                {JSON.stringify(rawObj, null, 2)}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
-
-                {cwmsFeedback?.rawJson && (
-                  <pre style={{
-                    marginTop: '0.5rem',
-                    marginBottom: 0,
-                    padding: '0.55rem 0.7rem',
-                    borderRadius: '6px',
-                    backgroundColor: 'rgba(15, 23, 42, 0.08)',
-                    border: '1px solid rgba(15, 23, 42, 0.12)',
-                    fontSize: '0.72rem',
-                    fontFamily: 'var(--font-family-mono)',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    maxHeight: '220px',
-                    overflowY: 'auto'
-                  }}>
-                    {JSON.stringify(cwmsFeedback.rawJson, null, 2)}
-                  </pre>
-                )}
-              </div>
+              </>
             );
           })()}
         </div>
