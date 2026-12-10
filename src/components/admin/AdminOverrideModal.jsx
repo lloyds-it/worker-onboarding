@@ -3,6 +3,7 @@ import { ShieldAlert, X, CheckCircle2 } from 'lucide-react';
 import { STAGES, STAGE_META } from '../../types/constants';
 import { useWorkers } from '../../context/WorkerContext';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { ModalDialog } from '../common/ModalDialog';
 
 export const AdminOverrideModal = ({ worker, onClose }) => {
   const { adminOverrideWorker } = useWorkers();
@@ -23,22 +24,25 @@ export const AdminOverrideModal = ({ worker, onClose }) => {
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" style={{ maxWidth: '550px' }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <ShieldAlert size={22} color="var(--brand-primary)" />
-            <div>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 800 }}>Admin Stage Override Authority</h3>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Target: {worker.hr?.fullName} ({worker.assignedWorkerId || worker.id})
-              </span>
-            </div>
+    <ModalDialog
+      onClose={onClose}
+      ariaLabelledBy="admin-override-modal-title"
+      contentStyle={{ maxWidth: '550px' }}
+    >
+      <div className="modal-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <ShieldAlert size={22} color="var(--brand-primary)" aria-hidden="true" />
+          <div>
+            <h3 id="admin-override-modal-title" style={{ fontSize: '1.1rem', fontWeight: 800 }}>Admin Stage Override Authority</h3>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Target: {worker.hr?.fullName} ({worker.assignedWorkerId || worker.id})
+            </span>
           </div>
-          <button onClick={onClose} style={{ color: 'var(--text-muted)' }}>
-            <X size={20} />
-          </button>
         </div>
+        <button type="button" className="modal-close-btn" aria-label="Close override modal" onClick={onClose}>
+          <X size={20} />
+        </button>
+      </div>
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
@@ -107,7 +111,6 @@ export const AdminOverrideModal = ({ worker, onClose }) => {
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };

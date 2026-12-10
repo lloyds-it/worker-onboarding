@@ -20,7 +20,8 @@ import {
   Trash2,
   Briefcase,
   Menu,
-  Clock
+  Clock,
+  X
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -47,23 +48,29 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
   } = useWorkers();
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [showDbPopover, setShowDbPopover] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const dropdownRef = useRef(null);
+  const dbStatusRef = useRef(null);
 
-  // Close dropdown on outside click or Escape key
+  // Close dropdown and status popover on outside click or Escape key
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setIsDropdownOpen(false);
       }
+      if (dbStatusRef.current && !dbStatusRef.current.contains(e.target)) {
+        setShowDbPopover(false);
+      }
     };
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setIsDropdownOpen(false);
+        setShowDbPopover(false);
       }
     };
-    if (isDropdownOpen) {
+    if (isDropdownOpen || showDbPopover) {
       document.addEventListener('mousedown', handleOutsideClick);
       document.addEventListener('keydown', handleKeyDown);
     }
@@ -71,7 +78,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isDropdownOpen]);
+  }, [isDropdownOpen, showDbPopover]);
 
   const getRoleBadgeStyle = (role) => {
     switch (role) {
@@ -111,6 +118,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
           {onToggleMobileSidebar && (
             <button
               id="btn-header-mobile-menu"
+              type="button"
               className="header-collapse-btn header-mobile-menu-btn"
               onClick={onToggleMobileSidebar}
               title="Open Navigation Menu"
@@ -124,6 +132,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
           {onToggleSidebarCollapse && (
             <button
               id="btn-header-collapse"
+              type="button"
               className="header-collapse-btn header-desktop-collapse-btn"
               onClick={onToggleSidebarCollapse}
               title={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
@@ -153,22 +162,24 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
           {/* Global Quick Search (hidden on KPI-only Leadership login) */}
           {currentRole !== ROLES.LEADERSHIP && (
             <div className="header-search-box">
-              <Search size={16} className="search-icon" />
+              <Search size={16} className="search-icon" aria-hidden="true" />
               <input
                 id="worker-quick-search"
                 type="text"
+                aria-label="Quick search workers by name, employee ID, Aadhaar, or contractor"
                 placeholder="Search by name, Emp ID, Aadhaar, contractor..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
               {searchQuery && (
                 <button
+                  type="button"
                   className="search-clear-btn"
                   onClick={() => setSearchQuery('')}
                   title="Clear search"
                   aria-label="Clear search"
                 >
-                  ×
+                  <X size={14} />
                 </button>
               )}
             </div>
@@ -201,17 +212,50 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
               <span>{isFlushingOutbox ? 'Syncing Queue...' : `Pending Sync (${pendingOutboxCount})`}</span>
             </button>
           )}
-          {/* Database Connection Health Pill */}
-          <div
-            className={`db-status-pill ${isFabricOnline ? 'online' : 'fallback'}`}
-            title={
-              isFabricOnline
-                ? `Connected to Microsoft Fabric SQL (${fabricStatus?.fabric?.database || 'Live'})`
-                : `Running in Hybrid Local Fallback Mode${fabricStatus?.fabric?.error ? `: ${fabricStatus.fabric.error}` : ''}`
-            }
-          >
-            <span className="db-status-dot" />
-            <span className="db-status-pill-text">{fabricModeLabel}</span>
+          {/* Database Connection Health Pill (tap/keyboard accessible popover) */}
+          <div ref={dbStatusRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className={`db-status-pill ${isFabricOnline ? 'online' : 'fallback'}`}
+              onClick={() => setShowDbPopover(prev => !prev)}
+              aria-expanded={showDbPopover}
+              aria-label={`Database connection status: ${fabricModeLabel}`}
+              title={
+                isFabricOnline
+                  ? `Connected to Microsoft Fabric SQL (${fabricStatus?.fabric?.database || 'Live'})`
+                  : `Running in Hybrid Local Fallback Mode${fabricStatus?.fabric?.error ? `: ${fabricStatus.fabric.error}` : ''}`
+              }
+            >
+              <span className="db-status-dot" />
+              <span className="db-status-pill-text">{fabricModeLabel}</span>
+            </button>
+            {showDbPopover && (
+              <div
+                role="status"
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 8px)',
+                  right: 0,
+                  width: 'min(260px, calc(100vw - 2rem))',
+                  padding: '0.65rem 0.8rem',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border-medium)',
+                  boxShadow: 'var(--shadow-lg)',
+                  zIndex: 'var(--z-dropdown)',
+                  fontSize: '0.76rem',
+                  color: 'var(--text-secondary)',
+                  lineHeight: 1.4
+                }}
+              >
+                <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.2rem' }}>
+                  {fabricModeLabel}
+                </div>
+                {isFabricOnline
+                  ? `Connected to Microsoft Fabric SQL (${fabricStatus?.fabric?.database || 'Live'}).`
+                  : `Operating in local fallback mode.${fabricStatus?.fabric?.error ? ` ${fabricStatus.fabric.error}` : ''}`}
+              </div>
+            )}
           </div>
 
           {/* Live Database Sync Button */}
@@ -237,6 +281,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
           {/* Compact Theme Toggle */}
           <button
             id="btn-header-theme-toggle"
+            type="button"
             className="header-icon-btn"
             onClick={toggleTheme}
             title={isDark ? "Switch to Day Mode" : "Switch to Night Mode"}
@@ -300,18 +345,34 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
 
             {/* Profile Dropdown Menu */}
             {isDropdownOpen && (
-              <div className="header-profile-dropdown" style={{
-                position: 'absolute',
-                top: 'calc(100% + 8px)',
-                right: 0,
-                width: 'min(260px, calc(100vw - 1.5rem))',
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-medium)',
-                borderRadius: '12px',
-                boxShadow: 'var(--shadow-lg, 0 10px 25px -5px rgba(0,0,0,0.2))',
-                zIndex: 100,
-                padding: '0.65rem'
-              }}>
+              <div
+                role="menu"
+                aria-label="Account options"
+                className="header-profile-dropdown"
+                onKeyDown={(e) => {
+                  const items = Array.from(e.currentTarget.querySelectorAll('[role="menuitem"]'));
+                  const idx = items.indexOf(document.activeElement);
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    items[(idx + 1) % items.length]?.focus();
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    items[(idx - 1 + items.length) % items.length]?.focus();
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 8px)',
+                  right: 0,
+                  width: 'min(260px, calc(100vw - 1.5rem))',
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border-medium)',
+                  borderRadius: '12px',
+                  boxShadow: 'var(--shadow-lg, 0 10px 25px -5px rgba(0,0,0,0.2))',
+                  zIndex: 'var(--z-dropdown)',
+                  padding: '0.65rem'
+                }}
+              >
                 <div style={{
                   padding: '0.5rem 0.65rem 0.75rem 0.65rem',
                   borderBottom: '1px solid var(--border-light)',
@@ -361,6 +422,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setIsDropdownOpen(false);
                     setShowPasswordModal(true);
@@ -388,6 +450,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setIsDropdownOpen(false);
                     setShowSignatureModal(true);
@@ -415,6 +478,7 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setIsDropdownOpen(false);
                     if (clearLocalCache) clearLocalCache();
@@ -444,7 +508,9 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
                 <div style={{ height: '1px', backgroundColor: 'var(--border-light)', margin: '0.4rem 0' }} />
 
                 <button
+                  id="btn-logout"
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setIsDropdownOpen(false);
                     logout();
@@ -472,17 +538,6 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
               </div>
             )}
           </div>
-
-          {/* Direct Sign Out Button */}
-          <button
-            id="btn-logout"
-            className="header-logout-btn"
-            onClick={logout}
-            title="Sign out of current session"
-          >
-            <LogOut size={15} />
-            <span>Sign Out</span>
-          </button>
         </div>
       </header>
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Key, Eye, EyeOff, ShieldCheck, Check, X, RefreshCw, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS } from '../../types/constants';
+import { ModalDialog } from './ModalDialog';
 
 export const ChangePasswordModal = ({ 
   isOpen, 
@@ -121,53 +122,53 @@ export const ChangePasswordModal = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose} style={{ zIndex: 100 }}>
-      <div 
-        className="modal-content" 
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: '480px', width: '100%', borderRadius: '14px', overflow: 'hidden' }}
-      >
-        {/* Header */}
-        <div style={{
-          padding: '1.25rem 1.5rem',
-          borderBottom: '1px solid var(--border-light)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          background: 'var(--bg-surface-subtle)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(220, 38, 38, 0.1)',
-              color: 'var(--brand-primary)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <Key size={18} />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                {isAdminReset ? 'Reset Staff Password' : 'Change Password'}
-              </h3>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                {isAdminReset ? `Administrative override for ${userToUpdate.name}` : 'Update your account credentials'}
-              </span>
-            </div>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="change-password-modal-title"
+      contentStyle={{ maxWidth: '480px', borderRadius: '14px', overflow: 'hidden' }}
+    >
+      {/* Header */}
+      <div style={{
+        padding: '1.25rem 1.5rem',
+        borderBottom: '1px solid var(--border-light)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        background: 'var(--bg-surface-subtle)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '8px',
+            backgroundColor: 'rgba(220, 38, 38, 0.1)',
+            color: 'var(--brand-primary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}>
+            <Key size={18} aria-hidden="true" />
           </div>
-
-          <button 
-            className="btn btn-secondary" 
-            onClick={onClose}
-            style={{ padding: '0.35rem 0.5rem', borderRadius: '6px' }}
-            aria-label="Close modal"
-          >
-            <X size={16} />
-          </button>
+          <div>
+            <h3 id="change-password-modal-title" style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+              {isAdminReset ? 'Reset Staff Password' : 'Change Password'}
+            </h3>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              {isAdminReset ? `Administrative override for ${userToUpdate.name}` : 'Update your account credentials'}
+            </span>
+          </div>
         </div>
+
+        <button
+          type="button"
+          className="modal-close-btn"
+          onClick={onClose}
+          aria-label="Close change password modal"
+        >
+          <X size={16} />
+        </button>
+      </div>
 
         {/* User Badge Info */}
         <div style={{
@@ -414,7 +415,6 @@ export const ChangePasswordModal = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };

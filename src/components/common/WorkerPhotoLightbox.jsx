@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Download, X, Upload, User } from 'lucide-react';
+import { ModalDialog } from './ModalDialog';
 
 export const getWorkerPhotoFilename = (worker, fallbackId = '') => {
   const rawId = String(
@@ -59,15 +60,6 @@ export const WorkerPhotoLightbox = ({
   workerId = '',
   onReplacePhoto = null
 }) => {
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
-
   if (!isOpen || !photo) return null;
 
   const displayName = worker?.hr?.fullName || workerName || 'Worker Portrait';
@@ -75,72 +67,60 @@ export const WorkerPhotoLightbox = ({
   const downloadFileBase = getWorkerPhotoFilename(worker, workerId);
 
   return (
-    <div
-      className="no-print"
-      onClick={() => onClose?.()}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.8)',
-        backdropFilter: 'blur(3px)',
-        zIndex: 9999,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '1.25rem'
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={() => onClose?.()}
+      elevated={true}
+      overlayClassName="no-print"
+      ariaLabelledBy="photo-lightbox-title"
+      overlayStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.8)' }}
+      contentStyle={{
+        border: '1px solid var(--border-medium, #CBD5E1)',
+        maxWidth: '520px',
+        borderRadius: '14px'
       }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          backgroundColor: 'var(--bg-surface, #FFFFFF)',
-          borderRadius: '14px',
-          border: '1px solid var(--border-medium, #CBD5E1)',
-          maxWidth: '520px',
-          width: '100%',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
-          overflow: 'hidden'
-        }}
-      >
-        {/* Modal Header */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0.9rem 1.25rem',
-          borderBottom: '1px solid var(--border-light, #E2E8F0)',
-          backgroundColor: 'var(--bg-surface-subtle, #F8FAFC)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
-            <User size={18} color="var(--brand-primary, #E82329)" />
-            <div style={{ minWidth: 0 }}>
-              <div style={{
+      {/* Modal Header */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '0.9rem 1.25rem',
+        borderBottom: '1px solid var(--border-light, #E2E8F0)',
+        backgroundColor: 'var(--bg-surface-subtle, #F8FAFC)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+          <User size={18} color="var(--brand-primary, #E82329)" aria-hidden="true" />
+          <div style={{ minWidth: 0 }}>
+            <div
+              id="photo-lightbox-title"
+              style={{
                 fontWeight: 800,
                 fontSize: '0.95rem',
                 color: 'var(--text-primary, #0F172A)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis'
-              }}>
-                {displayName}
-              </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748B)', fontFamily: 'var(--font-family-mono)' }}>
-                Worker ID: <strong>{displayId}</strong>
-                {worker?.id && worker?.assignedWorkerId && worker.id !== worker.assignedWorkerId ? ` • Ref: ${worker.id}` : ''}
-              </div>
+              }}
+            >
+              {displayName}
+            </div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #475569)', fontFamily: 'var(--font-family-mono)' }}>
+              Worker ID: <strong>{displayId}</strong>
+              {worker?.id && worker?.assignedWorkerId && worker.id !== worker.assignedWorkerId ? ` • Ref: ${worker.id}` : ''}
             </div>
           </div>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ padding: '0.35rem 0.55rem' }}
-            onClick={() => onClose?.()}
-            aria-label="Close photo preview"
-          >
-            <X size={16} />
-          </button>
         </div>
+
+        <button
+          type="button"
+          className="modal-close-btn"
+          onClick={() => onClose?.()}
+          aria-label="Close photo preview"
+        >
+          <X size={16} />
+        </button>
+      </div>
 
         {/* Enlarged Photo Preview */}
         <div style={{
@@ -213,7 +193,6 @@ export const WorkerPhotoLightbox = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };

@@ -7,6 +7,7 @@ import {
 import { useWorkers } from '../../context/WorkerContext';
 import { DropdownMastersTab } from './DropdownMastersTab';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { ModalDialog } from '../common/ModalDialog';
 
 // ─── Fallback Department options ─────────────────────────────────────────────
 const DEFAULT_DEPARTMENTS = ['Civil', 'Mechanical', 'Electrical', 'Other'];
@@ -104,56 +105,45 @@ const ContractorModal = ({ contractor, locations = [], departments = DEFAULT_DEP
   );
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 1000,
-      backgroundColor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      padding: '1rem', overflowY: 'auto'
-    }}>
+    <ModalDialog
+      onClose={onClose}
+      ariaLabelledBy="contractor-form-modal-title"
+      contentStyle={{ maxWidth: '860px', overflowY: 'auto' }}
+    >
+      {/* Modal Header */}
       <div style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderRadius: 'var(--radius-lg)',
-        border: '1px solid var(--border-medium)',
-        boxShadow: 'var(--shadow-xl)',
-        width: '100%', maxWidth: '860px',
-        maxHeight: '90vh', overflowY: 'auto',
-        display: 'flex', flexDirection: 'column'
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '1.25rem 1.5rem',
+        borderBottom: '1px solid var(--border-light)',
+        position: 'sticky', top: 0, zIndex: 2,
+        backgroundColor: 'var(--bg-surface)'
       }}>
-        {/* Modal Header */}
-        <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '1.25rem 1.5rem',
-          borderBottom: '1px solid var(--border-light)',
-          position: 'sticky', top: 0, zIndex: 2,
-          backgroundColor: 'var(--bg-surface)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{
-              padding: '0.5rem', borderRadius: '8px',
-              backgroundColor: 'var(--brand-primary)', color: '#FFF'
-            }}>
-              <Building2 size={18} />
-            </div>
-            <div>
-              <h2 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                {contractor ? 'Edit Contractor' : 'Add New Contractor'}
-              </h2>
-              <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '1px' }}>
-                All registered contractor/agency company details
-              </p>
-            </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{
+            padding: '0.5rem', borderRadius: '8px',
+            backgroundColor: 'var(--brand-primary)', color: '#FFF'
+          }}>
+            <Building2 size={18} aria-hidden="true" />
           </div>
-          <button
-            onClick={onClose}
-            style={{
-              padding: '0.4rem', borderRadius: '6px', cursor: 'pointer',
-              color: 'var(--text-muted)', border: '1px solid var(--border-light)',
-              backgroundColor: 'transparent', display: 'flex', alignItems: 'center'
-            }}
-          >
-            <X size={18} />
-          </button>
+          <div>
+            <h2 id="contractor-form-modal-title" style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+              {contractor ? 'Edit Contractor' : 'Add New Contractor'}
+            </h2>
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '1px' }}>
+              All registered contractor/agency company details
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          className="modal-close-btn"
+          aria-label="Close contractor modal"
+          onClick={onClose}
+          style={{ border: '1px solid var(--border-light)' }}
+        >
+          <X size={18} />
+        </button>
+      </div>
 
         {/* Modal Body */}
         <form onSubmit={handleSubmit} style={{ padding: '1.5rem', flex: 1 }}>
@@ -277,53 +267,51 @@ const ContractorModal = ({ contractor, locations = [], departments = DEFAULT_DEP
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };
 
 // ─── Delete Confirm Modal ────────────────────────────────────────────────────
 const DeleteConfirm = ({ contractor, onConfirm, onCancel }) => (
-  <div style={{
-    position: 'fixed', inset: 0, zIndex: 1100,
-    backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)',
-    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
-  }}>
-    <div style={{
-      backgroundColor: 'var(--bg-surface)',
-      borderRadius: 'var(--radius-lg)',
+  <ModalDialog
+    elevated={true}
+    onClose={onCancel}
+    ariaLabelledBy="delete-contractor-title"
+    contentStyle={{
       border: '1px solid var(--danger-border)',
-      boxShadow: 'var(--shadow-xl)',
-      padding: '2rem', maxWidth: '440px', width: '100%', textAlign: 'center'
+      padding: '2rem',
+      maxWidth: '440px',
+      textAlign: 'center'
+    }}
+  >
+    <div style={{
+      width: '52px', height: '52px', borderRadius: '50%',
+      backgroundColor: 'var(--danger-bg)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      margin: '0 auto 1rem'
     }}>
-      <div style={{
-        width: '52px', height: '52px', borderRadius: '50%',
-        backgroundColor: 'var(--danger-bg)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        margin: '0 auto 1rem'
-      }}>
-        <Trash2 size={22} color="var(--danger-solid)" />
-      </div>
-      <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
-        Remove Contractor?
-      </h3>
-      <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.5rem', lineHeight: 1.5 }}>
-        You are about to permanently remove <strong>{contractor.companyName}</strong> from the master list.
-        This cannot be undone.
-      </p>
-      <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
-        <button className="btn btn-secondary" onClick={onCancel}>Cancel</button>
-        <button
-          className="btn"
-          onClick={onConfirm}
-          style={{ backgroundColor: 'var(--danger-solid)', color: '#FFF', border: 'none' }}
-        >
-          <Trash2 size={15} />
-          <span>Yes, Remove</span>
-        </button>
-      </div>
+      <Trash2 size={22} color="var(--danger-solid)" aria-hidden="true" />
     </div>
-  </div>
+    <h3 id="delete-contractor-title" style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+      Remove Contractor?
+    </h3>
+    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.5rem', lineHeight: 1.5 }}>
+      You are about to permanently remove <strong>{contractor.companyName}</strong> from the master list.
+      This cannot be undone.
+    </p>
+    <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
+      <button type="button" className="btn btn-secondary" onClick={onCancel}>Cancel</button>
+      <button
+        type="button"
+        className="btn"
+        onClick={onConfirm}
+        style={{ backgroundColor: 'var(--danger-solid)', color: '#FFF', border: 'none' }}
+      >
+        <Trash2 size={15} />
+        <span>Yes, Remove</span>
+      </button>
+    </div>
+  </ModalDialog>
 );
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
@@ -474,17 +462,21 @@ export const ContractorMaster = () => {
     <div>
       {/* Toast */}
       {toast && (
-        <div style={{
-          position: 'fixed', top: '1.25rem', right: '1.25rem', zIndex: 9999,
-          display: 'flex', alignItems: 'center', gap: '0.65rem',
-          padding: '0.85rem 1.25rem',
-          backgroundColor: toast.type === 'danger' ? 'var(--danger-solid)' : 'var(--success-solid)',
-          color: '#FFF',
-          borderRadius: 'var(--radius-md)',
-          boxShadow: 'var(--shadow-lg)',
-          fontWeight: 600, fontSize: '0.875rem',
-          animation: 'slideIn 0.3s ease'
-        }}>
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed', top: '1.25rem', right: '1.25rem', zIndex: 'var(--z-toast, 1300)',
+            display: 'flex', alignItems: 'center', gap: '0.65rem',
+            padding: '0.85rem 1.25rem',
+            backgroundColor: toast.type === 'danger' ? 'var(--danger-solid)' : 'var(--success-solid)',
+            color: '#FFF',
+            borderRadius: 'var(--radius-md)',
+            boxShadow: 'var(--shadow-lg)',
+            fontWeight: 600, fontSize: '0.875rem',
+            animation: 'slideIn 0.3s ease'
+          }}
+        >
           {toast.type === 'danger' ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
           {toast.message}
         </div>
@@ -820,13 +812,16 @@ export const ContractorMaster = () => {
                   <React.Fragment key={c.id}>
                     <tr style={{ cursor: 'pointer' }}>
                       {/* Expand toggle */}
-                      <td>
+                      <td style={{ paddingLeft: '1rem' }}>
                         <button
+                          type="button"
                           onClick={() => toggleRow(c.id)}
+                          aria-expanded={expandedRow === c.id}
+                          aria-label={`${expandedRow === c.id ? 'Collapse' : 'Expand'} details for ${c.companyName}`}
                           style={{
                             background: 'none', border: 'none', cursor: 'pointer',
                             color: 'var(--text-muted)', display: 'flex', alignItems: 'center',
-                            padding: '0.25rem'
+                            padding: '0.35rem', borderRadius: '6px'
                           }}
                           title="View full details"
                         >
@@ -834,41 +829,54 @@ export const ContractorMaster = () => {
                         </button>
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)}>
+                      <td>
                         <span className="badge badge-info" style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.75rem' }}>
                           {c.contractorCode || '—'}
                         </span>
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)}>
-                        <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.875rem' }}>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => toggleRow(c.id)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            color: 'var(--text-primary)',
+                            fontSize: '0.875rem'
+                          }}
+                        >
                           {c.companyName}
-                        </div>
+                        </button>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '1px' }}>
                           ID: {c.id}
                         </div>
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)}>
+                      <td>
                         <span style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.78rem', fontWeight: 600 }}>
                           {c.licenseNo}
                         </span>
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)}>
+                      <td>
                         <DeptBadge dept={c.department} />
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)}>
+                      <td>
                         <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>{c.contactPerson}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{c.email || '—'}</div>
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)} style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.8rem' }}>
+                      <td style={{ fontFamily: 'var(--font-family-mono)', fontSize: '0.8rem' }}>
                         {c.contactMobile}
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)} style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      <td style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                         {c.validFrom && c.validUpto ? (
                           <div>
                             <div>{c.validFrom}</div>
@@ -877,7 +885,7 @@ export const ContractorMaster = () => {
                         ) : '—'}
                       </td>
 
-                      <td onClick={() => toggleRow(c.id)}>
+                      <td>
                         <StatusBadge status={c.status} />
                       </td>
 

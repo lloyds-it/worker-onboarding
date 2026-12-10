@@ -38,7 +38,8 @@ export const AdminDashboard = ({
   onNavigateToContractors,
   onNavigateToEmailReports
 }) => {
-  const { workers = [], contractors = [], locations = [], isSyncing } = useWorkers();
+  const { workers = [], contractors = [], locations = [], isSyncing, fabricStatus } = useWorkers();
+  const isFabricOnline = Boolean(fabricStatus?.isConnected || fabricStatus?.fabric?.isConnected);
 
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -194,9 +195,9 @@ export const AdminDashboard = ({
             <span style={{ fontSize: '0.75rem', color: '#CBD5E1' }}>
               {isSyncing && workers.length === 0
                 ? 'Syncing live database records...'
-                : (isLeadershipView
+                : isLeadershipView
                   ? 'Leadership Real-Time Workforce Telemetry'
-                  : 'System Health: Optimal (OWASP ASVS & WCAG Compliant)')}
+                  : (isFabricOnline ? 'Database Connection: Fabric SQL Live' : 'Database Connection: Hybrid Local Fallback')}
             </span>
           </div>
           <h2 style={{ fontSize: '1.6rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
@@ -212,12 +213,18 @@ export const AdminDashboard = ({
         </div>
 
         {!isLeadershipView && (
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {onNavigateToReports && (
+              <button type="button" className="btn btn-primary" onClick={onNavigateToReports}>
+                Executive Reports &amp; Excel
+              </button>
+            )}
             {onNavigateToIdCard && (
               <button
                 id="btn-admin-goto-idcards"
+                type="button"
                 className="btn btn-secondary"
-                style={{ backgroundColor: 'rgba(255,255,255,0.2)', color: '#FFF', borderColor: 'rgba(255,255,255,0.4)', display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700 }}
+                style={{ backgroundColor: 'rgba(255,255,255,0.14)', color: '#FFF', borderColor: 'rgba(255,255,255,0.32)', display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 600 }}
                 onClick={onNavigateToIdCard}
                 title="Generate Official Temporary Gate Pass ID Cards (Front & Back)"
               >
@@ -228,34 +235,32 @@ export const AdminDashboard = ({
             {onNavigateToUsers && (
               <button
                 id="btn-admin-goto-users"
+                type="button"
                 className="btn btn-secondary"
-                style={{ backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFF', borderColor: 'rgba(255,255,255,0.3)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}
+                style={{ backgroundColor: 'rgba(255,255,255,0.1)', color: '#FFF', borderColor: 'rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}
                 onClick={onNavigateToUsers}
               >
                 <UserCog size={16} />
-                <span>Staff &amp; Enterprise SSO</span>
-              </button>
-            )}
-            {onNavigateToReports && (
-              <button className="btn btn-primary" onClick={onNavigateToReports}>
-                Executive Reports &amp; Excel
+                <span>Staff &amp; SSO</span>
               </button>
             )}
             {onNavigateToEmailReports && (
               <button
                 id="btn-admin-goto-email-reports"
+                type="button"
                 className="btn btn-secondary"
-                style={{ backgroundColor: 'rgba(255,255,255,0.15)', color: '#FFF', borderColor: 'rgba(255,255,255,0.3)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}
+                style={{ backgroundColor: 'rgba(255,255,255,0.1)', color: '#FFF', borderColor: 'rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}
                 onClick={onNavigateToEmailReports}
               >
                 <Mail size={16} />
-                <span>Daily Email Reports</span>
+                <span>Daily Emails</span>
               </button>
             )}
             {onNavigateToAudit && (
               <button
+                type="button"
                 className="btn btn-secondary"
-                style={{ backgroundColor: 'rgba(255,255,255,0.1)', color: '#FFF', borderColor: 'rgba(255,255,255,0.2)' }}
+                style={{ backgroundColor: 'rgba(255,255,255,0.08)', color: '#FFF', borderColor: 'rgba(255,255,255,0.18)' }}
                 onClick={onNavigateToAudit}
               >
                 Audit Trail
@@ -356,10 +361,12 @@ export const AdminDashboard = ({
         {/* Dynamic Site / Contractor / Trade Filters */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem', paddingTop: '0.7rem', borderTop: '1px solid var(--border-light)' }}>
           <div>
-            <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
+            <label htmlFor="admin-filter-location" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
               PLANT LOCATION / SITE
             </label>
             <SearchableSelect
+              id="admin-filter-location"
+              aria-label="Filter by plant location or site"
               className="filter-select"
               value={selectedLocation}
               onChange={(e) => setSelectedLocation(e.target.value)}
@@ -372,10 +379,12 @@ export const AdminDashboard = ({
           </div>
 
           <div>
-            <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
+            <label htmlFor="admin-filter-contractor" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
               CONTRACTOR / AGENCY
             </label>
             <SearchableSelect
+              id="admin-filter-contractor"
+              aria-label="Filter by contractor or agency"
               className="filter-select"
               value={selectedContractor}
               onChange={(e) => setSelectedContractor(e.target.value)}
@@ -388,10 +397,12 @@ export const AdminDashboard = ({
           </div>
 
           <div>
-            <label style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
+            <label htmlFor="admin-filter-trade" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
               SKILL / TRADE CATEGORY
             </label>
             <SearchableSelect
+              id="admin-filter-trade"
+              aria-label="Filter by skill or trade category"
               className="filter-select"
               value={selectedTrade}
               onChange={(e) => setSelectedTrade(e.target.value)}

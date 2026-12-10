@@ -25,6 +25,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ChangePasswordModal } from '../common/ChangePasswordModal';
+import { ModalDialog } from '../common/ModalDialog';
 import {
   apiRequestPasswordReset,
   apiVerifyResetToken,
@@ -575,26 +576,29 @@ export const LoginPage = () => {
               color: 'var(--text-secondary)',
               margin: 0
             }}>
-              Sign in with your Login ID &amp; password — you will be automatically routed to your workspace
+              Sign in with your email ID or username &amp; password to open your workspace
             </p>
           </div>
 
           {/* Error Message Alert */}
           {errorMsg && (
-            <div style={{
-              backgroundColor: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-              borderRadius: '8px',
-              padding: '0.65rem 0.85rem',
-              marginBottom: '1rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              color: '#EF4444',
-              fontSize: '0.8rem',
-              fontWeight: 600
-            }}>
-              <AlertCircle size={16} style={{ flexShrink: 0 }} />
+            <div
+              role="alert"
+              style={{
+                backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                borderRadius: '8px',
+                padding: '0.65rem 0.85rem',
+                marginBottom: '1rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                color: '#EF4444',
+                fontSize: '0.8rem',
+                fontWeight: 600
+              }}
+            >
+              <AlertCircle size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
               <span>{errorMsg}</span>
             </div>
           )}
@@ -613,12 +617,13 @@ export const LoginPage = () => {
                   marginBottom: '0.35rem'
                 }}
               >
-                Email ID
+                Email ID or Username
               </label>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                 <User
                   size={15}
                   color="var(--text-muted)"
+                  aria-hidden="true"
                   style={{ position: 'absolute', left: '0.85rem', pointerEvents: 'none' }}
                 />
                 <input
@@ -628,35 +633,32 @@ export const LoginPage = () => {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Enter your email ID or username"
+                  placeholder="e.g. hr.officer or user@lloyds.in"
+                  className="form-input"
                   style={{
-                    width: '100%',
-                    padding: '0.65rem 0.85rem 0.65rem 2.45rem',
+                    paddingLeft: '2.45rem',
                     fontSize: '0.85rem',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    border: '1px solid var(--border-medium)',
-                    borderRadius: '8px',
-                    color: 'var(--text-primary)',
-                    outline: 'none',
-                    boxSizing: 'border-box'
+                    borderRadius: '8px'
                   }}
                 />
               </div>
 
               {/* Corporate Domain Auto-Detect Prompt (Disabled while SSO is inactive) */}
               {isSSOEnabled && isCorporateDomain && (
-                <div
+                <button
+                  type="button"
                   onClick={() => {
                     setSsoProvider('GOOGLE');
                     setShowSSOModal(true);
                   }}
                   style={{
+                    width: '100%',
                     marginTop: '0.4rem',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '0.4rem 0.65rem',
+                    padding: '0.45rem 0.65rem',
                     borderRadius: '6px',
                     backgroundColor: 'rgba(59, 130, 246, 0.1)',
                     border: '1px solid rgba(59, 130, 246, 0.25)',
@@ -665,21 +667,21 @@ export const LoginPage = () => {
                   }}
                   title="Authenticate via Google Workspace Single Sign-On (@lloyds.in)"
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <GoogleLogo size={13} />
                     <span>Company Account (<strong>@{detectedDomain}</strong>)</span>
-                  </div>
+                  </span>
                   <span style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
                     <span>Google SSO</span>
                     <ArrowRight size={11} />
                   </span>
-                </div>
+                </button>
               )}
             </div>
 
             {/* Password Field */}
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
                 <label
                   htmlFor="login-password"
                   style={{
@@ -690,7 +692,7 @@ export const LoginPage = () => {
                 >
                   Password
                 </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     onClick={() => {
@@ -708,10 +710,12 @@ export const LoginPage = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '0.25rem',
-                      padding: 0
+                      padding: '0.35rem 0.5rem',
+                      minHeight: '36px',
+                      borderRadius: '6px'
                     }}
                   >
-                    <Mail size={12} />
+                    <Mail size={12} aria-hidden="true" />
                     <span>Email Reset Link</span>
                   </button>
                   <button
@@ -727,10 +731,12 @@ export const LoginPage = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '0.25rem',
-                      padding: 0
+                      padding: '0.35rem 0.5rem',
+                      minHeight: '36px',
+                      borderRadius: '6px'
                     }}
                   >
-                    <Key size={12} />
+                    <Key size={12} aria-hidden="true" />
                     <span>Change Password</span>
                   </button>
                 </div>
@@ -740,6 +746,7 @@ export const LoginPage = () => {
                 <Lock
                   size={15}
                   color="var(--text-muted)"
+                  aria-hidden="true"
                   style={{ position: 'absolute', left: '0.85rem', pointerEvents: 'none' }}
                 />
                 <input
@@ -750,16 +757,12 @@ export const LoginPage = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter account password"
+                  className="form-input"
                   style={{
-                    width: '100%',
-                    padding: '0.65rem 2.45rem 0.65rem 2.45rem',
+                    paddingLeft: '2.45rem',
+                    paddingRight: '2.75rem',
                     fontSize: '0.85rem',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    border: '1px solid var(--border-medium)',
-                    borderRadius: '8px',
-                    color: 'var(--text-primary)',
-                    outline: 'none',
-                    boxSizing: 'border-box'
+                    borderRadius: '8px'
                   }}
                 />
                 <button
@@ -767,14 +770,17 @@ export const LoginPage = () => {
                   onClick={() => setShowPassword(!showPassword)}
                   style={{
                     position: 'absolute',
-                    right: '0.75rem',
+                    right: '0.25rem',
                     background: 'none',
                     border: 'none',
                     cursor: 'pointer',
                     color: 'var(--text-muted)',
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    padding: '3px'
+                    justifyContent: 'center',
+                    minWidth: '40px',
+                    minHeight: '40px',
+                    borderRadius: '6px'
                   }}
                   title={showPassword ? "Hide password" : "Show password"}
                   aria-label={showPassword ? "Hide password" : "Show password"}
@@ -863,8 +869,10 @@ export const LoginPage = () => {
             paddingTop: '0.85rem',
             borderTop: '1px solid var(--border-light)',
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: '0.5rem',
             fontSize: '0.725rem',
             color: 'var(--text-muted)'
           }}>
@@ -911,24 +919,34 @@ export const LoginPage = () => {
 
       {/* Request Password Reset Link Modal */}
       {showForgotModal && (
-        <div className="modal-overlay" onClick={() => setShowForgotModal(false)}>
-          <div className="modal-content" style={{ maxWidth: '440px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Mail size={18} color="#2563EB" />
-                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Send Password Reset Link</h3>
-              </div>
-              <button type="button" aria-label="Close password reset modal" onClick={() => setShowForgotModal(false)} style={{ color: 'var(--text-muted)' }}>
-                <X size={18} />
-              </button>
+        <ModalDialog
+          onClose={() => setShowForgotModal(false)}
+          ariaLabelledBy="forgot-modal-title"
+          contentStyle={{ maxWidth: '440px' }}
+        >
+          <div className="modal-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Mail size={18} color="#2563EB" aria-hidden="true" />
+              <h3 id="forgot-modal-title" style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Send Password Reset Link</h3>
             </div>
-            <form onSubmit={handleRequestResetLink}>
-              <div className="modal-body">
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-                  Enter your work email or username. We will email you a secure password reset link valid for 1 hour.
-                </p>
-                {forgotStatus.message && (
-                  <div style={{
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close password reset modal"
+              onClick={() => setShowForgotModal(false)}
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <form onSubmit={handleRequestResetLink}>
+            <div className="modal-body">
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+                Enter your work email or username. We will email you a secure password reset link valid for 1 hour.
+              </p>
+              {forgotStatus.message && (
+                <div
+                  role={forgotStatus.type === 'success' ? 'status' : 'alert'}
+                  style={{
                     padding: '0.65rem 0.85rem',
                     borderRadius: '8px',
                     marginBottom: '1rem',
@@ -937,56 +955,66 @@ export const LoginPage = () => {
                     backgroundColor: forgotStatus.type === 'success' ? 'var(--success-bg)' : 'var(--danger-bg)',
                     color: forgotStatus.type === 'success' ? 'var(--success-text)' : 'var(--danger-text)',
                     border: `1px solid ${forgotStatus.type === 'success' ? 'var(--success-border)' : 'var(--danger-border)'}`
-                  }}>
-                    {forgotStatus.message}
-                  </div>
-                )}
-                <div className="form-group">
-                  <label htmlFor="forgot-identifier">Work Email / Username <span className="required">*</span></label>
-                  <input
-                    id="forgot-identifier"
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. name@lloyds.in"
-                    value={forgotIdentifier}
-                    onChange={(e) => setForgotIdentifier(e.target.value)}
-                    required
-                  />
+                  }}
+                >
+                  {forgotStatus.message}
                 </div>
+              )}
+              <div className="form-group">
+                <label htmlFor="forgot-identifier">Work Email / Username <span className="required">*</span></label>
+                <input
+                  id="forgot-identifier"
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. name@lloyds.in"
+                  value={forgotIdentifier}
+                  onChange={(e) => setForgotIdentifier(e.target.value)}
+                  required
+                />
               </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowForgotModal(false)}>
-                  Close
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={isSendingReset}>
-                  <Mail size={15} />
-                  <span>{isSendingReset ? 'Sending...' : 'Send Reset Link'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" onClick={() => setShowForgotModal(false)}>
+                Close
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={isSendingReset}>
+                <Mail size={15} />
+                <span>{isSendingReset ? 'Sending...' : 'Send Reset Link'}</span>
+              </button>
+            </div>
+          </form>
+        </ModalDialog>
       )}
 
       {/* Email Link Token Password Reset Modal */}
       {resetToken && (
-        <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '460px' }}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Key size={18} color="var(--brand-primary)" />
-                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Set New Portal Password</h3>
-              </div>
-              <button type="button" aria-label="Close set password modal" onClick={clearResetTokenFromUrl} style={{ color: 'var(--text-muted)' }}>
-                <X size={18} />
-              </button>
+        <ModalDialog
+          onClose={clearResetTokenFromUrl}
+          ariaLabelledBy="token-reset-modal-title"
+          contentStyle={{ maxWidth: '460px' }}
+        >
+          <div className="modal-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Key size={18} color="var(--brand-primary)" aria-hidden="true" />
+              <h3 id="token-reset-modal-title" style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>Set New Portal Password</h3>
             </div>
-            <form onSubmit={handleCompleteTokenReset}>
-              <div className="modal-body">
-                {tokenInfo.checking ? (
-                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Verifying password reset link...</p>
-                ) : !tokenInfo.valid ? (
-                  <div style={{
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close set password modal"
+              onClick={clearResetTokenFromUrl}
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <form onSubmit={handleCompleteTokenReset}>
+            <div className="modal-body">
+              {tokenInfo.checking ? (
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Verifying password reset link...</p>
+              ) : !tokenInfo.valid ? (
+                <div
+                  role="alert"
+                  style={{
                     padding: '0.75rem 0.9rem',
                     borderRadius: '8px',
                     backgroundColor: 'var(--danger-bg)',
@@ -994,25 +1022,28 @@ export const LoginPage = () => {
                     border: '1px solid var(--danger-border)',
                     fontSize: '0.82rem',
                     fontWeight: 600
+                  }}
+                >
+                  {tokenInfo.error}
+                </div>
+              ) : (
+                <>
+                  <div style={{
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--info-bg)',
+                    color: 'var(--info-text)',
+                    border: '1px solid var(--info-border)',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    marginBottom: '1rem'
                   }}>
-                    {tokenInfo.error}
+                    Account: <strong>{tokenInfo.name}</strong> ({tokenInfo.email})
                   </div>
-                ) : (
-                  <>
-                    <div style={{
-                      padding: '0.65rem 0.85rem',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--info-bg)',
-                      color: 'var(--info-text)',
-                      border: '1px solid var(--info-border)',
-                      fontSize: '0.8rem',
-                      fontWeight: 600,
-                      marginBottom: '1rem'
-                    }}>
-                      Account: <strong>{tokenInfo.name}</strong> ({tokenInfo.email})
-                    </div>
-                    {resetSubmitMsg.message && (
-                      <div style={{
+                  {resetSubmitMsg.message && (
+                    <div
+                      role={resetSubmitMsg.type === 'success' ? 'status' : 'alert'}
+                      style={{
                         padding: '0.65rem 0.85rem',
                         borderRadius: '8px',
                         marginBottom: '1rem',
@@ -1021,60 +1052,60 @@ export const LoginPage = () => {
                         backgroundColor: resetSubmitMsg.type === 'success' ? 'var(--success-bg)' : 'var(--danger-bg)',
                         color: resetSubmitMsg.type === 'success' ? 'var(--success-text)' : 'var(--danger-text)',
                         border: `1px solid ${resetSubmitMsg.type === 'success' ? 'var(--success-border)' : 'var(--danger-border)'}`
-                      }}>
-                        {resetSubmitMsg.message}
+                      }}
+                    >
+                      {resetSubmitMsg.message}
+                    </div>
+                  )}
+                  {resetSubmitMsg.type !== 'success' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                      <div className="form-group">
+                        <label htmlFor="token-new-pass">New Password (min 6 chars) <span className="required">*</span></label>
+                        <input
+                          id="token-new-pass"
+                          type="password"
+                          className="form-input"
+                          value={resetNewPass}
+                          onChange={(e) => setResetNewPass(e.target.value)}
+                          placeholder="Enter new password"
+                          required
+                        />
                       </div>
-                    )}
-                    {resetSubmitMsg.type !== 'success' && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                        <div className="form-group">
-                          <label htmlFor="token-new-pass">New Password (min 6 chars) <span className="required">*</span></label>
-                          <input
-                            id="token-new-pass"
-                            type="password"
-                            className="form-input"
-                            value={resetNewPass}
-                            onChange={(e) => setResetNewPass(e.target.value)}
-                            placeholder="Enter new password"
-                            required
-                          />
-                        </div>
-                        <div className="form-group">
-                          <label htmlFor="token-confirm-pass">Confirm New Password <span className="required">*</span></label>
-                          <input
-                            id="token-confirm-pass"
-                            type="password"
-                            className="form-input"
-                            value={resetConfirmPass}
-                            onChange={(e) => setResetConfirmPass(e.target.value)}
-                            placeholder="Re-enter new password"
-                            required
-                          />
-                        </div>
+                      <div className="form-group">
+                        <label htmlFor="token-confirm-pass">Confirm New Password <span className="required">*</span></label>
+                        <input
+                          id="token-confirm-pass"
+                          type="password"
+                          className="form-input"
+                          value={resetConfirmPass}
+                          onChange={(e) => setResetConfirmPass(e.target.value)}
+                          placeholder="Re-enter new password"
+                          required
+                        />
                       </div>
-                    )}
-                  </>
-                )}
-              </div>
-              <div className="modal-footer">
-                {resetSubmitMsg.type === 'success' || !tokenInfo.valid ? (
-                  <button type="button" className="btn btn-primary" onClick={clearResetTokenFromUrl}>
-                    <CheckCircle2 size={15} />
-                    <span>Proceed to Sign In</span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="modal-footer">
+              {resetSubmitMsg.type === 'success' || !tokenInfo.valid ? (
+                <button type="button" className="btn btn-primary" onClick={clearResetTokenFromUrl}>
+                  <CheckCircle2 size={15} />
+                  <span>Proceed to Sign In</span>
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="btn btn-secondary" onClick={clearResetTokenFromUrl}>Cancel</button>
+                  <button type="submit" className="btn btn-primary" disabled={isCompletingReset || tokenInfo.checking}>
+                    <Key size={15} />
+                    <span>{isCompletingReset ? 'Saving...' : 'Update Password'}</span>
                   </button>
-                ) : (
-                  <>
-                    <button type="button" className="btn btn-secondary" onClick={clearResetTokenFromUrl}>Cancel</button>
-                    <button type="submit" className="btn btn-primary" disabled={isCompletingReset || tokenInfo.checking}>
-                      <Key size={15} />
-                      <span>{isCompletingReset ? 'Saving...' : 'Update Password'}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </form>
-          </div>
-        </div>
+                </>
+              )}
+            </div>
+          </form>
+        </ModalDialog>
       )}
     </div>
   );

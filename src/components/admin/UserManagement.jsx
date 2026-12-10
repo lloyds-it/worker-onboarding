@@ -31,6 +31,7 @@ import { ROLES, ROLE_LABELS } from '../../types/constants';
 import { SSOConfigTab } from './SSOConfigTab';
 import { ChangePasswordModal } from '../common/ChangePasswordModal';
 import { DigitalSignatureModal } from '../common/DigitalSignatureModal';
+import { ModalDialog } from '../common/ModalDialog';
 
 export const UserManagement = () => {
   const {
@@ -945,29 +946,24 @@ export const UserManagement = () => {
 
       {/* Edit Staff Configuration Modal */}
       {editingUser && editForm && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 1000,
-          backgroundColor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem'
-        }}>
-          <div style={{
-            backgroundColor: 'var(--bg-surface)', borderRadius: 'var(--radius-lg)',
-            border: '1px solid var(--border-medium)', boxShadow: 'var(--shadow-xl)',
-            width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.75rem' }}>
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 800 }}>
-                Configure Staff Account — {editingUser.name}
-              </h3>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
-                onClick={() => { setEditingUser(null); setEditForm(null); }}
-              >
-                Close
-              </button>
-            </div>
+        <ModalDialog
+          onClose={() => { setEditingUser(null); setEditForm(null); }}
+          ariaLabelledBy="edit-staff-modal-title"
+          contentStyle={{ maxWidth: '640px', overflowY: 'auto', padding: '1.5rem' }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.75rem' }}>
+            <h3 id="edit-staff-modal-title" style={{ fontSize: '1.05rem', fontWeight: 800 }}>
+              Configure Staff Account — {editingUser.name}
+            </h3>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.35rem 0.7rem', fontSize: '0.75rem' }}
+              onClick={() => { setEditingUser(null); setEditForm(null); }}
+            >
+              Close
+            </button>
+          </div>
 
             <form onSubmit={handleSaveUserEdit}>
               <div className="form-grid">
@@ -1104,8 +1100,7 @@ export const UserManagement = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </ModalDialog>
       )}
 
       {/* Change / Reset Password Modal */}

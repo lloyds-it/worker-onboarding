@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Camera, Upload, Trash2, RefreshCw, CheckCircle2, User, Sparkles, X, Download, ZoomIn, ZoomOut, Crop, RotateCw } from 'lucide-react';
 import { WorkerPhotoLightbox, downloadWorkerPhoto, getWorkerPhotoFilename } from './WorkerPhotoLightbox';
+import { ModalDialog } from './ModalDialog';
 
 // Passport photo dimensions matching the Gate Pass ID card aspect ratio (120 x 130 -> 360 x 390)
 const CROP_VIEW_W = 288;
@@ -629,46 +630,37 @@ export const WorkerPhotoUpload = ({
 
       {/* Dual Front/Back Camera Modal */}
       {isCameraActive && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.75)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '1rem'
-        }}>
-          <div style={{
-            backgroundColor: '#FFFFFF',
+        <ModalDialog
+          elevated={true}
+          onClose={stopCamera}
+          ariaLabelledBy="camera-capture-modal-title"
+          contentStyle={{
             borderRadius: '12px',
             padding: '1.15rem',
             maxWidth: '480px',
-            width: '100%',
-            maxHeight: '92vh',
-            overflowY: 'auto',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Camera size={20} color="#E82329" />
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: '#0F172A' }}>
-                  Take Photo — Choose Front or Back Camera
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: '0.25rem 0.5rem' }}
-                onClick={stopCamera}
-              >
-                <X size={16} />
-              </button>
+            overflowY: 'auto'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Camera size={20} color="var(--brand-primary)" aria-hidden="true" />
+              <h3 id="camera-capture-modal-title" style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+                Take Photo — Choose Front or Back Camera
+              </h3>
             </div>
+            <button
+              type="button"
+              className="modal-close-btn"
+              onClick={stopCamera}
+              aria-label="Close camera modal"
+            >
+              <X size={16} />
+            </button>
+          </div>
 
-            <p style={{ fontSize: '0.75rem', color: '#475569', marginBottom: '0.7rem' }}>
-              Select either your Front Camera or Back Camera below to capture the worker photo:
-            </p>
+          <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '0.7rem' }}>
+            Select either your Front Camera or Back Camera below to capture the worker photo:
+          </p>
 
             {/* Front / Back Camera Selector Bar */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', marginBottom: '0.85rem' }}>
@@ -813,52 +805,43 @@ export const WorkerPhotoUpload = ({
                 </button>
               )}
             </div>
-          </div>
-        </div>
+        </ModalDialog>
       )}
 
       {/* Interactive Zoom & Crop Studio Modal */}
       {cropSource && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.82)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 10000,
-          padding: '1rem'
-        }}>
-          <div style={{
-            backgroundColor: '#FFFFFF',
+        <ModalDialog
+          elevated={true}
+          onClose={() => setCropSource(null)}
+          ariaLabelledBy="photo-crop-modal-title"
+          overlayStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.82)' }}
+          contentStyle={{
             borderRadius: '14px',
             padding: '1.15rem',
             maxWidth: '460px',
-            width: '100%',
-            maxHeight: '92vh',
-            overflowY: 'auto',
-            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Crop size={19} color="#E82329" />
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: '#0F172A' }}>
-                  Zoom &amp; Crop Passport Photo
-                </h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: '0.25rem 0.5rem' }}
-                onClick={() => setCropSource(null)}
-              >
-                <X size={16} />
-              </button>
+            overflowY: 'auto'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Crop size={19} color="var(--brand-primary)" aria-hidden="true" />
+              <h3 id="photo-crop-modal-title" style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+                Zoom &amp; Crop Passport Photo
+              </h3>
             </div>
+            <button
+              type="button"
+              className="modal-close-btn"
+              onClick={() => setCropSource(null)}
+              aria-label="Close photo cropper"
+            >
+              <X size={16} />
+            </button>
+          </div>
 
-            <p style={{ fontSize: '0.76rem', color: '#475569', marginBottom: '0.75rem' }}>
-              Drag photo to adjust position and use zoom controls to frame the face inside the ID card box.
-            </p>
+          <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+            Drag photo to adjust position and use zoom controls to frame the face inside the ID card box.
+          </p>
 
             {/* Interactive Pan/Zoom Canvas */}
             <div
@@ -1012,8 +995,7 @@ export const WorkerPhotoUpload = ({
                 <span>Apply Crop &amp; Save Photo</span>
               </button>
             </div>
-          </div>
-        </div>
+        </ModalDialog>
       )}
 
       <WorkerPhotoLightbox

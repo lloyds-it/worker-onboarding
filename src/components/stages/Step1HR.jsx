@@ -433,7 +433,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
             <BadgeCheck size={15} color="var(--brand-primary)" />
             <span>Employee ID (Assigned at HR Intake) <span className="required">*</span></span>
           </label>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
             <input
               id="worker-employee-id"
               type="text"
@@ -443,6 +443,8 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
               onChange={(e) => handleChange('assignedWorkerId', e.target.value)}
               disabled={isReadOnly}
               style={{
+                flex: '1 1 180px',
+                minWidth: 0,
                 fontFamily: 'var(--font-family-mono)',
                 fontWeight: 800,
                 letterSpacing: '0.03em',
@@ -459,7 +461,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
                   setFormData(prev => ({ ...prev, assignedWorkerId: nextId }));
                 }}
                 title="Generate next sequential Employee ID"
-                style={{ whiteSpace: 'nowrap', padding: '0.55rem 0.85rem' }}
+                style={{ flex: '0 0 auto', whiteSpace: 'nowrap', padding: '0.55rem 0.85rem' }}
               >
                 <RefreshCw size={14} />
                 <span>Regenerate ID</span>

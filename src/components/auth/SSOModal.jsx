@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ROLES, ROLE_LABELS } from '../../types/constants';
+import { ModalDialog } from '../common/ModalDialog';
 
 // Official SVG Brand Logos
 export const MicrosoftLogo = ({ size = 18 }) => (
@@ -175,84 +176,61 @@ export const SSOModal = ({ isOpen, onClose, initialProvider = 'GOOGLE', autoFill
   const config = getProviderConfig();
 
   return (
-    <div style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(15, 23, 42, 0.75)',
-      backdropFilter: 'blur(5px)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: 99999,
-      padding: '1rem'
-    }}>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={() => {
+        if (authStep === 'IDLE' || authStep === 'ERROR') onClose?.();
+      }}
+      closeOnBackdrop={authStep === 'IDLE' || authStep === 'ERROR'}
+      closeOnEscape={authStep === 'IDLE' || authStep === 'ERROR'}
+      ariaLabelledBy="sso-modal-title"
+      overlayStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.75)' }}
+      contentStyle={{ maxWidth: '520px', borderRadius: '16px', overflow: 'hidden' }}
+    >
+      {/* Modal Header */}
       <div style={{
-        backgroundColor: 'var(--bg-surface, #FFFFFF)',
-        width: '100%',
-        maxWidth: '520px',
-        borderRadius: '16px',
-        border: '1px solid var(--border-medium, #E2E8F0)',
-        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
-        overflow: 'hidden',
+        backgroundColor: '#0F172A',
+        color: '#FFFFFF',
+        padding: '1.25rem 1.5rem',
         display: 'flex',
-        flexDirection: 'column'
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        borderBottom: `3px solid ${config.accent}`
       }}>
-        {/* Modal Header */}
-        <div style={{
-          backgroundColor: '#0F172A',
-          color: '#FFFFFF',
-          padding: '1.25rem 1.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          borderBottom: `3px solid ${config.accent}`
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            {config.logo}
-            <div>
-              <div style={{ fontSize: '1rem', fontWeight: 800, letterSpacing: '-0.01em', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <span>{config.title}</span>
-                <span style={{
-                  fontSize: '0.65rem',
-                  backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                  padding: '0.15rem 0.45rem',
-                  borderRadius: '10px',
-                  fontWeight: 600,
-                  color: '#93C5FD'
-                }}>
-                  FEDERATED
-                </span>
-              </div>
-              <div style={{ fontSize: '0.725rem', color: '#94A3B8' }}>
-                {config.subtitle}
-              </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          {config.logo}
+          <div>
+            <div id="sso-modal-title" style={{ fontSize: '1rem', fontWeight: 800, letterSpacing: '-0.01em', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <span>{config.title}</span>
+              <span style={{
+                fontSize: '0.65rem',
+                backgroundColor: 'rgba(255, 255, 255, 0.15)',
+                padding: '0.15rem 0.45rem',
+                borderRadius: '10px',
+                fontWeight: 600,
+                color: '#93C5FD'
+              }}>
+                FEDERATED
+              </span>
+            </div>
+            <div style={{ fontSize: '0.725rem', color: '#94A3B8' }}>
+              {config.subtitle}
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={authStep !== 'IDLE' && authStep !== 'ERROR'}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: '#94A3B8',
-              cursor: authStep !== 'IDLE' && authStep !== 'ERROR' ? 'not-allowed' : 'pointer',
-              padding: '0.35rem',
-              borderRadius: '6px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'color 0.15s ease'
-            }}
-            title="Cancel SSO Login"
-          >
-            <X size={18} />
-          </button>
         </div>
+
+        <button
+          type="button"
+          className="modal-close-btn"
+          onClick={onClose}
+          disabled={authStep !== 'IDLE' && authStep !== 'ERROR'}
+          style={{ color: '#94A3B8' }}
+          title="Cancel SSO Login"
+          aria-label="Close SSO login dialog"
+        >
+          <X size={18} />
+        </button>
+      </div>
 
         {/* Exclusive Provider Indicator Banner */}
         <div style={{
@@ -482,15 +460,12 @@ export const SSOModal = ({ isOpen, onClose, initialProvider = 'GOOGLE', autoFill
                       value={customEmail}
                       onChange={(e) => setCustomEmail(e.target.value)}
                       placeholder="your.name@lloyds.in"
+                      className="form-input"
                       style={{
                         flex: 1,
                         padding: '0.55rem 0.75rem',
                         fontSize: '0.85rem',
-                        border: '1px solid var(--border-medium)',
-                        borderRadius: '8px',
-                        backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--text-primary)',
-                        outline: 'none'
+                        borderRadius: '8px'
                       }}
                     />
                     <button
@@ -565,8 +540,7 @@ export const SSOModal = ({ isOpen, onClose, initialProvider = 'GOOGLE', autoFill
           </div>
           <span>Protocol: {config.protocol}</span>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };
 

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useId, useMemo, useCallback } from 'react';
 import { ChevronDown, Search, X, Check } from 'lucide-react';
 
 const flattenOptions = (children, optionsProp) => {
@@ -68,7 +68,9 @@ export const SearchableSelect = ({
   const searchInputRef = useRef(null);
   const menuRef = useRef(null);
   const optionRefs = useRef([]);
-  const listboxId = id ? `${id}-listbox` : undefined;
+  const generatedId = useId();
+  const resolvedId = id || generatedId;
+  const listboxId = `${resolvedId}-listbox`;
 
   const allOptions = useMemo(() => flattenOptions(children, optionsProp), [children, optionsProp]);
   const stringVal = value !== undefined && value !== null ? String(value) : '';
@@ -89,14 +91,19 @@ export const SearchableSelect = ({
   const computePosition = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
+    const vv = window.visualViewport;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vw = vv ? vv.width : window.innerWidth;
+    const spaceBelow = Math.max(0, vh - rect.bottom - 8);
+    const spaceAbove = Math.max(0, rect.top - 8);
     const estHeight = 290;
     const openUpward = spaceBelow < estHeight && spaceAbove > spaceBelow;
+    const availableSpace = openUpward ? spaceAbove : spaceBelow;
+    const listMaxHeight = Math.max(120, Math.min(235, availableSpace - 52));
     const width = Math.max(rect.width, 230);
-    const maxW = Math.min(480, window.innerWidth - 16);
+    const maxW = Math.min(480, vw - 16);
     const finalWidth = Math.min(width, maxW);
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - finalWidth - 8);
+    const left = Math.min(Math.max(8, rect.left), vw - finalWidth - 8);
 
     setMenuStyle({
       position: 'fixed',
@@ -104,7 +111,8 @@ export const SearchableSelect = ({
       width: `${finalWidth}px`,
       top: openUpward ? 'auto' : `${rect.bottom + 4}px`,
       bottom: openUpward ? `${window.innerHeight - rect.top + 4}px` : 'auto',
-      zIndex: 9999
+      zIndex: 'var(--z-popover, 1200)',
+      listMaxHeight
     });
   }, []);
 
@@ -134,17 +142,32 @@ export const SearchableSelect = ({
     document.addEventListener('mousedown', handleDocMouseDown);
     window.addEventListener('scroll', handleScrollOrResize, true);
     window.addEventListener('resize', handleScrollOrResize);
+    window.visualViewport?.addEventListener('resize', handleScrollOrResize);
+    window.visualViewport?.addEventListener('scroll', handleScrollOrResize);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', handleDocMouseDown);
       window.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
+      window.visualViewport?.removeEventListener('resize', handleScrollOrResize);
+      window.visualViewport?.removeEventListener('scroll', handleScrollOrResize);
     };
   }, [isOpen, computePosition]);
 
+  const findNextEnabledIndex = useCallback((startIdx, delta) => {
+    const len = filteredOptions.length;
+    if (!len) return 0;
+    for (let step = 1; step <= len; step++) {
+      const idx = (startIdx + delta * step + len) % len;
+      if (!filteredOptions[idx]?.disabled) return idx;
+    }
+    return 0;
+  }, [filteredOptions]);
+
   useEffect(() => {
-    setHighlightIdx(0);
-  }, [query, isOpen]);
+    const firstEnabled = filteredOptions.findIndex(opt => !opt.disabled);
+    setHighlightIdx(firstEnabled >= 0 ? firstEnabled : 0);
+  }, [query, isOpen, filteredOptions]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -184,17 +207,25 @@ export const SearchableSelect = ({
       setIsOpen(false);
       setQuery('');
       triggerRef.current?.focus();
+    } else if (e.key === 'Tab') {
+      setIsOpen(false);
+      setQuery('');
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlightIdx(prev => (filteredOptions.length ? (prev + 1) % filteredOptions.length : 0));
+      setHighlightIdx(prev => findNextEnabledIndex(prev, 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlightIdx(prev => (filteredOptions.length ? (prev - 1 + filteredOptions.length) % filteredOptions.length : 0));
+      setHighlightIdx(prev => findNextEnabledIndex(prev, -1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      const targetOpt = filteredOptions[highlightIdx] || filteredOptions[0];
-      if (targetOpt) commitSelection(targetOpt);
+      const targetOpt = filteredOptions[highlightIdx];
+      if (targetOpt && !targetOpt.disabled) {
+        commitSelection(targetOpt);
+      } else {
+        const firstEnabled = filteredOptions.find(opt => !opt.disabled);
+        if (firstEnabled) commitSelection(firstEnabled);
+      }
     }
   };
 
@@ -249,7 +280,12 @@ export const SearchableSelect = ({
         <div
           ref={menuRef}
           style={{
-            ...menuStyle,
+            position: menuStyle.position,
+            left: menuStyle.left,
+            width: menuStyle.width,
+            top: menuStyle.top,
+            bottom: menuStyle.bottom,
+            zIndex: menuStyle.zIndex,
             backgroundColor: 'var(--bg-surface, #FFFFFF)',
             border: '1px solid var(--border-medium, #CBD5E1)',
             borderRadius: '8px',
@@ -266,10 +302,16 @@ export const SearchableSelect = ({
             alignItems: 'center',
             gap: '0.35rem'
           }}>
-            <Search size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+            <Search size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={isOpen}
+              aria-controls={listboxId}
+              aria-activedescendant={filteredOptions[highlightIdx] ? `${listboxId}-opt-${highlightIdx}` : undefined}
+              aria-label={ariaLabel ? `Filter ${ariaLabel}` : 'Filter dropdown options'}
               className="searchable-select-search"
               placeholder={searchPlaceholder}
               value={query}
@@ -277,7 +319,8 @@ export const SearchableSelect = ({
               onKeyDown={handleSearchKeyDown}
               style={{
                 border: 'none',
-                outline: 'none',
+                borderRadius: '4px',
+                padding: '0.2rem 0.35rem',
                 background: 'transparent',
                 width: '100%',
                 fontSize: '0.82rem',
@@ -287,6 +330,7 @@ export const SearchableSelect = ({
             {query && (
               <button
                 type="button"
+                aria-label="Clear filter"
                 onClick={() => {
                   setQuery('');
                   searchInputRef.current?.focus();
@@ -297,7 +341,7 @@ export const SearchableSelect = ({
                   cursor: 'pointer',
                   color: 'var(--text-muted)',
                   display: 'flex',
-                  padding: '2px'
+                  padding: '6px'
                 }}
                 title="Clear search"
               >
@@ -307,7 +351,7 @@ export const SearchableSelect = ({
           </div>
 
           {/* Options List */}
-          <div id={listboxId} role="listbox" style={{ maxHeight: '235px', overflowY: 'auto', padding: '0.25rem' }}>
+          <div id={listboxId} role="listbox" style={{ maxHeight: `${menuStyle.listMaxHeight || 235}px`, overflowY: 'auto', padding: '0.25rem' }}>
             {filteredOptions.length === 0 ? (
               <div style={{ padding: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
                 No matching options found.
@@ -319,12 +363,13 @@ export const SearchableSelect = ({
                 return (
                   <button
                     key={`${opt.value}-${idx}`}
+                    id={`${listboxId}-opt-${idx}`}
                     ref={el => { optionRefs.current[idx] = el; }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
                     disabled={opt.disabled}
-                    onMouseEnter={() => setHighlightIdx(idx)}
+                    onMouseEnter={() => { if (!opt.disabled) setHighlightIdx(idx); }}
                     onClick={() => commitSelection(opt)}
                     style={{
                       width: '100%',

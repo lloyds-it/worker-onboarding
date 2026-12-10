@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS } from '../../types/constants';
+import { ModalDialog } from './ModalDialog';
 
 export const DigitalSignatureModal = ({
   isOpen,
@@ -224,49 +225,49 @@ export const DigitalSignatureModal = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose} style={{ zIndex: 100 }}>
-      <div 
-        className="modal-content" 
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: '540px', width: '100%', borderRadius: '14px', overflow: 'hidden' }}
-      >
-        {/* Modal Header */}
-        <div style={{
-          padding: '1.25rem 1.5rem',
-          borderBottom: '1px solid var(--border-light)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          background: 'var(--bg-surface-subtle)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(37, 99, 235, 0.1)',
-              color: 'var(--brand-primary, #2563EB)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <FileSignature size={18} />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                Official Digital Signature
-              </h3>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="digital-signature-modal-title"
+      contentStyle={{ maxWidth: '540px', borderRadius: '14px', overflow: 'hidden' }}
+    >
+      {/* Modal Header */}
+      <div style={{
+        padding: '1.25rem 1.5rem',
+        borderBottom: '1px solid var(--border-light)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        background: 'var(--bg-surface-subtle)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '8px',
+            backgroundColor: 'rgba(37, 99, 235, 0.1)',
+            color: 'var(--brand-primary, #2563EB)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}>
+            <FileSignature size={18} aria-hidden="true" />
+          </div>
+          <div>
+            <h3 id="digital-signature-modal-title" style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+              Official Digital Signature
+            </h3>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                 Stamp for {user.name} ({ROLE_LABELS[user.role] || user.role})
               </span>
             </div>
           </div>
 
-          <button 
-            className="btn btn-secondary" 
+          <button
+            type="button"
+            className="modal-close-btn"
             onClick={onClose}
-            style={{ padding: '0.35rem 0.5rem', borderRadius: '6px' }}
-            aria-label="Close modal"
+            aria-label="Close digital signature modal"
           >
             <X size={16} />
           </button>
@@ -606,7 +607,6 @@ export const DigitalSignatureModal = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };

@@ -35,6 +35,7 @@ import { STAGES, STAGE_META, ROLES } from '../../types/constants';
 import { formatTimestamp, formatDuration, getMedicalFitnessMeta } from '../../services/validationService';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
+import { ModalDialog } from '../common/ModalDialog';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
@@ -485,6 +486,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             <input
               id="stage-worker-search-input"
               type="text"
+              aria-label="Search workers by name, token, employee ID, or Aadhaar"
               className="form-control"
               style={{ paddingLeft: '2.1rem', paddingRight: '0.75rem', width: 'min(100%, 255px)', fontSize: '0.82rem' }}
               placeholder="Name, Token, Emp ID, Aadhaar..."
@@ -640,58 +642,39 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
 
       {/* QR Code Preview Modal */}
       {qrModalWorker && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            zIndex: 1200,
+        <ModalDialog
+          elevated={true}
+          onClose={() => setQrModalWorker(null)}
+          ariaLabelledBy="qr-modal-title"
+          contentStyle={{
+            padding: '1.5rem',
+            maxWidth: '360px',
+            borderRadius: 'var(--radius-lg)',
+            position: 'relative',
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem'
+            gap: '0.75rem'
           }}
-          onClick={() => setQrModalWorker(null)}
         >
-          <div
+          <button
+            type="button"
+            className="modal-close-btn"
+            onClick={() => setQrModalWorker(null)}
+            aria-label="Close QR Modal"
             style={{
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-medium)',
-              borderRadius: 'var(--radius-lg)',
-              padding: '1.5rem',
-              maxWidth: '360px',
-              width: '100%',
-              boxShadow: 'var(--shadow-lg)',
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: '0.75rem'
+              position: 'absolute',
+              top: '0.5rem',
+              right: '0.5rem'
             }}
-            onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setQrModalWorker(null)}
-              aria-label="Close QR Modal"
-              style={{
-                position: 'absolute',
-                top: '0.75rem',
-                right: '0.75rem',
-                border: 'none',
-                background: 'transparent',
-                cursor: 'pointer',
-                color: 'var(--text-muted)'
-              }}
-            >
-              <X size={18} />
-            </button>
-            <h3 style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              Worker Onboarding QR Code
-            </h3>
-            <WorkerQrCode worker={qrModalWorker} size={190} showActions={true} />
-          </div>
-        </div>
+            <X size={18} />
+          </button>
+          <h3 id="qr-modal-title" style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+            Worker Onboarding QR Code
+          </h3>
+          <WorkerQrCode worker={qrModalWorker} size={190} showActions={true} />
+        </ModalDialog>
       )}
 
       <div className="data-table-wrapper desktop-worker-table">
@@ -781,6 +764,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
+                  aria-label="Filter by worker ID"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '95px' }}
                   placeholder="Search ID..."
@@ -792,6 +776,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 <input
                   id="col-search-token"
                   type="text"
+                  aria-label="Filter by token number"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
                   placeholder="Token..."
@@ -802,6 +787,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
+                  aria-label="Filter by candidate name or mobile"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '125px' }}
                   placeholder="Name / Mobile..."
@@ -812,6 +798,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
+                  aria-label="Filter by trade or contractor"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '125px' }}
                   placeholder="Trade / Agency..."
@@ -823,6 +810,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
+                  aria-label="Filter first stage column"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
                   placeholder="Filter..."
@@ -833,6 +821,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
+                  aria-label="Filter second stage column"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
                   placeholder="Filter..."
@@ -844,6 +833,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                 <th style={{ padding: '0.35rem 0.5rem' }}>
                   <input
                     type="text"
+                    aria-label="Filter third stage column"
                     className="form-input"
                     style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '85px' }}
                     placeholder="Filter..."
@@ -856,6 +846,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <th style={{ padding: '0.35rem 0.5rem' }}>
                 <input
                   type="text"
+                  aria-label="Filter by timeline date or status"
                   className="form-input"
                   style={{ padding: '0.25rem 0.45rem', fontSize: '0.72rem', minWidth: '95px' }}
                   placeholder="Date / Status..."
@@ -904,6 +895,20 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           : 'No candidates currently matching your department queue or search filter.'}
                       </span>
                       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {(searchInput || searchQuery || hasColFilters) && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                            onClick={() => {
+                              setSearchInput('');
+                              setSearchQuery('');
+                              clearColFilters();
+                            }}
+                          >
+                            Clear Search &amp; Filters
+                          </button>
+                        )}
                         {stageQueueTab === 'PENDING' && scopedWorkers.length > 0 && (
                           <button
                             type="button"
@@ -1456,33 +1461,45 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         {paginatedWorkers.map(worker => {
           const canProcess = canProcessWorker(worker);
           return (
-            <div
+            <article
               key={worker.id}
-              onClick={() => setDrawerWorker(worker)}
+              className="mobile-worker-card"
               style={{
-                border: '1px solid var(--border-light)',
-                borderRadius: 'var(--radius-md)',
-                padding: '0.85rem',
-                backgroundColor: 'var(--bg-surface)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.5rem',
-                cursor: 'pointer'
+                gap: '0.5rem'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
-                <div>
-                  <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>{worker.hr?.fullName || 'Untitled'}</div>
-                  <div style={{ fontSize: '0.75rem', fontFamily: 'var(--font-family-mono)', color: 'var(--text-muted)' }}>
-                    {worker.assignedWorkerId || worker.id}{worker.hr?.tokenNumber ? ` • Token ${worker.hr.tokenNumber}` : ''}
+              <button
+                type="button"
+                onClick={() => setDrawerWorker(worker)}
+                aria-label={`Preview details for ${worker.hr?.fullName || 'Untitled Candidate'}`}
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.35rem',
+                  padding: 0,
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', width: '100%' }}>
+                  <div>
+                    <div style={{ fontWeight: 800, color: 'var(--text-primary)' }}>{worker.hr?.fullName || 'Untitled'}</div>
+                    <div style={{ fontSize: '0.75rem', fontFamily: 'var(--font-family-mono)', color: 'var(--text-muted)' }}>
+                      {worker.assignedWorkerId || worker.id}{worker.hr?.tokenNumber ? ` • Token ${worker.hr.tokenNumber}` : ''}
+                    </div>
                   </div>
+                  {getStageBadge(worker.stage)}
                 </div>
-                {getStageBadge(worker.stage)}
-              </div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                {worker.hr?.trade || 'Trade N/A'} • {worker.hr?.contractorName || 'Contractor N/A'}
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  {worker.hr?.trade || 'Trade N/A'} • {worker.hr?.contractorName || 'Contractor N/A'}
+                </div>
+              </button>
+              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                 {canPrintIdCards && (
                   <button
                     type="button"
@@ -1521,7 +1538,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                   <span>Details</span>
                 </button>
               </div>
-            </div>
+            </article>
           );
         })}
       </div>
@@ -1601,154 +1618,160 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
 
       {/* Slide-Over Candidate Preview Drawer */}
       {liveDrawerWorker && (
-        <div className="candidate-drawer-overlay" onClick={() => setDrawerWorker(null)}>
-          <div className="candidate-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                  Quick Candidate Overview
-                </div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  {liveDrawerWorker.hr?.fullName || 'Untitled Candidate'}
-                </h3>
+        <ModalDialog
+          variant="drawer"
+          onClose={() => setDrawerWorker(null)}
+          ariaLabelledBy="candidate-drawer-title"
+        >
+          <div className="modal-header">
+            <div>
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                Quick Candidate Overview
               </div>
-              <button
-                type="button"
-                aria-label="Close quick preview"
-                onClick={() => setDrawerWorker(null)}
-                style={{ color: 'var(--text-muted)', padding: '0.25rem' }}
-              >
-                <X size={18} />
-              </button>
+              <h3 id="candidate-drawer-title" style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                {liveDrawerWorker.hr?.fullName || 'Untitled Candidate'}
+              </h3>
+            </div>
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close quick preview"
+              onClick={() => setDrawerWorker(null)}
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <div style={{
+                width: '60px',
+                height: '68px',
+                borderRadius: '8px',
+                border: '1.5px solid var(--border-medium)',
+                overflow: 'hidden',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: 'var(--bg-surface-subtle)',
+                flexShrink: 0
+              }}>
+                {liveDrawerWorker.hr?.photo ? (
+                  <img
+                    src={liveDrawerWorker.hr.photo}
+                    alt={`${liveDrawerWorker.hr?.fullName || 'Worker'} portrait`}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <span style={{ fontWeight: 800, fontSize: '1.2rem', color: 'var(--brand-primary)' }}>
+                    {liveDrawerWorker.hr?.fullName?.charAt(0) || 'W'}
+                  </span>
+                )}
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 800, fontSize: '0.9rem' }}>
+                  {liveDrawerWorker.assignedWorkerId || liveDrawerWorker.id}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                  {liveDrawerWorker.hr?.contractorName || '—'} • {liveDrawerWorker.hr?.trade || 'No Trade'}
+                </div>
+                {getStageBadge(liveDrawerWorker.stage)}
+              </div>
             </div>
 
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div style={{
-                  width: '60px',
-                  height: '68px',
-                  borderRadius: '8px',
-                  border: '1.5px solid var(--border-medium)',
-                  overflow: 'hidden',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: 'var(--bg-surface-subtle)',
-                  flexShrink: 0
-                }}>
-                  {liveDrawerWorker.hr?.photo ? (
-                    <img src={liveDrawerWorker.hr.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  ) : (
-                    <span style={{ fontWeight: 800, fontSize: '1.2rem', color: 'var(--brand-primary)' }}>
-                      {liveDrawerWorker.hr?.fullName?.charAt(0) || 'W'}
-                    </span>
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
+              gap: '0.65rem',
+              padding: '0.85rem',
+              borderRadius: 'var(--radius-md)',
+              backgroundColor: 'var(--bg-surface-subtle)',
+              border: '1px solid var(--border-light)',
+              fontSize: '0.78rem'
+            }}>
+              <div><span style={{ color: 'var(--text-muted)' }}>Token:</span> <strong>{liveDrawerWorker.hr?.tokenNumber || '—'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>Mobile:</span> <strong>{liveDrawerWorker.hr?.mobileNumber || '—'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>CWMS Site:</span> <strong>{liveDrawerWorker.hr?.cwmsSite || '—'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>Dept / Div:</span> <strong>{liveDrawerWorker.hr?.deptCode || '—'} / {liveDrawerWorker.hr?.divisionCode || '—'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>Medical:</span> <strong>{liveDrawerWorker.medical?.fitnessStatus || 'Pending'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>EHS Safety:</span> <strong>{liveDrawerWorker.safety?.briefingDone ? 'Briefed' : 'Pending'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>IT Biometric:</span> <strong>{liveDrawerWorker.it?.faceBiometricRegistered ? 'Enrolled' : 'Pending'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>CWMS Push:</span> <strong>{liveDrawerWorker.it?.cwmsSyncStatus || (liveDrawerWorker.it?.cwmsRegistered ? 'SYNCED' : 'PENDING')}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>Camp Bed:</span> <strong>{liveDrawerWorker.camp?.campName ? `${liveDrawerWorker.camp.campName} (${liveDrawerWorker.camp.bedNumber})` : 'Pending'}</strong></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>Started:</span> <strong>{formatTimestamp(liveDrawerWorker.createdAt)}</strong></div>
+            </div>
+
+            {(currentRole === ROLES.IT || liveDrawerWorker.it?.cwmsLastMessage) && (
+              <div style={{
+                padding: '0.75rem 0.85rem',
+                borderRadius: 'var(--radius-sm)',
+                border: `1px solid ${liveDrawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-border)' : liveDrawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-border)' : 'var(--border-medium)'}`,
+                backgroundColor: liveDrawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-bg)' : liveDrawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-bg)' : 'var(--bg-surface-subtle)',
+                fontSize: '0.76rem'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', fontWeight: 800 }}>
+                  <span>CWMS API Result Block</span>
+                  {currentRole === ROLES.IT && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '0.28rem 0.7rem', fontSize: '0.74rem' }}
+                      disabled={pushingCwmsId === liveDrawerWorker.id}
+                      onClick={() => handleRowCwmsPush(liveDrawerWorker)}
+                    >
+                      <UploadCloud size={12} />
+                      <span>{pushingCwmsId === liveDrawerWorker.id ? 'Pushing...' : 'Push CWMS API'}</span>
+                    </button>
                   )}
                 </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 800, fontSize: '0.9rem' }}>
-                    {liveDrawerWorker.assignedWorkerId || liveDrawerWorker.id}
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-                    {liveDrawerWorker.hr?.contractorName || '—'} • {liveDrawerWorker.hr?.trade || 'No Trade'}
-                  </div>
-                  {getStageBadge(liveDrawerWorker.stage)}
+                <div style={{ fontWeight: 600 }}>
+                  {liveDrawerWorker.it?.cwmsLastMessage || 'No API response recorded yet. Click Push CWMS API to send and inspect the live result.'}
                 </div>
               </div>
+            )}
+          </div>
 
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
-                gap: '0.65rem',
-                padding: '0.85rem',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--bg-surface-subtle)',
-                border: '1px solid var(--border-light)',
-                fontSize: '0.78rem'
-              }}>
-                <div><span style={{ color: 'var(--text-muted)' }}>Token:</span> <strong>{liveDrawerWorker.hr?.tokenNumber || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Mobile:</span> <strong>{liveDrawerWorker.hr?.mobileNumber || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Site:</span> <strong>{liveDrawerWorker.hr?.cwmsSite || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Dept / Div:</span> <strong>{liveDrawerWorker.hr?.deptCode || '—'} / {liveDrawerWorker.hr?.divisionCode || '—'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Medical:</span> <strong>{liveDrawerWorker.medical?.fitnessStatus || 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>EHS Safety:</span> <strong>{liveDrawerWorker.safety?.briefingDone ? 'Briefed' : 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>IT Biometric:</span> <strong>{liveDrawerWorker.it?.faceBiometricRegistered ? 'Enrolled' : 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>CWMS Push:</span> <strong>{liveDrawerWorker.it?.cwmsSyncStatus || (liveDrawerWorker.it?.cwmsRegistered ? 'SYNCED' : 'PENDING')}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Camp Bed:</span> <strong>{liveDrawerWorker.camp?.campName ? `${liveDrawerWorker.camp.campName} (${liveDrawerWorker.camp.bedNumber})` : 'Pending'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Started:</span> <strong>{formatTimestamp(liveDrawerWorker.createdAt)}</strong></div>
-              </div>
-
-              {(currentRole === ROLES.IT || liveDrawerWorker.it?.cwmsLastMessage) && (
-                <div style={{
-                  padding: '0.75rem 0.85rem',
-                  borderRadius: 'var(--radius-sm)',
-                  border: `1px solid ${liveDrawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-border)' : liveDrawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-border)' : 'var(--border-medium)'}`,
-                  backgroundColor: liveDrawerWorker.it?.cwmsSyncStatus === 'FAILED' ? 'var(--danger-bg)' : liveDrawerWorker.it?.cwmsSyncStatus === 'SYNCED' ? 'var(--success-bg)' : 'var(--bg-surface-subtle)',
-                  fontSize: '0.76rem'
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', fontWeight: 800 }}>
-                    <span>CWMS API Result Block</span>
-                    {currentRole === ROLES.IT && (
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ padding: '0.28rem 0.7rem', fontSize: '0.74rem' }}
-                        disabled={pushingCwmsId === liveDrawerWorker.id}
-                        onClick={() => handleRowCwmsPush(liveDrawerWorker)}
-                      >
-                        <UploadCloud size={12} />
-                        <span>{pushingCwmsId === liveDrawerWorker.id ? 'Pushing...' : 'Push CWMS API'}</span>
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ fontWeight: 600 }}>
-                    {liveDrawerWorker.it?.cwmsLastMessage || 'No API response recorded yet. Click Push CWMS API to send and inspect the live result.'}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="modal-footer">
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                const target = liveDrawerWorker;
+                setDrawerWorker(null);
+                setQrModalWorker(target);
+              }}
+            >
+              <QrCode size={14} />
+              <span>QR Code</span>
+            </button>
+            {currentRole === ROLES.ADMIN && onGenerateIdCard && (
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => {
                   const target = liveDrawerWorker;
                   setDrawerWorker(null);
-                  setQrModalWorker(target);
+                  onGenerateIdCard(target);
                 }}
               >
-                <QrCode size={14} />
-                <span>QR Code</span>
+                <CreditCard size={14} />
+                <span>ID Card</span>
               </button>
-              {currentRole === ROLES.ADMIN && onGenerateIdCard && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    const target = liveDrawerWorker;
-                    setDrawerWorker(null);
-                    onGenerateIdCard(target);
-                  }}
-                >
-                  <CreditCard size={14} />
-                  <span>ID Card</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const target = liveDrawerWorker;
-                  setDrawerWorker(null);
-                  onOpenProcessModal(target);
-                }}
-              >
-                <span>Open Stage Workspace</span>
-                <ArrowRight size={14} />
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const target = liveDrawerWorker;
+                setDrawerWorker(null);
+                onOpenProcessModal(target);
+              }}
+            >
+              <span>Open Stage Workspace</span>
+              <ArrowRight size={14} />
+            </button>
           </div>
-        </div>
+        </ModalDialog>
       )}
     </div>
   );

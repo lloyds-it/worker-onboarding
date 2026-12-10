@@ -26,6 +26,7 @@ import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 import { WorkerQrCode } from '../common/WorkerQrCode';
+import { ModalDialog } from '../common/ModalDialog';
 import { CWMS_CATEGORIES, CWMS_DIVISIONS } from '../../types/cwmsMasters';
 import { STAGES } from '../../types/constants';
 import { hasWorkerPhoto } from '../../services/validationService';
@@ -1185,68 +1186,59 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
 
       {/* Modal for Uploading Worker Photo directly from ID Card Generator */}
       {showPhotoModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.7)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '1rem'
-        }}>
-          <div style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '12px',
+        <ModalDialog
+          onClose={() => setShowPhotoModal(false)}
+          ariaLabelledBy="id-card-photo-modal-title"
+          contentStyle={{
             padding: '1.75rem',
             maxWidth: '540px',
-            width: '100%',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.4)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Camera size={20} color="var(--brand-primary)" />
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: '#0F172A' }}>
-                  Update ID Card Photograph: {hr?.fullName || 'Worker'}
-                </h3>
-              </div>
-              <button 
-                type="button" 
-                className="btn btn-secondary" 
-                style={{ padding: '0.25rem 0.5rem' }} 
-                onClick={() => setShowPhotoModal(false)}
+            borderRadius: 'var(--radius-lg)',
+            overflowY: 'auto'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+              <Camera size={20} color="var(--brand-primary)" aria-hidden="true" />
+              <h3
+                id="id-card-photo-modal-title"
+                style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}
               >
-                ✕
-              </button>
+                Update ID Card Photograph: {hr?.fullName || 'Worker'}
+              </h3>
             </div>
-
-            <WorkerPhotoUpload
-              photo={workerPhoto}
-              onChange={(newPhoto) => {
-                if (currentWorker?.id) {
-                  updateWorkerPhoto(currentWorker.id, newPhoto);
-                }
-              }}
-              workerId={currentWorker?.assignedWorkerId || currentWorker?.id}
-              workerName={hr?.fullName}
-              label="Worker Passport Photograph"
-            />
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowPhotoModal(false)}
-              >
-                <Check size={16} />
-                <span>Done &amp; Update Card</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close photo upload modal"
+              onClick={() => setShowPhotoModal(false)}
+            >
+              ✕
+            </button>
           </div>
-        </div>
+
+          <WorkerPhotoUpload
+            photo={workerPhoto}
+            onChange={(newPhoto) => {
+              if (currentWorker?.id) {
+                updateWorkerPhoto(currentWorker.id, newPhoto);
+              }
+            }}
+            workerId={currentWorker?.assignedWorkerId || currentWorker?.id}
+            workerName={hr?.fullName}
+            label="Worker Passport Photograph"
+          />
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowPhotoModal(false)}
+            >
+              <Check size={16} />
+              <span>Done &amp; Update Card</span>
+            </button>
+          </div>
+        </ModalDialog>
       )}
 
       <WorkerPhotoLightbox
