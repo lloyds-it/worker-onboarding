@@ -51,8 +51,29 @@ test('validateHRStep accepts formatted unique Aadhaar and blocks duplicates or i
   assert.match(badLen.errors.idProofRef, /12 digits/i);
 });
 
-test('cwmsService maps worker address and never falls back to hardcoded passwords', () => {
-  assert.equal(getSiteCredentials('5500'), null);
+test('cwmsService maps worker address, supports all-site env credentials, and never hardcodes passwords', () => {
+  const savedKeys = Object.keys(process.env).filter(k => k.startsWith('CWMS_'));
+  const snapshot = Object.fromEntries(savedKeys.map(k => [k, process.env[k]]));
+  for (const k of savedKeys) delete process.env[k];
+
+  try {
+    assert.equal(getSiteCredentials('5500'), null);
+    assert.equal(getSiteCredentials('2050'), null);
+
+    process.env.CWMS_USER = 'admin';
+    process.env.CWMS_PASS = 'test-global-secret';
+    assert.deepEqual(getSiteCredentials('2050'), { userid: 'admin', password: 'test-global-secret' });
+    assert.deepEqual(getSiteCredentials('5500'), { userid: 'admin', password: 'test-global-secret' });
+
+    process.env.CWMS_USER_2050 = 'site2050user';
+    process.env.CWMS_PASS_2050 = 'site2050pass';
+    assert.deepEqual(getSiteCredentials('2050'), { userid: 'site2050user', password: 'site2050pass' });
+    assert.deepEqual(getSiteCredentials('2207'), { userid: 'admin', password: 'test-global-secret' });
+    assert.equal(getSiteCredentials(''), null);
+  } finally {
+    for (const k of Object.keys(process.env).filter(k => k.startsWith('CWMS_'))) delete process.env[k];
+    Object.assign(process.env, snapshot);
+  }
 
   const worker = {
     assignedWorkerId: 'EMP001',

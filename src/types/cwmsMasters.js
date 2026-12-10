@@ -3,7 +3,7 @@
 export const CWMS_SITES = [
   { value: '5500', label: 'Hedri Plant (5500)' },
   { value: '2207', label: 'Aldandi Site (2207)' },
-  { value: '2050', label: 'Mallampahadi / MP Site (2050)' }
+  { value: '2050', label: 'Mallampahadi (2050)' }
 ];
 
 export const CWMS_AREA_CODES = [

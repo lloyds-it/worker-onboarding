@@ -10,11 +10,20 @@ const TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
 
 export const getSiteCredentials = (siteCode) => {
   const cleanSite = String(siteCode || '').trim();
-  const envUser = process.env[`CWMS_USER_${cleanSite}`];
-  const envPass = process.env[`CWMS_PASS_${cleanSite}`];
-  if (envUser && envPass) {
-    return { userid: envUser, password: envPass };
+  if (!cleanSite) return null;
+
+  const siteUser = String(process.env[`CWMS_USER_${cleanSite}`] || '').trim();
+  const sitePass = String(process.env[`CWMS_PASS_${cleanSite}`] || '');
+  if (siteUser && sitePass) {
+    return { userid: siteUser, password: sitePass };
   }
+
+  const globalUser = String(process.env.CWMS_USER || process.env.CWMS_DEFAULT_USER || '').trim();
+  const globalPass = String(process.env.CWMS_PASS || process.env.CWMS_DEFAULT_PASS || '');
+  if (globalUser && globalPass) {
+    return { userid: globalUser, password: globalPass };
+  }
+
   return null;
 };
 
@@ -43,10 +52,15 @@ export const authenticateCwmsSite = async (siteCode, forceRefresh = false) => {
     throw new Error(data?.message || `CWMS authentication failed for Site ${cleanSite} (HTTP ${res.status}).`);
   }
 
+  const rawReturnedSite = data?.result?.site;
+  const resolvedReturnedSite = rawReturnedSite && String(rawReturnedSite).trim().toUpperCase() !== 'NULL'
+    ? String(rawReturnedSite).trim()
+    : '';
+
   const session = {
     token,
     userId: data.result.user_id || creds.userid,
-    siteCode: String(data.result.site || cleanSite),
+    siteCode: resolvedReturnedSite || cleanSite,
     fetchedAt: Date.now()
   };
   tokenCache.set(cleanSite, session);
