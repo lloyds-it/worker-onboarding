@@ -18,7 +18,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { ROLES, STAGES, STAGE_META } from '../../types/constants';
 import { CWMS_SITES } from '../../types/cwmsMasters';
+import { filterWorkersByDateRange, filterRecordsByDateRange } from '../../services/reportService';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { DateFilterBar } from '../common/DateFilterBar';
 
 const getMissingCwmsFields = (worker) => {
   const hr = worker?.hr || {};
@@ -67,6 +69,9 @@ export const CwmsPushCenter = () => {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [siteFilter, setSiteFilter] = useState('ALL');
   const [stageFilter, setStageFilter] = useState('IT_ONWARD'); // 'ALL' | 'IT_ONWARD' | 'IT_ONLY'
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateBasis, setDateBasis] = useState('CREATED');
 
   const [selectedIds, setSelectedIds] = useState([]);
   const [stopOnError, setStopOnError] = useState(false);
@@ -94,6 +99,8 @@ export const CwmsPushCenter = () => {
   const [logSearch, setLogSearch] = useState('');
   const [logStatusFilter, setLogStatusFilter] = useState('ALL');
   const [logSiteFilter, setLogSiteFilter] = useState('ALL');
+  const [logFromDate, setLogFromDate] = useState('');
+  const [logToDate, setLogToDate] = useState('');
   const [expandedLogJsonId, setExpandedLogJsonId] = useState(null);
 
   const loadSavedLogs = useCallback(async () => {
@@ -114,9 +121,16 @@ export const CwmsPushCenter = () => {
     loadSavedLogs();
   }, [loadSavedLogs]);
 
+  const dateScopedQueueWorkers = useMemo(() => {
+    return filterWorkersByDateRange(workers, fromDate, toDate, {
+      dateBasis,
+      role: 'IT'
+    });
+  }, [workers, fromDate, toDate, dateBasis]);
+
   const queueScopedWorkers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return workers.filter(w => {
+    return dateScopedQueueWorkers.filter(w => {
       if (w.stage === STAGES.FLAGGED) return false;
       if (stageFilter === 'IT_ONLY' && w.stage !== STAGES.IT) return false;
       if (stageFilter === 'IT_ONWARD' && w.stage < STAGES.IT) return false;
@@ -142,10 +156,10 @@ export const CwmsPushCenter = () => {
       }
       return true;
     });
-  }, [workers, searchQuery, statusFilter, siteFilter, stageFilter]);
+  }, [dateScopedQueueWorkers, searchQuery, statusFilter, siteFilter, stageFilter]);
 
   const stats = useMemo(() => {
-    const eligible = workers.filter(w => w.stage >= STAGES.IT && w.stage !== STAGES.FLAGGED);
+    const eligible = dateScopedQueueWorkers.filter(w => w.stage >= STAGES.IT && w.stage !== STAGES.FLAGGED);
     let synced = 0;
     let failed = 0;
     let pending = 0;
@@ -156,11 +170,12 @@ export const CwmsPushCenter = () => {
       else pending++;
     }
     return { total: eligible.length, synced, failed, pending };
-  }, [workers]);
+  }, [dateScopedQueueWorkers]);
 
   const filteredLogs = useMemo(() => {
+    const dateScoped = filterRecordsByDateRange(savedLogs, logFromDate, logToDate, r => r.timestamp);
     const q = logSearch.trim().toLowerCase();
-    return savedLogs.filter(item => {
+    return dateScoped.filter(item => {
       if (logStatusFilter !== 'ALL' && String(item.status || '').toUpperCase() !== logStatusFilter) return false;
       if (logSiteFilter !== 'ALL' && String(item.siteCode || '').trim() !== logSiteFilter) return false;
       if (q) {
@@ -169,7 +184,7 @@ export const CwmsPushCenter = () => {
       }
       return true;
     });
-  }, [savedLogs, logSearch, logStatusFilter, logSiteFilter]);
+  }, [savedLogs, logSearch, logStatusFilter, logSiteFilter, logFromDate, logToDate]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -545,6 +560,22 @@ export const CwmsPushCenter = () => {
                 </select>
               </div>
             </div>
+
+            <DateFilterBar
+              idPrefix="cwms-queue-date"
+              fromDate={fromDate}
+              toDate={toDate}
+              onFromDateChange={setFromDate}
+              onToDateChange={setToDate}
+              onReset={() => {
+                setFromDate('');
+                setToDate('');
+              }}
+              dateBasis={dateBasis}
+              onDateBasisChange={setDateBasis}
+              stageLabel="IT / CWMS Sync Date"
+              style={{ padding: '0.65rem 0', backgroundColor: 'transparent', borderBottom: 'none', borderTop: '1px solid var(--border-light)' }}
+            />
 
             {/* Batch Action Toolbar */}
             <div style={{
@@ -984,6 +1015,21 @@ export const CwmsPushCenter = () => {
               </button>
             </div>
           </div>
+
+          <DateFilterBar
+            idPrefix="cwms-logs-date"
+            fromDate={logFromDate}
+            toDate={logToDate}
+            onFromDateChange={setLogFromDate}
+            onToDateChange={setLogToDate}
+            onReset={() => {
+              setLogFromDate('');
+              setLogToDate('');
+            }}
+            showDateBasis={false}
+            label="Log Date Filter:"
+            style={{ padding: '0.6rem 0', marginBottom: '0.85rem', borderTop: '1px solid var(--border-light)', borderBottom: '1px solid var(--border-light)' }}
+          />
 
           {logsError && (
             <div

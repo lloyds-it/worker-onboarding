@@ -41,17 +41,18 @@ const avgDurationStats = (durationsMs, submittedCount = durationsMs.length, acti
   };
 };
 
-export const filterWorkersByDateRange = (workers = [], fromDate = '', toDate = '') => {
-  if (!fromDate && !toDate) return workers;
-  const fromMs = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
-  const toMs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
-  return workers.filter(w => {
-    const t = new Date(w?.createdAt || 0).getTime();
-    if (Number.isNaN(t)) return false;
-    if (fromMs !== null && t < fromMs) return false;
-    if (toMs !== null && t > toMs) return false;
-    return true;
-  });
+import {
+  toLocalDateKey,
+  resolveWorkerDateValue,
+  filterRecordsByDateRange,
+  filterWorkersByDateRange
+} from './dateFilterUtils.js';
+
+export {
+  toLocalDateKey,
+  resolveWorkerDateValue,
+  filterRecordsByDateRange,
+  filterWorkersByDateRange
 };
 
 export const getDepartmentStats = (workers) => {

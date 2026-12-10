@@ -16,9 +16,10 @@ import {
 } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { useAuth } from '../../context/AuthContext';
-import { getDepartmentStats } from '../../services/reportService';
+import { getDepartmentStats, filterWorkersByDateRange } from '../../services/reportService';
 import { getMedicalFitnessMeta } from '../../services/validationService';
 import { TRADES, PPE_ITEMS, CAMPS, BLOCKS, CAMP_HIERARCHY, ROLES } from '../../types/constants';
+import { DateFilterBar } from '../common/DateFilterBar';
 
 const ROLE_TAB_MAP = {
   [ROLES.HR]: 'hr',
@@ -35,15 +36,41 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
   const lockedTab = ROLE_TAB_MAP[currentRole] || initialTab;
 
   const [activeTab, setActiveTab] = useState(isAdmin ? initialTab : lockedTab);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateBasis, setDateBasis] = useState('CREATED');
   const { workers, dropdownMasters } = useWorkers();
-  const stats = getDepartmentStats(workers);
+  const effectiveTab = isAdmin ? activeTab : lockedTab;
+  const dateFilteredWorkers = filterWorkersByDateRange(workers, fromDate, toDate, {
+    dateBasis,
+    role: effectiveTab.toUpperCase()
+  });
+  const stats = getDepartmentStats(dateFilteredWorkers);
   const activePpeItems = dropdownMasters?.ppeItems?.length ? dropdownMasters.ppeItems : PPE_ITEMS;
   const activeCamps = dropdownMasters?.camps?.length ? dropdownMasters.camps : CAMPS;
-  const effectiveTab = isAdmin ? activeTab : lockedTab;
   const activeSafetyUsers = (users || []).filter(u => u.role === ROLES.SAFETY && u.status !== 'INACTIVE');
 
   return (
     <div>
+      {/* Department Date Range Filter Bar (All Stages) */}
+      <div className="table-card" style={{ marginBottom: '1.25rem', overflow: 'hidden' }}>
+        <DateFilterBar
+          idPrefix="dept-dashboard-date"
+          fromDate={fromDate}
+          toDate={toDate}
+          onFromDateChange={setFromDate}
+          onToDateChange={setToDate}
+          onReset={() => {
+            setFromDate('');
+            setToDate('');
+          }}
+          dateBasis={dateBasis}
+          onDateBasisChange={setDateBasis}
+          stageLabel={`${effectiveTab.toUpperCase()} Stage Date`}
+          label="Filter Department Records by Date:"
+          style={{ borderBottom: 'none' }}
+        />
+      </div>
       {/* Department Tabs (Multi-department switcher restricted strictly to Admin) */}
       {isAdmin && (
         <div style={{
@@ -276,13 +303,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.medical?.fitnessStatus).length === 0 ? (
+                  {dateFilteredWorkers.filter(w => w.medical?.fitnessStatus).length === 0 ? (
                     <tr>
                       <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No medical examinations completed yet.
+                        No medical screening records found for the selected criteria.
                       </td>
                     </tr>
-                  ) : workers.filter(w => w.medical?.fitnessStatus).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.medical?.fitnessStatus).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -376,7 +403,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
             <div style={{ padding: '1.25rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '1rem' }}>
                 {activePpeItems.map(item => {
-                  const issuedCount = workers.filter(w => Array.isArray(w.safety?.ppeIssued) && w.safety.ppeIssued.includes(item.id)).length;
+                  const issuedCount = dateFilteredWorkers.filter(w => Array.isArray(w.safety?.ppeIssued) && w.safety.ppeIssued.includes(item.id)).length;
                   return (
                     <div
                       key={item.id}
@@ -470,13 +497,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.hr?.cwmsSite || w.cwms).length === 0 ? (
+                  {dateFilteredWorkers.filter(w => w.hr?.cwmsSite || w.cwms).length === 0 ? (
                     <tr>
                       <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No CWMS data mappings recorded yet.
+                        No CWMS data mapping entries found for the selected criteria.
                       </td>
                     </tr>
-                  ) : workers.filter(w => w.hr?.cwmsSite || w.cwms).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.hr?.cwmsSite || w.cwms).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || w.id}</td>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
@@ -549,13 +576,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.it).length === 0 ? (
+                  {dateFilteredWorkers.filter(w => w.it).length === 0 ? (
                     <tr>
                       <td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No IT biometric records recorded yet.
+                        No IT biometric enrollment records found for the selected criteria.
                       </td>
                     </tr>
-                  ) : workers.filter(w => w.it).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.it).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
                       <td>
@@ -689,13 +716,13 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workers.filter(w => w.camp?.campName).length === 0 ? (
+                  {dateFilteredWorkers.filter(w => w.camp?.campName).length === 0 ? (
                     <tr>
                       <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No camp accommodations allocated yet.
+                        No camp accommodation allocations recorded for the selected criteria.
                       </td>
                     </tr>
-                  ) : workers.filter(w => w.camp?.campName).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.camp?.campName).slice(0, 100).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
                       <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId}</td>

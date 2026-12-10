@@ -14,7 +14,9 @@ import {
 import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META } from '../../types/constants';
 import { formatTimestamp, validateHRStep } from '../../services/validationService';
+import { filterWorkersByDateRange } from '../../services/reportService';
 import { Step1HR } from './Step1HR';
+import { DateFilterBar } from '../common/DateFilterBar';
 
 export const ContractorReviewPage = ({ onBack }) => {
   const { workers = [], updateWorkerHR, showToast, isSyncing, refreshWorkers } = useWorkers();
@@ -22,6 +24,9 @@ export const ContractorReviewPage = ({ onBack }) => {
   const [reviewTab, setReviewTab] = useState('PENDING'); // 'PENDING' | 'ACCEPTED' | 'ALL'
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateBasis, setDateBasis] = useState('STAGE');
   const [sortConfig, setSortConfig] = useState({ key: 'createdAt', direction: 'desc' });
   const [acceptingId, setAcceptingId] = useState(null);
 
@@ -31,20 +36,27 @@ export const ContractorReviewPage = ({ onBack }) => {
     );
   }, [workers]);
 
+  const dateScopedContractorWorkers = useMemo(() => {
+    return filterWorkersByDateRange(contractorWorkers, fromDate, toDate, {
+      dateBasis,
+      role: 'CONTRACTOR'
+    });
+  }, [contractorWorkers, fromDate, toDate, dateBasis]);
+
   const pendingWorkers = useMemo(
-    () => contractorWorkers.filter(w => w.stage === STAGES.HR || w.status === 'PENDING_HR_REVIEW'),
-    [contractorWorkers]
+    () => dateScopedContractorWorkers.filter(w => w.stage === STAGES.HR || w.status === 'PENDING_HR_REVIEW'),
+    [dateScopedContractorWorkers]
   );
 
   const acceptedWorkers = useMemo(
-    () => contractorWorkers.filter(w => w.stage !== STAGES.HR && w.status !== 'PENDING_HR_REVIEW'),
-    [contractorWorkers]
+    () => dateScopedContractorWorkers.filter(w => w.stage !== STAGES.HR && w.status !== 'PENDING_HR_REVIEW'),
+    [dateScopedContractorWorkers]
   );
 
   const filteredWorkers = useMemo(() => {
     const base = reviewTab === 'PENDING'
       ? pendingWorkers
-      : (reviewTab === 'ACCEPTED' ? acceptedWorkers : contractorWorkers);
+      : (reviewTab === 'ACCEPTED' ? acceptedWorkers : dateScopedContractorWorkers);
 
     const q = searchQuery.trim().toLowerCase();
     const searched = q
@@ -102,7 +114,7 @@ export const ContractorReviewPage = ({ onBack }) => {
       }
       return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' }) * dir;
     });
-  }, [reviewTab, pendingWorkers, acceptedWorkers, contractorWorkers, searchQuery, sortConfig]);
+  }, [reviewTab, pendingWorkers, acceptedWorkers, dateScopedContractorWorkers, searchQuery, sortConfig]);
 
   const toggleSort = (key) => {
     setSortConfig(prev =>
@@ -280,9 +292,25 @@ export const ContractorReviewPage = ({ onBack }) => {
           </div>
         </div>
 
+        <DateFilterBar
+          idPrefix="contractor-review-date"
+          fromDate={fromDate}
+          toDate={toDate}
+          onFromDateChange={setFromDate}
+          onToDateChange={setToDate}
+          onReset={() => {
+            setFromDate('');
+            setToDate('');
+          }}
+          dateBasis={dateBasis}
+          onDateBasisChange={setDateBasis}
+          stageLabel="Submission Date"
+        />
+
         {/* Sub Tabs */}
         <div style={{
           display: 'flex',
+          flexWrap: 'wrap',
           gap: '0.5rem',
           padding: '0.65rem 1.25rem',
           borderBottom: '1px solid var(--border-light)',
@@ -291,7 +319,7 @@ export const ContractorReviewPage = ({ onBack }) => {
           {[
             { id: 'PENDING', label: `Pending Review (${pendingWorkers.length})` },
             { id: 'ACCEPTED', label: `Accepted (${acceptedWorkers.length})` },
-            { id: 'ALL', label: `All Contractor Submissions (${contractorWorkers.length})` }
+            { id: 'ALL', label: `All Contractor Submissions (${dateScopedContractorWorkers.length})` }
           ].map(t => (
             <button
               key={t.id}

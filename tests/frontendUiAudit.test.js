@@ -87,3 +87,16 @@ test('CwmsPushCenter executes sequential one-by-one push and IT stage + backend 
   assert.match(schemaSql, /CREATE TABLE dbo\.CwmsPushLogs/);
   assert.match(schemaSql, /cwmsLastResponseJson/);
 });
+
+test('All stage record views include DateFilterBar date range filtering', () => {
+  for (const file of [
+    'src/components/dashboard/WorkerTable.jsx',
+    'src/components/stages/ContractorPortalPage.jsx',
+    'src/components/stages/ContractorReviewPage.jsx',
+    'src/components/stages/CwmsPushCenter.jsx',
+    'src/components/admin/DepartmentDashboards.jsx'
+  ]) {
+    const src = readSrc(file);
+    assert.match(src, /<DateFilterBar/, `${file} missing DateFilterBar`);
+  }
+});

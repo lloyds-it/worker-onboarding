@@ -33,9 +33,11 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META, ROLES } from '../../types/constants';
 import { formatTimestamp, formatDuration, getMedicalFitnessMeta } from '../../services/validationService';
+import { filterWorkersByDateRange } from '../../services/reportService';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 import { ModalDialog } from '../common/ModalDialog';
+import { DateFilterBar } from '../common/DateFilterBar';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
@@ -56,6 +58,9 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const [showColumnFilters, setShowColumnFilters] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateBasis, setDateBasis] = useState('CREATED');
   const [sortConfig, setSortConfig] = useState({ key: 'createdAt', direction: 'desc' });
   const [colFilters, setColFilters] = useState({
     workerId: '',
@@ -133,6 +138,9 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   useEffect(() => {
     setStageQueueTab(getDefaultTab(currentRole));
     setCurrentPage(1);
+    setFromDate('');
+    setToDate('');
+    setDateBasis('CREATED');
     clearColFilters();
   }, [currentRole]);
 
@@ -192,11 +200,16 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     return false;
   });
 
-  const pendingCount = scopedWorkers.filter(w => canProcessWorker(w)).length;
-  const completedByStageCount = scopedWorkers.filter(w => isStageCompletedForRole(w, currentRole)).length;
+  const dateScopedWorkers = filterWorkersByDateRange(scopedWorkers, fromDate, toDate, {
+    dateBasis,
+    role: currentRole
+  });
+
+  const pendingCount = dateScopedWorkers.filter(w => canProcessWorker(w)).length;
+  const completedByStageCount = dateScopedWorkers.filter(w => isStageCompletedForRole(w, currentRole)).length;
 
   // 2. Filter by queue tab / Admin stage filter, global search, and column bar filters
-  const filteredWorkers = scopedWorkers.filter(w => {
+  const filteredWorkers = dateScopedWorkers.filter(w => {
     if (currentRole === ROLES.ADMIN) {
       if (selectedStageFilter !== 'ALL' && w.stage !== selectedStageFilter) return false;
     } else {
@@ -362,7 +375,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [stageQueueTab, selectedStageFilter, searchQuery, searchInput, pageSize, colFilters, sortConfig]);
+  }, [stageQueueTab, selectedStageFilter, searchQuery, searchInput, pageSize, colFilters, sortConfig, fromDate, toDate, dateBasis]);
 
   const handleStageSearchSubmit = (e) => {
     e.preventDefault();
@@ -507,7 +520,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             <Filter size={13} />
             <span>Filters{hasColFilters ? ` (${activeColFilterCount})` : ''}</span>
           </button>
-          {(searchInput || searchQuery || hasColFilters) && (
+          {(searchInput || searchQuery || hasColFilters || fromDate || toDate) && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -515,6 +528,8 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               onClick={() => {
                 setSearchInput('');
                 setSearchQuery('');
+                setFromDate('');
+                setToDate('');
                 clearColFilters();
               }}
             >
@@ -554,6 +569,22 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
         </form>
       </div>
 
+      {/* Stage Date Range Filter Bar (Available across Admin & every Department Stage) */}
+      <DateFilterBar
+        idPrefix="worker-table-date"
+        fromDate={fromDate}
+        toDate={toDate}
+        onFromDateChange={setFromDate}
+        onToDateChange={setToDate}
+        onReset={() => {
+          setFromDate('');
+          setToDate('');
+        }}
+        dateBasis={dateBasis}
+        onDateBasisChange={setDateBasis}
+        stageLabel={`${STAGE_META[ROLE_STAGE_TITLE_MAP[currentRole]]?.dept || 'Stage'} Action Date`}
+      />
+
       {/* Stage Queue Tabs: Pending vs Completed Lists */}
       {currentRole !== ROLES.ADMIN && (
         <div style={{
@@ -566,7 +597,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
           backgroundColor: 'var(--bg-surface-subtle)'
         }}>
           {[
-            { id: 'ALL', label: `All Records (${scopedWorkers.length})` },
+            { id: 'ALL', label: `All Records (${dateScopedWorkers.length})` },
             { id: 'PENDING', label: `Pending Action (${pendingCount})` },
             { id: 'COMPLETED', label: `Completed (${completedByStageCount})` }
           ].map(tab => {
@@ -895,7 +926,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           : 'No candidates currently matching your department queue or search filter.'}
                       </span>
                       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                        {(searchInput || searchQuery || hasColFilters) && (
+                        {(searchInput || searchQuery || hasColFilters || fromDate || toDate) && (
                           <button
                             type="button"
                             className="btn btn-primary"
@@ -903,20 +934,22 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                             onClick={() => {
                               setSearchInput('');
                               setSearchQuery('');
+                              setFromDate('');
+                              setToDate('');
                               clearColFilters();
                             }}
                           >
                             Clear Search &amp; Filters
                           </button>
                         )}
-                        {stageQueueTab === 'PENDING' && scopedWorkers.length > 0 && (
+                        {stageQueueTab === 'PENDING' && dateScopedWorkers.length > 0 && (
                           <button
                             type="button"
                             className="btn btn-secondary"
                             style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
                             onClick={() => setStageQueueTab('ALL')}
                           >
-                            View All Records ({scopedWorkers.length})
+                            View All Records ({dateScopedWorkers.length})
                           </button>
                         )}
                         {refreshWorkers && (

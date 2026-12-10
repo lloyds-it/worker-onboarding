@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateHRStep, generateEmployeeId } from '../src/services/validationService.js';
 import { buildCwmsEmployeePayload, validateWorkerForCwms, getSiteCredentials } from '../server/cwmsService.js';
+import { filterWorkersByDateRange, filterRecordsByDateRange } from '../src/services/dateFilterUtils.js';
 
 test('generateEmployeeId increments sequence per contractor + location prefix', () => {
   const workers = [
@@ -99,4 +100,42 @@ test('cwmsService maps worker address, supports all-site env credentials, and ne
   assert.equal(payload.present_address1, 'Hedri Camp Block A');
   assert.equal(payload.permanent_address1, 'Hedri Camp Block A');
   assert.equal(payload.present_city, 'Hedri SMS');
+});
+
+test('filterWorkersByDateRange and filterRecordsByDateRange filter accurately by CREATED, STAGE, and UPDATED dates', () => {
+  const sample = [
+    {
+      id: 'W1',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-10T06:00:00.000Z',
+      medical: { examinedAt: '2026-12-09T09:00:00.000Z' }
+    },
+    {
+      id: 'W2',
+      createdAt: '2026-12-10T04:00:00.000Z',
+      updatedAt: '2026-12-10T05:00:00.000Z',
+      safety: { safetyDate: '2026-12-10' }
+    }
+  ];
+
+  assert.deepEqual(
+    filterWorkersByDateRange(sample, '2026-12-10', '2026-12-10').map(w => w.id),
+    ['W2']
+  );
+  assert.deepEqual(
+    filterWorkersByDateRange(sample, '2026-12-09', '2026-12-09', { dateBasis: 'STAGE', role: 'MEDICAL' }).map(w => w.id),
+    ['W1']
+  );
+  assert.deepEqual(
+    filterWorkersByDateRange(sample, '2026-12-10', '2026-12-10', { dateBasis: 'STAGE', role: 'SAFETY' }).map(w => w.id),
+    ['W2']
+  );
+  assert.deepEqual(
+    filterWorkersByDateRange(sample, '2026-12-10', '2026-12-10', { dateBasis: 'UPDATED' }).map(w => w.id),
+    ['W1', 'W2']
+  );
+  assert.deepEqual(
+    filterRecordsByDateRange([{ id: 'L1', timestamp: '2026-12-08T12:00:00Z' }, { id: 'L2', timestamp: '2026-12-10T08:00:00Z' }], '2026-12-10', '2026-12-10').map(r => r.id),
+    ['L2']
+  );
 });

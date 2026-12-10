@@ -4,8 +4,10 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META } from '../../types/constants';
 import { formatTimestamp } from '../../services/validationService';
+import { filterWorkersByDateRange } from '../../services/reportService';
 import { Step1HR } from './Step1HR';
 import { WorkerQrCode } from '../common/WorkerQrCode';
+import { DateFilterBar } from '../common/DateFilterBar';
 
 export const ContractorPortalPage = () => {
   const { currentUser } = useAuth();
@@ -16,6 +18,9 @@ export const ContractorPortalPage = () => {
   const [editingWorker, setEditingWorker] = useState(null);
   const [formResetKey, setFormResetKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateBasis, setDateBasis] = useState('STAGE');
 
   const mySubmissions = useMemo(() => {
     const userEmail = String(currentUser?.email || '').toLowerCase();
@@ -28,9 +33,13 @@ export const ContractorPortalPage = () => {
   }, [workers, currentUser]);
 
   const filteredSubmissions = useMemo(() => {
+    const dateScoped = filterWorkersByDateRange(mySubmissions, fromDate, toDate, {
+      dateBasis,
+      role: 'CONTRACTOR'
+    });
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return mySubmissions;
-    return mySubmissions.filter(w => {
+    if (!q) return dateScoped;
+    return dateScoped.filter(w => {
       const hay = [
         w.id,
         w.assignedWorkerId,
@@ -46,7 +55,7 @@ export const ContractorPortalPage = () => {
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [mySubmissions, searchQuery]);
+  }, [mySubmissions, searchQuery, fromDate, toDate, dateBasis]);
 
   const pendingCount = mySubmissions.filter(w => w.stage === STAGES.HR).length;
   const acceptedCount = mySubmissions.filter(w => w.stage > STAGES.HR || w.stage === STAGES.COMPLETED).length;
@@ -301,6 +310,21 @@ export const ContractorPortalPage = () => {
               </button>
             </div>
           </div>
+
+          <DateFilterBar
+            idPrefix="contractor-portal-date"
+            fromDate={fromDate}
+            toDate={toDate}
+            onFromDateChange={setFromDate}
+            onToDateChange={setToDate}
+            onReset={() => {
+              setFromDate('');
+              setToDate('');
+            }}
+            dateBasis={dateBasis}
+            onDateBasisChange={setDateBasis}
+            stageLabel="Submission Date"
+          />
 
           <div className="data-table-wrapper">
             <table className="data-table">
