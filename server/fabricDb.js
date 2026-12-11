@@ -276,6 +276,20 @@ const attachFabricSavedFlag = (record, fabricSaved) => {
   return record;
 };
 
+const mergeTransferHistories = (primary = [], secondary = []) => {
+  const map = new Map();
+  [...(Array.isArray(secondary) ? secondary : []), ...(Array.isArray(primary) ? primary : [])].forEach((entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    const key = String(entry.transferId || `${entry.transferredAt || ''}_${entry.newEmployeeId || ''}`).trim();
+    if (!key) return;
+    const prev = map.get(key);
+    map.set(key, prev ? { ...prev, ...entry } : entry);
+  });
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.transferredAt || 0).getTime() - new Date(a.transferredAt || 0).getTime()
+  );
+};
+
 export const mergeFallbackWorkerRecord = (existingRecord, updatedWorker, isPendingSync = false) => {
   const cleanRecord = { ...updatedWorker };
   delete cleanRecord._fabricPendingSync;
@@ -284,12 +298,42 @@ export const mergeFallbackWorkerRecord = (existingRecord, updatedWorker, isPendi
   if (existingRecord && typeof existingRecord === 'object') {
     const existingPhoto = existingRecord?.hr?.photo || existingRecord?.photo || '';
     const incomingPhoto = cleanRecord?.hr?.photo || cleanRecord?.photo || '';
+    const clearAadhaar = Boolean(cleanRecord?.hr?.clearAadhaarDoc);
+    const existingAadhaar = existingRecord?.hr?.aadhaarCardUrl || '';
+    const incomingAadhaar = clearAadhaar ? '' : (cleanRecord?.hr?.aadhaarCardUrl || '');
+    const finalAadhaar = clearAadhaar ? '' : (incomingAadhaar || existingAadhaar);
+    const finalAadhaarName = clearAadhaar ? '' : (cleanRecord?.hr?.aadhaarCardName || existingRecord?.hr?.aadhaarCardName || '');
+    const hasAadhaarDoc = clearAadhaar
+      ? false
+      : Boolean(finalAadhaar || cleanRecord?.hr?.hasAadhaarDoc || cleanRecord?.hasAadhaarDoc || existingRecord?.hr?.hasAadhaarDoc || existingRecord?.hasAadhaarDoc);
     const mergedHr = cleanRecord.hr
-      ? { ...existingRecord.hr, ...cleanRecord.hr, photo: incomingPhoto || existingPhoto }
+      ? {
+          ...existingRecord.hr,
+          ...cleanRecord.hr,
+          photo: incomingPhoto || existingPhoto,
+          aadhaarCardUrl: finalAadhaar,
+          aadhaarCardName: finalAadhaarName,
+          hasAadhaarDoc
+        }
       : existingRecord.hr;
-    merged = { ...existingRecord, ...cleanRecord, hr: mergedHr };
+    if (mergedHr && 'clearAadhaarDoc' in mergedHr) {
+      delete mergedHr.clearAadhaarDoc;
+    }
+    const mergedTransfers = mergeTransferHistories(cleanRecord.transferHistory, existingRecord.transferHistory);
+    merged = {
+      ...existingRecord,
+      ...cleanRecord,
+      hasAadhaarDoc,
+      hr: mergedHr,
+      ...(mergedTransfers.length > 0 ? { transferHistory: mergedTransfers, lastTransfer: mergedTransfers[0] } : {})
+    };
   } else {
-    merged = cleanRecord;
+    const hasAadhaarDoc = Boolean(cleanRecord?.hr?.aadhaarCardUrl || cleanRecord?.hr?.hasAadhaarDoc || cleanRecord?.hasAadhaarDoc);
+    merged = {
+      ...cleanRecord,
+      hasAadhaarDoc,
+      ...(cleanRecord.hr ? { hr: { ...cleanRecord.hr, hasAadhaarDoc } } : {})
+    };
   }
 
   if (isPendingSync) {
@@ -326,7 +370,7 @@ const clipStr = (val, maxLen) => {
 
 const SCHEMA_STATEMENTS = [
   `IF OBJECT_ID('dbo.WorkersMaster', 'U') IS NULL CREATE TABLE dbo.WorkersMaster (id VARCHAR(50) NOT NULL PRIMARY KEY, assignedWorkerId VARCHAR(50) NULL, stage INT NOT NULL, status VARCHAR(50) NOT NULL, fullName VARCHAR(200) NOT NULL, contractorName VARCHAR(200) NULL, trade VARCHAR(100) NULL, mobileNumber VARCHAR(20) NULL, createdAt VARCHAR(50) NULL, updatedAt VARCHAR(50) NULL, completedAt VARCHAR(50) NULL);`,
-  `IF OBJECT_ID('dbo.WorkerHRData', 'U') IS NULL CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL PRIMARY KEY, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, tokenNumber VARCHAR(50) NULL, formLanguage VARCHAR(30) NULL, declarationAccepted BIT NULL, submittedByRole VARCHAR(30) NULL, submittedBy VARCHAR(200) NULL, submittedByEmail VARCHAR(200) NULL, submittedAt VARCHAR(50) NULL, hrReviewedBy VARCHAR(200) NULL, hrReviewedAt VARCHAR(50) NULL, cwmsSite VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, areaCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, esicNo VARCHAR(50) NULL, uanNo VARCHAR(50) NULL, functionCode VARCHAR(50) NULL, leaveGroup VARCHAR(50) NULL, emailId VARCHAR(200) NULL, cwmsEnteredBy VARCHAR(200) NULL, cwmsEnteredAt VARCHAR(50) NULL, registeredAt VARCHAR(50) NULL);`,
+  `IF OBJECT_ID('dbo.WorkerHRData', 'U') IS NULL CREATE TABLE dbo.WorkerHRData (workerId VARCHAR(50) NOT NULL PRIMARY KEY, fullName VARCHAR(200) NOT NULL, fatherHusbandName VARCHAR(200) NULL, dob VARCHAR(50) NULL, age INT NULL, gender VARCHAR(10) NULL, mobileNumber VARCHAR(20) NULL, idProofType VARCHAR(100) NULL, idProofRef VARCHAR(100) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, locationCode VARCHAR(20) NULL, locationName VARCHAR(200) NULL, contractorLicense VARCHAR(100) NULL, trade VARCHAR(100) NULL, address VARCHAR(500) NULL, workingLocation VARCHAR(250) NULL, activity VARCHAR(200) NULL, emergencyPerson VARCHAR(200) NULL, emergencyRelationship VARCHAR(100) NULL, emergencyMobile VARCHAR(20) NULL, photo VARCHAR(MAX) NULL, aadhaarCardUrl VARCHAR(MAX) NULL, aadhaarCardName VARCHAR(200) NULL, tokenNumber VARCHAR(50) NULL, formLanguage VARCHAR(30) NULL, declarationAccepted BIT NULL, submittedByRole VARCHAR(30) NULL, submittedBy VARCHAR(200) NULL, submittedByEmail VARCHAR(200) NULL, submittedAt VARCHAR(50) NULL, hrReviewedBy VARCHAR(200) NULL, hrReviewedAt VARCHAR(50) NULL, cwmsSite VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, areaCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, esicNo VARCHAR(50) NULL, uanNo VARCHAR(50) NULL, functionCode VARCHAR(50) NULL, leaveGroup VARCHAR(50) NULL, emailId VARCHAR(200) NULL, cwmsEnteredBy VARCHAR(200) NULL, cwmsEnteredAt VARCHAR(50) NULL, registeredAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.WorkerMedicalVitals', 'U') IS NULL CREATE TABLE dbo.WorkerMedicalVitals (workerId VARCHAR(50) NOT NULL PRIMARY KEY, bloodGroup VARCHAR(20) NULL, heightCm INT NULL, weightKg INT NULL, bmi VARCHAR(20) NULL, bmiCategory VARCHAR(50) NULL, bpSystolic INT NULL, bpDiastolic INT NULL, spo2 INT NULL, pulseRate INT NULL, respirationRate INT NULL, rbs INT NULL, alcoholTest VARCHAR(20) NULL, visionTest VARCHAR(50) NULL, hearingTest VARCHAR(50) NULL, vertigoTest VARCHAR(50) NULL, existingIllness VARCHAR(500) NULL, fitnessStatus VARCHAR(50) NULL, examinerName VARCHAR(200) NULL, remarks VARCHAR(1000) NULL, followUpDays INT NULL, followUpDate VARCHAR(50) NULL, followUpNotified BIT NULL, medicalHistoryJson VARCHAR(MAX) NULL, examinedAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.WorkerSafetyInduction', 'U') IS NULL CREATE TABLE dbo.WorkerSafetyInduction (workerId VARCHAR(50) NOT NULL PRIMARY KEY, briefingDone BIT NULL, topicsCovered VARCHAR(2000) NULL, ppeIssued VARCHAR(2000) NULL, ppeNotes VARCHAR(500) NULL, safetyOfficerName VARCHAR(200) NULL, safetyDate VARCHAR(50) NULL, inductedAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.WorkerITBiometrics', 'U') IS NULL CREATE TABLE dbo.WorkerITBiometrics (workerId VARCHAR(50) NOT NULL PRIMARY KEY, assignedWorkerId VARCHAR(50) NULL, faceBiometricRegistered BIT NULL, cwmsRegistered BIT NULL, campusMasterUploaded BIT NULL, undertakingAccepted BIT NULL, itAdminSignature VARCHAR(200) NULL, itDate VARCHAR(50) NULL, cwmsSyncStatus VARCHAR(30) NULL, cwmsSyncedAt VARCHAR(50) NULL, cwmsLastMessage VARCHAR(500) NULL, cwmsLastResponseJson VARCHAR(MAX) NULL, enrolledAt VARCHAR(50) NULL);`,
@@ -403,7 +447,10 @@ const SCHEMA_STATEMENTS = [
   `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'AuditTrailLogs' AND COLUMN_NAME = 'ipAddress') BEGIN ALTER TABLE dbo.AuditTrailLogs ADD ipAddress VARCHAR(60) NULL; END;`,
   `IF OBJECT_ID('dbo.AppConfigStore', 'U') IS NULL CREATE TABLE dbo.AppConfigStore (configKey VARCHAR(100) NOT NULL PRIMARY KEY, configJson VARCHAR(MAX) NOT NULL, updatedAt VARCHAR(50) NULL);`,
   `IF OBJECT_ID('dbo.EmailNotificationLogs', 'U') IS NULL CREATE TABLE dbo.EmailNotificationLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NULL, transitionKey VARCHAR(80) NULL, workerId VARCHAR(50) NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, nextRolesJson VARCHAR(300) NULL, recipientsJson VARCHAR(2000) NULL, ccRecipientsJson VARCHAR(2000) NULL, subject VARCHAR(500) NULL, status VARCHAR(40) NULL, messageId VARCHAR(200) NULL, error VARCHAR(1000) NULL);`,
-  `IF OBJECT_ID('dbo.CwmsPushLogs', 'U') IS NULL CREATE TABLE dbo.CwmsPushLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NOT NULL, batchId VARCHAR(80) NULL, workerId VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, siteCode VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, status VARCHAR(30) NOT NULL, apiStatus INT NULL, message VARCHAR(1000) NULL, rawResponseJson VARCHAR(MAX) NULL, pushedBy VARCHAR(200) NULL, pushedByEmail VARCHAR(200) NULL, pushedByRole VARCHAR(30) NULL);`
+  `IF OBJECT_ID('dbo.CwmsPushLogs', 'U') IS NULL CREATE TABLE dbo.CwmsPushLogs (id VARCHAR(80) NOT NULL PRIMARY KEY, timestamp VARCHAR(50) NOT NULL, batchId VARCHAR(80) NULL, workerId VARCHAR(50) NOT NULL, assignedWorkerId VARCHAR(50) NULL, workerName VARCHAR(200) NULL, contractorName VARCHAR(200) NULL, contractorCode VARCHAR(50) NULL, siteCode VARCHAR(20) NULL, deptCode VARCHAR(30) NULL, divisionCode VARCHAR(30) NULL, designationCode VARCHAR(30) NULL, categoryCode VARCHAR(30) NULL, status VARCHAR(30) NOT NULL, apiStatus INT NULL, message VARCHAR(1000) NULL, rawResponseJson VARCHAR(MAX) NULL, pushedBy VARCHAR(200) NULL, pushedByEmail VARCHAR(200) NULL, pushedByRole VARCHAR(30) NULL);`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'aadhaarCardUrl') BEGIN ALTER TABLE dbo.WorkerHRData ADD aadhaarCardUrl VARCHAR(MAX) NULL; END;`,
+  `IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'WorkerHRData' AND COLUMN_NAME = 'aadhaarCardName') BEGIN ALTER TABLE dbo.WorkerHRData ADD aadhaarCardName VARCHAR(200) NULL; END;`,
+  `IF OBJECT_ID('dbo.WorkerTransferHistory', 'U') IS NULL CREATE TABLE dbo.WorkerTransferHistory (transferId VARCHAR(80) NOT NULL PRIMARY KEY, workerId VARCHAR(50) NOT NULL, previousEmployeeId VARCHAR(50) NULL, newEmployeeId VARCHAR(50) NULL, previousContractorCode VARCHAR(50) NULL, previousContractorName VARCHAR(200) NULL, previousContractorLicense VARCHAR(100) NULL, previousLocationCode VARCHAR(20) NULL, previousLocationName VARCHAR(200) NULL, previousWorkingLocation VARCHAR(250) NULL, previousDivisionCode VARCHAR(30) NULL, previousCwmsSite VARCHAR(20) NULL, newContractorCode VARCHAR(50) NULL, newContractorName VARCHAR(200) NULL, newContractorLicense VARCHAR(100) NULL, newLocationCode VARCHAR(20) NULL, newLocationName VARCHAR(200) NULL, newWorkingLocation VARCHAR(250) NULL, newDivisionCode VARCHAR(30) NULL, newCwmsSite VARCHAR(20) NULL, carriedForwardStage INT NULL, carriedForwardStatus VARCHAR(50) NULL, retainedRecordsJson VARCHAR(1000) NULL, changesJson VARCHAR(MAX) NULL, reason VARCHAR(500) NULL, remarks VARCHAR(1000) NULL, transferredBy VARCHAR(200) NULL, transferredByEmail VARCHAR(200) NULL, transferredByRole VARCHAR(30) NULL, transferredAt VARCHAR(50) NOT NULL);`
 ];
 
 const ensureFabricSchema = async (targetPool, force = false) => {
@@ -1185,6 +1232,11 @@ export const flushPendingSyncToFabric = async () => {
           const campRes = await dbUpdateCamp(w.id, w.camp, w);
           if (campRes?._fabricSaved === false) allSucceeded = false;
         }
+        if (allSucceeded && Array.isArray(w.transferHistory) && w.transferHistory.length > 0 && pool && pool.connected) {
+          for (const tr of w.transferHistory) {
+            await upsertTransferHistoryInFabric(pool, tr);
+          }
+        }
         if (allSucceeded) {
           flushed += 1;
         }
@@ -1277,9 +1329,152 @@ export const dbGetWorkerPhotos = async (workerIds = []) => {
   return result;
 };
 
+const mapTransferSqlRow = (row = {}) => {
+  let retainedRecords = {};
+  let changes = [];
+  try {
+    if (row.retainedRecordsJson) retainedRecords = JSON.parse(row.retainedRecordsJson);
+  } catch (e) { }
+  try {
+    if (row.changesJson) {
+      const parsed = JSON.parse(row.changesJson);
+      if (Array.isArray(parsed)) changes = parsed;
+    }
+  } catch (e) { }
+  return {
+    transferId: row.transferId,
+    workerId: row.workerId,
+    previousEmployeeId: row.previousEmployeeId || '',
+    newEmployeeId: row.newEmployeeId || '',
+    previousContractorCode: row.previousContractorCode || '',
+    previousContractorName: row.previousContractorName || '',
+    previousContractorLicense: row.previousContractorLicense || '',
+    previousLocationCode: row.previousLocationCode || '',
+    previousLocationName: row.previousLocationName || '',
+    previousWorkingLocation: row.previousWorkingLocation || '',
+    previousDivisionCode: row.previousDivisionCode || '',
+    previousCwmsSite: row.previousCwmsSite || '',
+    newContractorCode: row.newContractorCode || '',
+    newContractorName: row.newContractorName || '',
+    newContractorLicense: row.newContractorLicense || '',
+    newLocationCode: row.newLocationCode || '',
+    newLocationName: row.newLocationName || '',
+    newWorkingLocation: row.newWorkingLocation || '',
+    newDivisionCode: row.newDivisionCode || '',
+    newCwmsSite: row.newCwmsSite || '',
+    carriedForwardStage: Number(row.carriedForwardStage || 0),
+    carriedForwardStatus: row.carriedForwardStatus || '',
+    retainedRecords,
+    changes,
+    reason: row.reason || '',
+    remarks: row.remarks || '',
+    transferredBy: row.transferredBy || '',
+    transferredByEmail: row.transferredByEmail || '',
+    transferredByRole: row.transferredByRole || '',
+    transferredAt: row.transferredAt || ''
+  };
+};
+
+const upsertTransferHistoryInFabric = async (targetPool, transferEntry) => {
+  if (!targetPool || !targetPool.connected || !transferEntry?.transferId) return;
+  const req = new sql.Request(targetPool);
+  await req
+    .input('transferId', sql.VarChar(80), clipStr(transferEntry.transferId, 80))
+    .input('workerId', sql.VarChar(50), clipStr(transferEntry.workerId, 50))
+    .input('previousEmployeeId', sql.VarChar(50), clipStr(transferEntry.previousEmployeeId, 50))
+    .input('newEmployeeId', sql.VarChar(50), clipStr(transferEntry.newEmployeeId, 50))
+    .input('previousContractorCode', sql.VarChar(50), clipStr(transferEntry.previousContractorCode, 50))
+    .input('previousContractorName', sql.VarChar(200), clipStr(transferEntry.previousContractorName, 200))
+    .input('previousContractorLicense', sql.VarChar(100), clipStr(transferEntry.previousContractorLicense, 100))
+    .input('previousLocationCode', sql.VarChar(20), clipStr(transferEntry.previousLocationCode, 20))
+    .input('previousLocationName', sql.VarChar(200), clipStr(transferEntry.previousLocationName, 200))
+    .input('previousWorkingLocation', sql.VarChar(250), clipStr(transferEntry.previousWorkingLocation, 250))
+    .input('previousDivisionCode', sql.VarChar(30), clipStr(transferEntry.previousDivisionCode, 30))
+    .input('previousCwmsSite', sql.VarChar(20), clipStr(transferEntry.previousCwmsSite, 20))
+    .input('newContractorCode', sql.VarChar(50), clipStr(transferEntry.newContractorCode, 50))
+    .input('newContractorName', sql.VarChar(200), clipStr(transferEntry.newContractorName, 200))
+    .input('newContractorLicense', sql.VarChar(100), clipStr(transferEntry.newContractorLicense, 100))
+    .input('newLocationCode', sql.VarChar(20), clipStr(transferEntry.newLocationCode, 20))
+    .input('newLocationName', sql.VarChar(200), clipStr(transferEntry.newLocationName, 200))
+    .input('newWorkingLocation', sql.VarChar(250), clipStr(transferEntry.newWorkingLocation, 250))
+    .input('newDivisionCode', sql.VarChar(30), clipStr(transferEntry.newDivisionCode, 30))
+    .input('newCwmsSite', sql.VarChar(20), clipStr(transferEntry.newCwmsSite, 20))
+    .input('carriedForwardStage', sql.Int, Number(transferEntry.carriedForwardStage || 0))
+    .input('carriedForwardStatus', sql.VarChar(50), clipStr(transferEntry.carriedForwardStatus, 50))
+    .input('retainedRecordsJson', sql.VarChar(1000), JSON.stringify(transferEntry.retainedRecords || {}))
+    .input('changesJson', sql.VarChar(sql.MAX), JSON.stringify(Array.isArray(transferEntry.changes) ? transferEntry.changes : []))
+    .input('reason', sql.VarChar(500), clipStr(transferEntry.reason, 500))
+    .input('remarks', sql.VarChar(1000), clipStr(transferEntry.remarks, 1000))
+    .input('transferredBy', sql.VarChar(200), clipStr(transferEntry.transferredBy, 200))
+    .input('transferredByEmail', sql.VarChar(200), clipStr(transferEntry.transferredByEmail, 200))
+    .input('transferredByRole', sql.VarChar(30), clipStr(transferEntry.transferredByRole, 30))
+    .input('transferredAt', sql.VarChar(50), clipStr(transferEntry.transferredAt || new Date().toISOString(), 50))
+    .query(`
+      IF NOT EXISTS (SELECT 1 FROM dbo.WorkerTransferHistory WHERE transferId = @transferId)
+      BEGIN
+        INSERT INTO dbo.WorkerTransferHistory (
+          transferId, workerId, previousEmployeeId, newEmployeeId,
+          previousContractorCode, previousContractorName, previousContractorLicense, previousLocationCode, previousLocationName, previousWorkingLocation, previousDivisionCode, previousCwmsSite,
+          newContractorCode, newContractorName, newContractorLicense, newLocationCode, newLocationName, newWorkingLocation, newDivisionCode, newCwmsSite,
+          carriedForwardStage, carriedForwardStatus, retainedRecordsJson, changesJson, reason, remarks,
+          transferredBy, transferredByEmail, transferredByRole, transferredAt
+        )
+        VALUES (
+          @transferId, @workerId, @previousEmployeeId, @newEmployeeId,
+          @previousContractorCode, @previousContractorName, @previousContractorLicense, @previousLocationCode, @previousLocationName, @previousWorkingLocation, @previousDivisionCode, @previousCwmsSite,
+          @newContractorCode, @newContractorName, @newContractorLicense, @newLocationCode, @newLocationName, @newWorkingLocation, @newDivisionCode, @newCwmsSite,
+          @carriedForwardStage, @carriedForwardStatus, @retainedRecordsJson, @changesJson, @reason, @remarks,
+          @transferredBy, @transferredByEmail, @transferredByRole, @transferredAt
+        );
+      END;
+    `);
+};
+
+/**
+ * Retrieve worker Aadhaar / Govt ID document on demand (never sent in bulk GET /api/workers lists)
+ */
+export const dbGetWorkerAadhaarDoc = async (workerId) => {
+  const cleanId = String(workerId || '').trim();
+  if (!cleanId) return { workerId: '', aadhaarCardUrl: '', aadhaarCardName: '', hasAadhaarDoc: false };
+
+  const sourceList = (Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0)
+    ? workersMemoryCache
+    : (fallbackWorkersCache || []);
+  const rec = sourceList.find(w => w?.id === cleanId);
+  const cachedUrl = String(rec?.hr?.aadhaarCardUrl || '').trim();
+  const cachedName = String(rec?.hr?.aadhaarCardName || '').trim();
+  if (cachedUrl) {
+    return { workerId: cleanId, aadhaarCardUrl: cachedUrl, aadhaarCardName: cachedName, hasAadhaarDoc: true };
+  }
+
+  await connectToFabricFast(2000);
+  if (pool && pool.connected) {
+    try {
+      const r = await pool.request()
+        .input('workerId', sql.VarChar(50), clipStr(cleanId, 50))
+        .query('SELECT aadhaarCardUrl, aadhaarCardName FROM dbo.WorkerHRData WHERE workerId = @workerId;');
+      const row = r?.recordset?.[0];
+      if (row) {
+        const url = String(row.aadhaarCardUrl || '').trim();
+        const name = String(row.aadhaarCardName || '').trim();
+        const hasAadhaarDoc = Boolean(url);
+        if (url && Array.isArray(fallbackWorkersCache)) {
+          fallbackWorkersCache = fallbackWorkersCache.map(w =>
+            w.id === cleanId ? { ...w, hasAadhaarDoc, hr: { ...w.hr, aadhaarCardUrl: url, aadhaarCardName: name, hasAadhaarDoc } } : w
+          );
+        }
+        return { workerId: cleanId, aadhaarCardUrl: url, aadhaarCardName: name, hasAadhaarDoc };
+      }
+    } catch (err) {
+      console.warn('[Microsoft Fabric] On-demand Aadhaar doc fetch notice:', err.message);
+    }
+  }
+  return { workerId: cleanId, aadhaarCardUrl: cachedUrl, aadhaarCardName: cachedName, hasAadhaarDoc: Boolean(cachedUrl) };
+};
+
 const WORKER_SELECT_COLUMNS_SQL = `
   w.id, w.assignedWorkerId, w.stage, w.status, w.fullName, w.contractorName, w.trade, w.mobileNumber, w.createdAt, w.updatedAt, w.completedAt,
-  hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, COALESCE(DATALENGTH(hr.photo), 0) AS photoBytes, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId, hr.cwmsEnteredBy, hr.cwmsEnteredAt,
+  hr.fatherHusbandName, hr.dob, hr.age, hr.gender, hr.idProofType, hr.idProofRef, hr.contractorCode, hr.locationCode, hr.locationName, hr.contractorLicense, hr.address, hr.workingLocation, hr.activity, hr.emergencyPerson, hr.emergencyRelationship, hr.emergencyMobile, COALESCE(DATALENGTH(hr.photo), 0) AS photoBytes, COALESCE(DATALENGTH(hr.aadhaarCardUrl), 0) AS aadhaarDocBytes, hr.aadhaarCardName, hr.tokenNumber, hr.registeredAt, hr.formLanguage, hr.declarationAccepted, hr.submittedByRole, hr.submittedBy, hr.submittedByEmail, hr.submittedAt, hr.hrReviewedBy, hr.hrReviewedAt, hr.cwmsSite, hr.deptCode, hr.designationCode, hr.areaCode, hr.categoryCode, hr.divisionCode, hr.esicNo, hr.uanNo, hr.functionCode, hr.leaveGroup, hr.emailId, hr.cwmsEnteredBy, hr.cwmsEnteredAt,
   m.bloodGroup, m.heightCm, m.weightKg, m.bmi, m.bmiCategory, m.bpSystolic, m.bpDiastolic, m.spo2, m.pulseRate, m.respirationRate, m.rbs, m.alcoholTest, m.visionTest, m.hearingTest, m.vertigoTest, m.existingIllness, m.fitnessStatus, m.examinerName, m.remarks AS medicalRemarks, m.examinedAt, m.followUpDays, m.followUpDate, m.followUpNotified, m.medicalHistoryJson,
   s.briefingDone, s.topicsCovered, s.ppeIssued, s.ppeNotes, s.safetyOfficerName, s.safetyDate, s.inductedAt,
   it.faceBiometricRegistered, it.cwmsRegistered, it.campusMasterUploaded, it.undertakingAccepted, it.itAdminSignature, it.itDate, it.cwmsSyncStatus, it.cwmsSyncedAt, it.cwmsLastMessage, it.cwmsLastResponseJson, it.enrolledAt,
@@ -1295,7 +1490,7 @@ const WORKER_JOIN_TABLES_SQL = `
   LEFT JOIN dbo.WorkerCampAllocation c ON w.id = c.workerId
 `;
 
-const mapWorkerSqlRow = (row, resolvedPhoto = '') => {
+const mapWorkerSqlRow = (row, resolvedPhoto = '', resolvedAadhaarUrl = '', transferHistory = []) => {
   let parsedMedicalHistory = [];
   try {
     if (row.medicalHistoryJson) {
@@ -1305,6 +1500,9 @@ const mapWorkerSqlRow = (row, resolvedPhoto = '') => {
   } catch (e) { }
 
   const expectedBytes = Number(row.photoBytes || 0);
+  const expectedAadhaarBytes = Number(row.aadhaarDocBytes || 0);
+  const hasAadhaarDoc = expectedAadhaarBytes > 0 || Boolean(resolvedAadhaarUrl);
+  const safeTransferHistory = Array.isArray(transferHistory) ? transferHistory : [];
   const mapped = {
     id: row.id,
     assignedWorkerId: row.assignedWorkerId || '',
@@ -1314,6 +1512,8 @@ const mapWorkerSqlRow = (row, resolvedPhoto = '') => {
     updatedAt: row.updatedAt,
     completedAt: row.completedAt || (row.stage === 7 ? (row.allocatedAt || row.updatedAt || null) : null),
     hasPhoto: expectedBytes > 0,
+    hasAadhaarDoc,
+    ...(safeTransferHistory.length > 0 ? { transferHistory: safeTransferHistory, lastTransfer: safeTransferHistory[0] } : {}),
     stageTimestamps: {
       hrAt: row.hrReviewedAt || row.registeredAt || row.createdAt || null,
       submittedAt: row.submittedAt || null,
@@ -1347,6 +1547,9 @@ const mapWorkerSqlRow = (row, resolvedPhoto = '') => {
       emergencyMobile: row.emergencyMobile || '',
       photo: resolvedPhoto,
       hasPhoto: expectedBytes > 0,
+      aadhaarCardUrl: resolvedAadhaarUrl,
+      aadhaarCardName: row.aadhaarCardName || '',
+      hasAadhaarDoc,
       tokenNumber: row.tokenNumber || '',
       formLanguage: row.formLanguage || 'EN_HI',
       declarationAccepted: row.declarationAccepted === null || row.declarationAccepted === undefined ? true : Boolean(row.declarationAccepted),
@@ -1468,7 +1671,21 @@ export const dbGetWorkerById = async (workerId) => {
       const row = res?.recordset?.[0];
       if (row) {
         const cachedRec = (workersMemoryCache || fallbackWorkersCache || []).find(w => w?.id === cleanId);
-        const mapped = mapWorkerSqlRow(row, String(cachedRec?.hr?.photo || cachedRec?.photo || ''));
+        let transferHistory = Array.isArray(cachedRec?.transferHistory) ? cachedRec.transferHistory : [];
+        try {
+          const trRes = await pool.request()
+            .input('id', sql.VarChar(50), clipStr(cleanId, 50))
+            .query('SELECT * FROM dbo.WorkerTransferHistory WHERE workerId = @id ORDER BY transferredAt DESC;');
+          transferHistory = mergeTransferHistories((trRes?.recordset || []).map(mapTransferSqlRow), transferHistory);
+        } catch (trErr) {
+          console.warn('[Microsoft Fabric] dbGetWorkerById transfer history notice:', trErr.message);
+        }
+        const mapped = mapWorkerSqlRow(
+          row,
+          String(cachedRec?.hr?.photo || cachedRec?.photo || ''),
+          String(cachedRec?.hr?.aadhaarCardUrl || ''),
+          transferHistory
+        );
         if (mapped.hasPhoto && !mapped.hr.photo) {
           const ph = await dbGetWorkerPhotos([cleanId]);
           if (ph[cleanId]) {
@@ -1579,6 +1796,19 @@ export const dbGetAllWorkers = async () => {
           }
         }
 
+        const transfersByWorkerId = new Map();
+        try {
+          const trRes = await pool.request().query('SELECT * FROM dbo.WorkerTransferHistory ORDER BY transferredAt DESC;');
+          for (const trRow of trRes?.recordset || []) {
+            const tr = mapTransferSqlRow(trRow);
+            if (!tr.workerId) continue;
+            if (!transfersByWorkerId.has(tr.workerId)) transfersByWorkerId.set(tr.workerId, []);
+            transfersByWorkerId.get(tr.workerId).push(tr);
+          }
+        } catch (trErr) {
+          console.warn('[Microsoft Fabric] WorkerTransferHistory read notice:', trErr.message);
+        }
+
         const cachedList = Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0
           ? workersMemoryCache
           : (Array.isArray(fallbackWorkersCache) ? fallbackWorkersCache : []);
@@ -1588,6 +1818,7 @@ export const dbGetAllWorkers = async () => {
         const prelimRecords = result.recordset.map(row => {
           const cachedRec = localCachedById.get(row.id);
           const cachedPhoto = String(cachedRec?.hr?.photo || cachedRec?.photo || '');
+          const cachedAadhaarUrl = Number(row.aadhaarDocBytes || 0) > 0 ? String(cachedRec?.hr?.aadhaarCardUrl || '') : '';
           const expectedBytes = Number(row.photoBytes || 0);
           let resolvedPhoto = '';
           if (expectedBytes > 0) {
@@ -1598,7 +1829,11 @@ export const dbGetAllWorkers = async () => {
               idsNeedingPhoto.push(row.id);
             }
           }
-          return mapWorkerSqlRow(row, resolvedPhoto);
+          const combinedTransfers = mergeTransferHistories(
+            transfersByWorkerId.get(row.id) || [],
+            cachedRec?.transferHistory || []
+          );
+          return mapWorkerSqlRow(row, resolvedPhoto, cachedAadhaarUrl, combinedTransfers);
         });
 
         let hydratedPhotos = new Map();
@@ -1624,9 +1859,22 @@ export const dbGetAllWorkers = async () => {
         const mergedById = new Map(records.map(r => {
           const localRec = localById.get(r.id);
           const localPhoto = localRec?.hr?.photo || localRec?.photo || '';
-          const mergedRecord = (!r.hr?.photo && r.hasPhoto && localPhoto)
-            ? { ...r, hr: { ...r.hr, photo: localPhoto, hasPhoto: true } }
-            : r;
+          const localAadhaar = localRec?.hr?.aadhaarCardUrl || '';
+          const combinedTransfers = mergeTransferHistories(r.transferHistory, localRec?.transferHistory);
+          const nextHasAadhaar = Boolean(r.hasAadhaarDoc || localRec?.hasAadhaarDoc || localAadhaar);
+          const mergedRecord = {
+            ...r,
+            hasAadhaarDoc: nextHasAadhaar,
+            ...(combinedTransfers.length > 0 ? { transferHistory: combinedTransfers, lastTransfer: combinedTransfers[0] } : {}),
+            hr: {
+              ...r.hr,
+              photo: (!r.hr?.photo && r.hasPhoto && localPhoto) ? localPhoto : r.hr?.photo,
+              hasPhoto: Boolean(r.hasPhoto || localPhoto),
+              aadhaarCardUrl: r.hr?.aadhaarCardUrl || (nextHasAadhaar ? localAadhaar : ''),
+              aadhaarCardName: r.hr?.aadhaarCardName || localRec?.hr?.aadhaarCardName || '',
+              hasAadhaarDoc: nextHasAadhaar
+            }
+          };
           return [r.id, mergedRecord];
         }));
         localList.forEach(localRec => {
@@ -1748,6 +1996,9 @@ export const dbRegisterWorkerHR = async (newWorker) => {
       .input('emergencyRelationship', sql.VarChar(100), clipStr(newWorker.hr.emergencyRelationship, 100))
       .input('emergencyMobile', sql.VarChar(20), clipStr(newWorker.hr.emergencyMobile, 20))
       .input('photo', sql.VarChar(sql.MAX), newWorker.hr.photo || '')
+      .input('aadhaarCardUrl', sql.VarChar(sql.MAX), newWorker.hr.clearAadhaarDoc ? '' : (newWorker.hr.aadhaarCardUrl || ''))
+      .input('aadhaarCardName', sql.VarChar(200), newWorker.hr.clearAadhaarDoc ? '' : clipStr(newWorker.hr.aadhaarCardName, 200))
+      .input('clearAadhaarDoc', sql.Bit, newWorker.hr.clearAadhaarDoc ? 1 : 0)
       .input('tokenNumber', sql.VarChar(50), clipStr(newWorker.hr.tokenNumber, 50))
       .input('formLanguage', sql.VarChar(30), clipStr(newWorker.hr.formLanguage || 'EN_HI', 30))
       .input('declarationAccepted', sql.Bit, newWorker.hr.declarationAccepted === false ? 0 : 1)
@@ -1783,13 +2034,13 @@ export const dbRegisterWorkerHR = async (newWorker) => {
 
         IF NOT EXISTS (SELECT 1 FROM dbo.WorkerHRData WHERE workerId = @id)
         BEGIN
-          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, tokenNumber, registeredAt, formLanguage, declarationAccepted, submittedByRole, submittedBy, submittedByEmail, submittedAt, hrReviewedBy, hrReviewedAt, cwmsSite, deptCode, designationCode, areaCode, categoryCode, divisionCode, esicNo, uanNo, functionCode, leaveGroup, emailId)
-          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @tokenNumber, @createdAt, @formLanguage, @declarationAccepted, @submittedByRole, @submittedBy, @submittedByEmail, @submittedAt, @hrReviewedBy, @hrReviewedAt, @cwmsSite, @deptCode, @designationCode, @areaCode, @categoryCode, @divisionCode, @esicNo, @uanNo, @functionCode, @leaveGroup, @emailId);
+          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, aadhaarCardUrl, aadhaarCardName, tokenNumber, registeredAt, formLanguage, declarationAccepted, submittedByRole, submittedBy, submittedByEmail, submittedAt, hrReviewedBy, hrReviewedAt, cwmsSite, deptCode, designationCode, areaCode, categoryCode, divisionCode, esicNo, uanNo, functionCode, leaveGroup, emailId)
+          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @aadhaarCardUrl, @aadhaarCardName, @tokenNumber, @createdAt, @formLanguage, @declarationAccepted, @submittedByRole, @submittedBy, @submittedByEmail, @submittedAt, @hrReviewedBy, @hrReviewedAt, @cwmsSite, @deptCode, @designationCode, @areaCode, @categoryCode, @divisionCode, @esicNo, @uanNo, @functionCode, @leaveGroup, @emailId);
         END
         ELSE
         BEGIN
           UPDATE dbo.WorkerHRData
-          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), tokenNumber = @tokenNumber, formLanguage = @formLanguage, declarationAccepted = @declarationAccepted, submittedByRole = COALESCE(NULLIF(@submittedByRole, ''), submittedByRole), submittedBy = COALESCE(NULLIF(@submittedBy, ''), submittedBy), submittedByEmail = COALESCE(NULLIF(@submittedByEmail, ''), submittedByEmail), submittedAt = COALESCE(NULLIF(@submittedAt, ''), submittedAt), hrReviewedBy = COALESCE(NULLIF(@hrReviewedBy, ''), hrReviewedBy), hrReviewedAt = COALESCE(NULLIF(@hrReviewedAt, ''), hrReviewedAt), cwmsSite = @cwmsSite, deptCode = @deptCode, designationCode = @designationCode, areaCode = @areaCode, categoryCode = @categoryCode, divisionCode = @divisionCode, esicNo = @esicNo, uanNo = @uanNo, functionCode = @functionCode, leaveGroup = @leaveGroup, emailId = @emailId
+          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), aadhaarCardUrl = CASE WHEN @clearAadhaarDoc = 1 THEN '' ELSE COALESCE(NULLIF(@aadhaarCardUrl, ''), aadhaarCardUrl) END, aadhaarCardName = CASE WHEN @clearAadhaarDoc = 1 THEN '' ELSE COALESCE(NULLIF(@aadhaarCardName, ''), aadhaarCardName) END, tokenNumber = @tokenNumber, formLanguage = @formLanguage, declarationAccepted = @declarationAccepted, submittedByRole = COALESCE(NULLIF(@submittedByRole, ''), submittedByRole), submittedBy = COALESCE(NULLIF(@submittedBy, ''), submittedBy), submittedByEmail = COALESCE(NULLIF(@submittedByEmail, ''), submittedByEmail), submittedAt = COALESCE(NULLIF(@submittedAt, ''), submittedAt), hrReviewedBy = COALESCE(NULLIF(@hrReviewedBy, ''), hrReviewedBy), hrReviewedAt = COALESCE(NULLIF(@hrReviewedAt, ''), hrReviewedAt), cwmsSite = @cwmsSite, deptCode = @deptCode, designationCode = @designationCode, areaCode = @areaCode, categoryCode = @categoryCode, divisionCode = @divisionCode, esicNo = @esicNo, uanNo = @uanNo, functionCode = @functionCode, leaveGroup = @leaveGroup, emailId = @emailId
           WHERE workerId = @id;
         END;
       `);
@@ -1843,6 +2094,100 @@ export const dbUpdateWorkerPhoto = async (workerId, photoUrl) => {
   invalidateWorkersReadCache(fallbackWorkersCache);
 
   return { success: true, workerId, photo: photoUrl };
+};
+
+/**
+ * Update Worker Aadhaar / Govt ID Document (Direct live update to Fabric SQL)
+ */
+export const dbUpdateWorkerAadhaarDoc = async (workerId, aadhaarCardUrl = '', aadhaarCardName = '') => {
+  const now = new Date().toISOString();
+  const cleanUrl = String(aadhaarCardUrl || '').trim();
+  const cleanName = clipStr(aadhaarCardName, 200);
+  const fabricSaved = await runFabricWriteWithRetry(`Update Aadhaar Doc ${workerId}`, async (targetPool) => {
+    const request = new sql.Request(targetPool);
+    await request
+      .input('workerId', sql.VarChar(50), clipStr(workerId, 50))
+      .input('aadhaarCardUrl', sql.VarChar(sql.MAX), cleanUrl)
+      .input('aadhaarCardName', sql.VarChar(200), cleanName)
+      .input('updatedAt', sql.VarChar(50), now)
+      .query(`
+        UPDATE dbo.WorkerHRData
+        SET aadhaarCardUrl = @aadhaarCardUrl, aadhaarCardName = @aadhaarCardName
+        WHERE workerId = @workerId;
+
+        UPDATE dbo.WorkersMaster
+        SET updatedAt = @updatedAt
+        WHERE id = @workerId;
+      `);
+  });
+
+  const hasAadhaarDoc = Boolean(cleanUrl);
+  fallbackWorkersCache = fallbackWorkersCache.map(w => {
+    if (w.id === workerId) {
+      const next = {
+        ...w,
+        updatedAt: now,
+        hasAadhaarDoc,
+        hr: { ...w.hr, aadhaarCardUrl: cleanUrl, aadhaarCardName: cleanName, hasAadhaarDoc }
+      };
+      if (!fabricSaved) next._fabricPendingSync = true;
+      else delete next._fabricPendingSync;
+      return next;
+    }
+    return w;
+  });
+  saveJsonStore(WORKERS_STORE_PATH, fallbackWorkersCache);
+  invalidateWorkersReadCache(fallbackWorkersCache);
+
+  return { success: true, workerId, aadhaarCardUrl: cleanUrl, aadhaarCardName: cleanName, hasAadhaarDoc };
+};
+
+/**
+ * Transfer worker to another contractor while retaining all stage progress, medical, safety, IT & camp records
+ */
+export const dbTransferWorker = async (updatedWorker, transferEntry) => {
+  const now = transferEntry?.transferredAt || updatedWorker?.updatedAt || new Date().toISOString();
+  const fabricSaved = await runFabricWriteWithRetry(`Transfer Worker ${updatedWorker.id}`, async (targetPool) => {
+    const request = new sql.Request(targetPool);
+    await request
+      .input('workerId', sql.VarChar(50), clipStr(updatedWorker.id, 50))
+      .input('assignedWorkerId', sql.VarChar(50), clipStr(updatedWorker.assignedWorkerId, 50))
+      .input('contractorName', sql.VarChar(200), clipStr(updatedWorker.hr?.contractorName, 200))
+      .input('contractorCode', sql.VarChar(50), clipStr(updatedWorker.hr?.contractorCode, 50))
+      .input('contractorLicense', sql.VarChar(100), clipStr(updatedWorker.hr?.contractorLicense, 100))
+      .input('locationCode', sql.VarChar(20), clipStr(updatedWorker.hr?.locationCode || '15', 20))
+      .input('locationName', sql.VarChar(200), clipStr(updatedWorker.hr?.locationName, 200))
+      .input('workingLocation', sql.VarChar(250), clipStr(updatedWorker.hr?.workingLocation, 250))
+      .input('divisionCode', sql.VarChar(30), clipStr(updatedWorker.hr?.divisionCode, 30))
+      .input('cwmsSite', sql.VarChar(20), clipStr(updatedWorker.hr?.cwmsSite, 20))
+      .input('updatedAt', sql.VarChar(50), clipStr(now, 50))
+      .query(`
+        UPDATE dbo.WorkersMaster
+        SET assignedWorkerId = @assignedWorkerId, contractorName = @contractorName, updatedAt = @updatedAt
+        WHERE id = @workerId;
+
+        UPDATE dbo.WorkerHRData
+        SET contractorName = @contractorName,
+            contractorCode = @contractorCode,
+            contractorLicense = @contractorLicense,
+            locationCode = @locationCode,
+            locationName = @locationName,
+            workingLocation = @workingLocation,
+            divisionCode = @divisionCode,
+            cwmsSite = @cwmsSite
+        WHERE workerId = @workerId;
+
+        UPDATE dbo.WorkerITBiometrics
+        SET assignedWorkerId = @assignedWorkerId
+        WHERE workerId = @workerId;
+      `);
+
+    await upsertTransferHistoryInFabric(targetPool, transferEntry);
+    console.log(`[Microsoft Fabric] Worker Transfer persisted for ${updatedWorker.id} -> ${updatedWorker.assignedWorkerId}.`);
+  });
+
+  upsertFallbackWorker(updatedWorker.id, updatedWorker, !fabricSaved);
+  return attachFabricSavedFlag(updatedWorker, fabricSaved);
 };
 
 /**

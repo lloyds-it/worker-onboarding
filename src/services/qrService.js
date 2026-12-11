@@ -1,6 +1,8 @@
 // Self-contained ISO/IEC 18004 QR Code generator (Byte mode, Error Correction M, Versions 1..22)
 // Zero external dependencies for reliable offline & server builds.
 
+import { CWMS_DIVISIONS } from '../types/cwmsMasters.js';
+
 const EXP_TABLE = new Uint8Array(256);
 const LOG_TABLE = new Uint8Array(256);
 (() => {
@@ -364,16 +366,15 @@ export const buildWorkerQrPayload = (worker, extraMeta = {}) => {
 
   const empId = worker?.assignedWorkerId || worker?.id || '';
   const ref = worker?.id || '';
-  const portalUrl = ref ? `https://taskai.lloyds.in/onboarding/#process/${ref}` : '';
 
   const siteCode = cwms.cwmsSite || hr.cwmsSite || '';
-  const catCode = cwms.categoryCode || hr.categoryCode || '';
-  const catDisplay = extraMeta.categoryLabel
-    ? (catCode && !String(extraMeta.categoryLabel).includes(catCode) ? `${catCode} (${extraMeta.categoryLabel})` : extraMeta.categoryLabel)
-    : catCode;
+  const catDisplay = String(extraMeta.categoryLabel || 'SKILLED').trim().toUpperCase();
   const deptCode = cwms.deptCode || hr.deptCode || '';
-  const divCode = cwms.divisionCode || hr.divisionCode || '';
+  const divCode = String(cwms.divisionCode || hr.divisionCode || '').trim();
+  const divMatch = divCode ? CWMS_DIVISIONS.find(d => String(d.value).trim() === divCode) : null;
+  const divisionDisplay = extraMeta.division || divMatch?.label || cwms.divisionLabel || hr.divisionLabel || divCode;
   const desigCode = cwms.designationCode || hr.designationCode || '';
+  const bedInfo = extraMeta.bedNumber || [camp.bedNumber, camp.roomNumber ? `Rm ${camp.roomNumber}` : '', camp.blockNumber, camp.campName].filter(Boolean).join(' / ');
 
   const lines = [
     empId ? `Emp ID: ${empId}${ref && ref !== empId ? ` (${ref})` : ''}` : null,
@@ -390,10 +391,11 @@ export const buildWorkerQrPayload = (worker, extraMeta = {}) => {
     (hr.contractorName || hr.contractorCode)
       ? `Contractor: ${hr.contractorName || '—'}${hr.contractorCode ? ` (${hr.contractorCode})` : ''}`
       : null,
-    catDisplay ? `Category: ${catDisplay}` : null,
+    `Category: ${catDisplay}`,
     (hr.trade || desigCode)
       ? `Designation: ${hr.trade || desigCode}${hr.trade && desigCode ? ` (${desigCode})` : ''}`
       : null,
+    divisionDisplay ? `Division: ${divisionDisplay}` : null,
     (siteCode || deptCode || divCode)
       ? `CWMS: ${[siteCode && `Site ${siteCode}`, deptCode && `Dept ${deptCode}`, divCode && `Div ${divCode}`].filter(Boolean).join(' / ')}`
       : null,
@@ -406,6 +408,7 @@ export const buildWorkerQrPayload = (worker, extraMeta = {}) => {
     (extraMeta.address || hr.address)
       ? `Address: ${extraMeta.address || hr.address}`
       : null,
+    bedInfo ? `Bed No: ${bedInfo}` : null,
     (extraMeta.validFrom || extraMeta.validTo)
       ? `Valid: ${extraMeta.validFrom || '—'} to ${extraMeta.validTo || '—'}`
       : null,
@@ -417,8 +420,7 @@ export const buildWorkerQrPayload = (worker, extraMeta = {}) => {
           it.faceBiometricRegistered ? 'Bio:OK' : null,
           camp.campName ? `Camp:${camp.campName}${camp.bedNumber ? `(${camp.bedNumber})` : ''}` : null
         ].filter(Boolean).join(' | ')}`
-      : null,
-    portalUrl ? `Link: ${portalUrl}` : null
+      : null
   ].filter(Boolean);
 
   return lines.join('\n');

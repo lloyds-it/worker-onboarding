@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, UserPlus, CheckCircle2, QrCode, Clock, RefreshCw } from 'lucide-react';
 import { Step1HR } from './Step1HR';
+import { SubmittedHrSummary } from './SubmittedHrSummary';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 
 const normGov = (v) => String(v || '').replace(/[\s-]+/g, '').trim().toUpperCase();
 
 export const DedicatedRegistrationPage = ({ onBack }) => {
-  const { registerWorkerHR, workers, retryPendingOutbox, isFlushingOutbox } = useWorkers();
+  const { registerWorkerHR, workers, dropdownMasters = {}, retryPendingOutbox, isFlushingOutbox } = useWorkers();
   const [registeredWorker, setRegisteredWorker] = useState(null);
   const [formResetKey, setFormResetKey] = useState(0);
   const formEpochRef = useRef(0);
@@ -78,7 +79,7 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
       {/* QR Confirmation Card upon Successful Registration */}
       {registeredWorker ? (
         <div style={{
-          maxWidth: '640px',
+          maxWidth: '780px',
           margin: '1.5rem auto',
           backgroundColor: 'var(--bg-surface)',
           border: `2px solid ${registeredWorker._pendingLocalSync ? '#D97706' : 'var(--success-solid, #059669)'}`,
@@ -138,9 +139,21 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
             backgroundColor: 'var(--bg-surface-subtle)',
             borderRadius: 'var(--radius-md)',
             border: '1px solid var(--border-light)',
-            marginBottom: '1.5rem'
+            marginBottom: '1.25rem'
           }}>
             <WorkerQrCode worker={registeredWorker} size={180} showActions={true} />
+          </div>
+
+          <div style={{ marginBottom: '1.35rem' }}>
+            <div style={{ textAlign: 'left', fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
+              Submitted Information Summary
+            </div>
+            <SubmittedHrSummary
+              data={registeredWorker.hr}
+              assignedWorkerId={registeredWorker.assignedWorkerId || registeredWorker.id}
+              divisionMasters={dropdownMasters?.cwmsDivisions}
+              compact={true}
+            />
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>

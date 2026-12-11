@@ -36,12 +36,13 @@ import { formatTimestamp, formatDuration, getMedicalFitnessMeta } from '../../se
 import { filterWorkersByDateRange } from '../../services/reportService';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
+import { AadhaarDocUpload } from '../common/AadhaarDocUpload';
 import { ModalDialog } from '../common/ModalDialog';
 import { DateFilterBar } from '../common/DateFilterBar';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms, ensureWorkerPhotos } = useWorkers();
+  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms, ensureWorkerPhotos, ensureWorkerAadhaarDoc } = useWorkers();
   const [pushingCwmsId, setPushingCwmsId] = useState(null);
   const [lastCwmsPushResult, setLastCwmsPushResult] = useState(null);
   const getDefaultTab = (role) => (
@@ -1733,6 +1734,40 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
               <div><span style={{ color: 'var(--text-muted)' }}>Camp Bed:</span> <strong>{liveDrawerWorker.camp?.campName ? `${liveDrawerWorker.camp.campName} (${liveDrawerWorker.camp.bedNumber})` : 'Pending'}</strong></div>
               <div><span style={{ color: 'var(--text-muted)' }}>Started:</span> <strong>{formatTimestamp(liveDrawerWorker.createdAt)}</strong></div>
             </div>
+
+            {(liveDrawerWorker.hasAadhaarDoc || liveDrawerWorker.hr?.hasAadhaarDoc || liveDrawerWorker.hr?.aadhaarCardUrl) && (
+              <AadhaarDocUpload
+                aadhaarCardUrl={liveDrawerWorker.hr?.aadhaarCardUrl}
+                aadhaarCardName={liveDrawerWorker.hr?.aadhaarCardName}
+                hasAadhaarDoc={Boolean(liveDrawerWorker.hasAadhaarDoc || liveDrawerWorker.hr?.hasAadhaarDoc || liveDrawerWorker.hr?.aadhaarCardUrl)}
+                onFetchExisting={() => ensureWorkerAadhaarDoc?.(liveDrawerWorker.id)}
+                isReadOnly={true}
+                workerId={liveDrawerWorker.assignedWorkerId || liveDrawerWorker.id}
+                workerName={liveDrawerWorker.hr?.fullName}
+              />
+            )}
+
+            {Array.isArray(liveDrawerWorker.transferHistory) && liveDrawerWorker.transferHistory.length > 0 && (
+              <div style={{
+                padding: '0.75rem 0.85rem',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--info-border)',
+                backgroundColor: 'var(--info-bg)',
+                fontSize: '0.75rem'
+              }}>
+                <div style={{ fontWeight: 800, color: 'var(--info-text)', marginBottom: '0.35rem' }}>
+                  Contractor Transfer History ({liveDrawerWorker.transferHistory.length})
+                </div>
+                {liveDrawerWorker.transferHistory.slice(0, 3).map((tr) => (
+                  <div key={tr.transferId} style={{ marginTop: '0.25rem', color: 'var(--text-secondary)' }}>
+                    <strong>{tr.previousContractorName || tr.previousContractorCode || '—'}</strong> ({tr.previousEmployeeId || '—'})
+                    {' → '}
+                    <strong>{tr.newContractorName || tr.newContractorCode || '—'}</strong> ({tr.newEmployeeId || '—'})
+                    {' • '}{formatTimestamp(tr.transferredAt)}
+                  </div>
+                ))}
+              </div>
+            )}
 
             {(currentRole === ROLES.IT || liveDrawerWorker.it?.cwmsLastMessage) && (
               <div style={{

@@ -581,6 +581,69 @@ export const apiGetWorkerPhotos = async (workerIds = []) => {
 };
 
 /**
+ * Fetch Worker Aadhaar / Govt ID document on demand
+ */
+export const apiGetWorkerAadhaarDoc = async (workerId) => {
+  const cleanId = String(workerId || '').trim();
+  if (!cleanId) return { workerId: '', aadhaarCardUrl: '', aadhaarCardName: '', hasAadhaarDoc: false };
+  try {
+    const res = await fetch(`${API_BASE}/workers/${encodeURIComponent(cleanId)}/aadhaar-doc`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!res.ok) return { workerId: cleanId, aadhaarCardUrl: '', aadhaarCardName: '', hasAadhaarDoc: false };
+    const json = await res.json().catch(() => ({}));
+    return {
+      workerId: cleanId,
+      aadhaarCardUrl: json?.aadhaarCardUrl || '',
+      aadhaarCardName: json?.aadhaarCardName || '',
+      hasAadhaarDoc: Boolean(json?.hasAadhaarDoc || json?.aadhaarCardUrl)
+    };
+  } catch (e) {
+    return { workerId: cleanId, aadhaarCardUrl: '', aadhaarCardName: '', hasAadhaarDoc: false };
+  }
+};
+
+/**
+ * Update Worker Aadhaar / Govt ID Document
+ */
+export const apiUpdateWorkerAadhaarDoc = async (workerId, { aadhaarCardUrl = '', aadhaarCardName = '' } = {}) => {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${encodeURIComponent(workerId)}/aadhaar-doc`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ aadhaarCardUrl, aadhaarCardName })
+    }, WRITE_TIMEOUT_MS);
+    return await parseWriteResponse(res, 'Failed to save Aadhaar / Govt ID document.');
+  } catch (err) {
+    if (isRequestTimeoutOrNetworkError(err)) {
+      throw makeTransientError('Server connection timed out while saving Aadhaar document.');
+    }
+    throw err;
+  }
+};
+
+/**
+ * Transfer Worker to a different Contractor while retaining Stage, Medical, Safety, IT & Camp records
+ */
+export const apiTransferWorker = async (workerId, payload = {}) => {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${encodeURIComponent(workerId)}/transfer`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload)
+    }, WRITE_TIMEOUT_MS);
+    return await parseWriteResponse(res, 'Failed to complete worker contractor transfer.');
+  } catch (err) {
+    if (isRequestTimeoutOrNetworkError(err)) {
+      throw makeTransientError('Server connection timed out while processing worker transfer.');
+    }
+    throw err;
+  }
+};
+
+/**
  * Update Medical screening (Step 2 - Authorized)
  */
 export const apiUpdateMedical = async (workerId, medicalData, updatedWorker) => {

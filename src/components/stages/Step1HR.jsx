@@ -1,16 +1,18 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Wrench, RefreshCw, BadgeCheck } from 'lucide-react';
+import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Wrench, RefreshCw, BadgeCheck, ArrowLeft } from 'lucide-react';
 import { ID_TYPES } from '../../types/constants';
 import { CWMS_SITES, CWMS_DIVISIONS, CWMS_DESIGNATIONS } from '../../types/cwmsMasters';
 import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
+import { AadhaarDocUpload } from '../common/AadhaarDocUpload';
+import { SubmittedHrSummary } from './SubmittedHrSummary';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { saveHrFormDraft, loadHrFormDraft, clearHrFormDraft } from '../../services/outboxService';
 import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
 export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, onContinueInBackground = null }) => {
-  const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
+  const { workers = [], contractors = [], locations = [], dropdownMasters = {}, ensureWorkerAadhaarDoc } = useWorkers();
 
   const idTypeOptions = useMemo(() => {
     const base = Array.isArray(dropdownMasters?.idTypes) && dropdownMasters.idTypes.length > 0 ? dropdownMasters.idTypes : ID_TYPES;
@@ -129,6 +131,10 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       contractorLicense: data?.contractorLicense || initialContractor?.licenseNo || '',
       trade: data?.trade || '',
       photo: data?.photo || '',
+      aadhaarCardUrl: data?.aadhaarCardUrl || '',
+      aadhaarCardName: data?.aadhaarCardName || '',
+      hasAadhaarDoc: Boolean(data?.aadhaarCardUrl || data?.hasAadhaarDoc),
+      clearAadhaarDoc: false,
       address: data?.address || '',
       workingLocation: data?.workingLocation || locName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI',
       activity: data?.activity || (data?.trade ? `${data.trade} & Plant Operations` : 'Plant Operations'),
@@ -154,6 +160,8 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
   const [formData, setFormData] = useState(() => buildInitialForm(initialData));
 
   const [errors, setErrors] = useState({});
+  const [isReviewing, setIsReviewing] = useState(false);
+  const formCardRef = useRef(null);
   const {
     isSubmitting,
     elapsedSeconds,
@@ -174,7 +182,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
     loadHrFormDraft().then(draft => {
       if (cancelled || !draft?.formData || isDirtyRef.current) return;
       const df = draft.formData;
-      const hasMeaningfulContent = Boolean(df.fullName || df.idProofRef || df.mobileNumber || df.photo);
+      const hasMeaningfulContent = Boolean(df.fullName || df.idProofRef || df.mobileNumber || df.photo || df.aadhaarCardUrl);
       if (!hasMeaningfulContent) return;
       isDirtyRef.current = true;
       setHasRestoredDraft(true);
@@ -208,6 +216,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       setIsEmergencySynced(!em || em === mob);
       setFormData(buildInitialForm(initialData));
       setErrors({});
+      setIsReviewing(false);
     }
   }, [initialData]);
 
@@ -331,6 +340,18 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
     }
   };
 
+  const handleAadhaarChange = (aadhaarCardUrl, aadhaarCardName = '', clearFlag = false) => {
+    if (isReadOnly) return;
+    isDirtyRef.current = true;
+    setFormData(prev => ({
+      ...prev,
+      aadhaarCardUrl: aadhaarCardUrl || '',
+      aadhaarCardName: aadhaarCardName || '',
+      hasAadhaarDoc: clearFlag ? false : Boolean(aadhaarCardUrl || prev.hasAadhaarDoc),
+      clearAadhaarDoc: Boolean(clearFlag)
+    }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isReadOnly || isSubmitting) return;
@@ -341,6 +362,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       requireCwms: false
     });
     if (!validation.isValid) {
+      setIsReviewing(false);
       setErrors(validation.errors);
       setTimeout(() => {
         const firstErrorEl = document.querySelector('.form-input.error, .form-select.error');
@@ -350,6 +372,15 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       }, 20);
       return;
     }
+
+    if (!isReviewing) {
+      setIsReviewing(true);
+      setTimeout(() => {
+        formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 20);
+      return;
+    }
+
     const submissionSnapshot = { ...formData };
     // Clear draft as soon as submission is dispatched so navigating back and reopening registration never restores an in-progress candidate
     if (!initialData) {
@@ -373,6 +404,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
 
   const handleBackgroundNext = () => {
     cancelSubmitUi();
+    setIsReviewing(false);
     isDirtyRef.current = false;
     setHasRestoredDraft(false);
     void clearHrFormDraft();
@@ -386,8 +418,95 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
     }
   };
 
+  if (isReviewing && !isReadOnly) {
+    return (
+      <form ref={formCardRef} onSubmit={handleSubmit} className="form-card" style={{ marginBottom: 0 }}>
+        <div className="form-section-header">
+          <h3>
+            <CheckCircle2 size={20} color="var(--brand-primary)" />
+            <span>Review Submitted HR Information Before Saving</span>
+          </h3>
+          <span className="badge badge-warning">Verification Step</span>
+        </div>
+
+        <div style={{
+          padding: '0.75rem 0.9rem',
+          borderRadius: 'var(--radius-sm)',
+          backgroundColor: 'var(--info-bg)',
+          border: '1px solid var(--info-border)',
+          color: 'var(--info-text)',
+          fontSize: '0.82rem',
+          fontWeight: 600,
+          marginBottom: '1rem'
+        }}>
+          Verify all worker details, contractor assignment, residential address, and uploaded Aadhaar / Govt ID document below before confirming submission.
+        </div>
+
+        <SubmittedHrSummary
+          data={formData}
+          assignedWorkerId={formData.assignedWorkerId}
+          divisionMasters={cwmsDivisionOptions}
+        />
+
+        {formData.aadhaarCardUrl && (
+          <div style={{ marginTop: '0.85rem' }}>
+            <AadhaarDocUpload
+              aadhaarCardUrl={formData.aadhaarCardUrl}
+              aadhaarCardName={formData.aadhaarCardName}
+              hasAadhaarDoc={formData.hasAadhaarDoc}
+              isReadOnly={true}
+              workerId={formData.assignedWorkerId}
+              workerName={formData.fullName}
+            />
+          </div>
+        )}
+
+        <div className="sticky-form-footer" style={{ marginTop: '1rem' }}>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            {isSubmitting && elapsedSeconds >= 4
+              ? `Still waiting on server (${elapsedSeconds}s). Your data will sync safely even if you start the next worker.`
+              : 'Click "Edit Details" to modify any entry, or confirm below to save.'}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              id="btn-step1-review-back"
+              disabled={isSubmitting}
+              onClick={() => setIsReviewing(false)}
+              className="btn btn-secondary"
+              style={{ minHeight: '44px' }}
+            >
+              <ArrowLeft size={15} />
+              <span>Edit Details</span>
+            </button>
+            {isSubmitting && elapsedSeconds >= 4 && !initialData && (
+              <button
+                type="button"
+                id="btn-step1-background-next"
+                onClick={handleBackgroundNext}
+                className="btn btn-secondary"
+                style={{ minHeight: '44px' }}
+              >
+                <RefreshCw size={14} />
+                <span>Start Next Registration</span>
+              </button>
+            )}
+            <button id="btn-confirm-step1" type="submit" disabled={isSubmitting} className="btn btn-primary" style={{ minHeight: '44px' }}>
+              <span>
+                {isSubmitting
+                  ? (initialData ? 'Saving Changes...' : (elapsedSeconds >= 4 ? `Submitting Candidate (${elapsedSeconds}s)...` : 'Submitting Candidate...'))
+                  : (submitLabel ? `Confirm & ${submitLabel}` : (initialData ? 'Confirm & Update HR Details' : 'Confirm & Final Submit'))}
+              </span>
+              <CheckCircle2 size={16} />
+            </button>
+          </div>
+        </div>
+      </form>
+    );
+  }
+
   return (
-    <form onSubmit={handleSubmit} className="form-card" style={{ marginBottom: 0 }}>
+    <form ref={formCardRef} onSubmit={handleSubmit} className="form-card" style={{ marginBottom: 0 }}>
       <div className="form-section-header">
         <h3>
           <User size={20} color="var(--brand-primary)" />
@@ -454,6 +573,28 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
           {errors.photo}
         </div>
       )}
+
+      {/* Optional Aadhaar / Govt ID Document Upload */}
+      <AadhaarDocUpload
+        aadhaarCardUrl={formData.aadhaarCardUrl}
+        aadhaarCardName={formData.aadhaarCardName}
+        hasAadhaarDoc={formData.hasAadhaarDoc}
+        onChange={handleAadhaarChange}
+        onFetchExisting={initialData?.id ? async () => {
+          const fetched = await ensureWorkerAadhaarDoc?.(initialData.id);
+          if (fetched?.aadhaarCardUrl) {
+            setFormData(prev => ({
+              ...prev,
+              aadhaarCardUrl: prev.aadhaarCardUrl || fetched.aadhaarCardUrl,
+              aadhaarCardName: prev.aadhaarCardName || fetched.aadhaarCardName || '',
+              hasAadhaarDoc: true
+            }));
+          }
+        } : null}
+        isReadOnly={isReadOnly}
+        workerId={formData.assignedWorkerId}
+        workerName={formData.fullName}
+      />
 
       <div className="form-grid">
         {/* Employee ID & Optional Token Number */}

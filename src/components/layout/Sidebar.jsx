@@ -25,7 +25,9 @@ import {
   ClipboardCheck,
   X,
   Mail,
-  UploadCloud
+  UploadCloud,
+  ArrowLeftRight,
+  Camera
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -244,6 +246,8 @@ export const Sidebar = ({
             <SidebarNavItem {...navProps('nav-reports', 'reports', BarChart3, 'Executive Reports & Excel')} />
             <SidebarNavItem {...navProps('nav-email-reports', 'email_reports', Mail, 'Daily Email Reports')} />
             <SidebarNavItem {...navProps('nav-cwms-push', 'cwms_push', UploadCloud, 'CWMS Push & API Logs')} />
+            <SidebarNavItem {...navProps('nav-admin-transfer', 'worker_transfer', ArrowLeftRight, 'Worker Transfer', { tooltip: 'Contractor Transfer & History' })} />
+            <SidebarNavItem {...navProps('nav-admin-hr-photos', 'hr_photos', Camera, 'Bulk Photos Download', { tooltip: 'Multiple Photos & Aadhaar ZIP' })} />
             <SidebarNavItem {...navProps('nav-admin-id-cards', 'id_card', CreditCard, 'Gate Pass ID Cards', { tooltip: 'Generate Gate Pass ID Cards' })} />
             <SidebarNavItem {...navProps('nav-audit-trail', 'audit_log', History, 'System Compliance Audit')} />
 
@@ -290,6 +294,8 @@ export const Sidebar = ({
             />
             <SidebarNavItem {...navProps('nav-dept-dashboards', 'dept_dashboards', Building2, 'HR Department Dashboard')} />
             <SidebarNavItem {...navProps('nav-reports', 'reports', FileText, 'HR Reports & Export')} />
+            <SidebarNavItem {...navProps('nav-hr-transfer', 'worker_transfer', ArrowLeftRight, 'Worker Transfer', { tooltip: 'Contractor Transfer & History' })} />
+            <SidebarNavItem {...navProps('nav-hr-photos', 'hr_photos', Camera, 'Bulk Photos Download', { tooltip: 'Multiple Photos & Aadhaar ZIP' })} />
             <SidebarNavItem {...navProps('nav-hr-id-cards', 'id_card', CreditCard, 'Gate Pass ID Cards')} />
           </>
         )}

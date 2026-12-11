@@ -6,6 +6,7 @@ import { STAGES, STAGE_META } from '../../types/constants';
 import { formatTimestamp } from '../../services/validationService';
 import { filterWorkersByDateRange } from '../../services/reportService';
 import { Step1HR } from './Step1HR';
+import { SubmittedHrSummary } from './SubmittedHrSummary';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { DateFilterBar } from '../common/DateFilterBar';
 
@@ -13,7 +14,7 @@ const normGovRef = (v) => String(v || '').replace(/[\s-]+/g, '').trim().toUpperC
 
 export const ContractorPortalPage = () => {
   const { currentUser } = useAuth();
-  const { workers = [], registerWorkerHR, updateWorkerHR, isSyncing, refreshWorkers, retryPendingOutbox, isFlushingOutbox } = useWorkers();
+  const { workers = [], dropdownMasters = {}, registerWorkerHR, updateWorkerHR, isSyncing, refreshWorkers, retryPendingOutbox, isFlushingOutbox } = useWorkers();
 
   const [activeTab, setActiveTab] = useState('SUBMIT'); // 'SUBMIT' | 'SUBMISSIONS'
   const [submittedWorker, setSubmittedWorker] = useState(null);
@@ -228,7 +229,7 @@ export const ContractorPortalPage = () => {
       {activeTab === 'SUBMIT' ? (
         submittedWorker ? (
           <div style={{
-            maxWidth: '640px',
+            maxWidth: '780px',
             margin: '1.5rem auto',
             backgroundColor: 'var(--bg-surface)',
             border: `2px solid ${submittedWorker._pendingLocalSync ? '#D97706' : 'var(--success-solid, #059669)'}`,
@@ -284,9 +285,21 @@ export const ContractorPortalPage = () => {
               backgroundColor: 'var(--bg-surface-subtle)',
               borderRadius: 'var(--radius-md)',
               border: '1px solid var(--border-light)',
-              marginBottom: '1.5rem'
+              marginBottom: '1.25rem'
             }}>
               <WorkerQrCode worker={submittedWorker} size={170} showActions={true} />
+            </div>
+
+            <div style={{ marginBottom: '1.35rem' }}>
+              <div style={{ textAlign: 'left', fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
+                Submitted Information Summary
+              </div>
+              <SubmittedHrSummary
+                data={submittedWorker.hr}
+                assignedWorkerId={submittedWorker.assignedWorkerId || submittedWorker.id}
+                divisionMasters={dropdownMasters?.cwmsDivisions}
+                compact={true}
+              />
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>

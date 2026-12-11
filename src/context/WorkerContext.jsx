@@ -7,8 +7,11 @@ import { useAuth } from './AuthContext';
 import {
   apiGetWorkers,
   apiGetWorkerPhotos,
+  apiGetWorkerAadhaarDoc,
   apiRegisterWorker,
   apiUpdateWorkerPhoto,
+  apiUpdateWorkerAadhaarDoc,
+  apiTransferWorker,
   apiUpdateMedical,
   apiUpdateSafety,
   apiUpdateCwmsData,
@@ -136,40 +139,125 @@ export const WorkerProvider = ({ children }) => {
   const removedPhotoIdsRef = useRef(new Set());
   const photoCacheRef = useRef(new Map());
   const photoRequestsInFlightRef = useRef(new Set());
+  const removedAadhaarIdsRef = useRef(new Set());
+  const aadhaarCacheRef = useRef(new Map());
+  const aadhaarRequestsInFlightRef = useRef(new Set());
   const workersRef = useRef([]);
   workersRef.current = workers;
 
   const preserveWorkerPhotos = useCallback((prevList, nextList) => {
     if (!Array.isArray(nextList)) return [];
     const prevPhotoMap = photoCacheRef.current;
+    const prevAadhaarMap = aadhaarCacheRef.current;
     if (Array.isArray(prevList)) {
       prevList.forEach(w => {
         const photo = w?.hr?.photo || w?.photo || '';
         if (w?.id && photo && !removedPhotoIdsRef.current.has(w.id)) {
           prevPhotoMap.set(w.id, photo);
         }
+        const aadhaarUrl = w?.hr?.aadhaarCardUrl || '';
+        const aadhaarName = w?.hr?.aadhaarCardName || '';
+        if (w?.id && aadhaarUrl && !removedAadhaarIdsRef.current.has(w.id)) {
+          prevAadhaarMap.set(w.id, { url: aadhaarUrl, name: aadhaarName });
+        }
       });
     }
     return nextList.map(w => {
-      if (!w?.id || removedPhotoIdsRef.current.has(w.id)) return w;
-      const directPhoto = w?.hr?.photo || w?.photo || '';
-      if (directPhoto) {
-        prevPhotoMap.set(w.id, directPhoto);
-        return w;
-      }
-      const keptPhoto = prevPhotoMap.get(w.id);
-      if (!keptPhoto) return w;
-      return {
-        ...w,
-        hasPhoto: true,
-        hr: {
-          ...w.hr,
-          photo: keptPhoto,
-          hasPhoto: true
+      if (!w?.id) return w;
+      let updatedW = w;
+
+      if (!removedPhotoIdsRef.current.has(w.id)) {
+        const directPhoto = w?.hr?.photo || w?.photo || '';
+        if (directPhoto) {
+          prevPhotoMap.set(w.id, directPhoto);
+        } else {
+          const keptPhoto = prevPhotoMap.get(w.id);
+          if (keptPhoto) {
+            updatedW = {
+              ...updatedW,
+              hasPhoto: true,
+              hr: { ...updatedW.hr, photo: keptPhoto, hasPhoto: true }
+            };
+          }
         }
-      };
+      }
+
+      if (!removedAadhaarIdsRef.current.has(w.id)) {
+        const directAadhaar = w?.hr?.aadhaarCardUrl || '';
+        if (directAadhaar) {
+          prevAadhaarMap.set(w.id, { url: directAadhaar, name: w?.hr?.aadhaarCardName || '' });
+          updatedW = {
+            ...updatedW,
+            hasAadhaarDoc: true,
+            hr: { ...updatedW.hr, hasAadhaarDoc: true }
+          };
+        } else {
+          const keptDoc = prevAadhaarMap.get(w.id);
+          if (keptDoc?.url) {
+            updatedW = {
+              ...updatedW,
+              hasAadhaarDoc: true,
+              hr: {
+                ...updatedW.hr,
+                aadhaarCardUrl: keptDoc.url,
+                aadhaarCardName: updatedW.hr?.aadhaarCardName || keptDoc.name || '',
+                hasAadhaarDoc: true
+              }
+            };
+          }
+        }
+      }
+
+      return updatedW;
     });
   }, []);
+
+  const ensureWorkerAadhaarDoc = useCallback(async (workerId) => {
+    const cleanId = String(workerId || '').trim();
+    if (!isAuthenticated || !cleanId || removedAadhaarIdsRef.current.has(cleanId)) return null;
+    const cached = aadhaarCacheRef.current.get(cleanId);
+    if (cached?.url) return { aadhaarCardUrl: cached.url, aadhaarCardName: cached.name || '', hasAadhaarDoc: true };
+    if (aadhaarRequestsInFlightRef.current.has(cleanId)) return null;
+
+    const currentW = (workersRef.current || []).find(w => w.id === cleanId);
+    if (currentW?.hr?.aadhaarCardUrl) {
+      const entry = { url: currentW.hr.aadhaarCardUrl, name: currentW.hr.aadhaarCardName || '' };
+      aadhaarCacheRef.current.set(cleanId, entry);
+      return { aadhaarCardUrl: entry.url, aadhaarCardName: entry.name, hasAadhaarDoc: true };
+    }
+    if (currentW && currentW.hasAadhaarDoc === false && currentW.hr?.hasAadhaarDoc === false) {
+      return { aadhaarCardUrl: '', aadhaarCardName: '', hasAadhaarDoc: false };
+    }
+
+    aadhaarRequestsInFlightRef.current.add(cleanId);
+    try {
+      const doc = await apiGetWorkerAadhaarDoc(cleanId);
+      if (doc?.aadhaarCardUrl) {
+        aadhaarCacheRef.current.set(cleanId, { url: doc.aadhaarCardUrl, name: doc.aadhaarCardName || '' });
+        setWorkers(prev => prev.map(w => (
+          w.id === cleanId
+            ? {
+                ...w,
+                hasAadhaarDoc: true,
+                hr: { ...w.hr, aadhaarCardUrl: doc.aadhaarCardUrl, aadhaarCardName: doc.aadhaarCardName || '', hasAadhaarDoc: true }
+              }
+            : w
+        )));
+        setActiveWorker(prev => (
+          prev?.id === cleanId
+            ? {
+                ...prev,
+                hasAadhaarDoc: true,
+                hr: { ...prev.hr, aadhaarCardUrl: doc.aadhaarCardUrl, aadhaarCardName: doc.aadhaarCardName || '', hasAadhaarDoc: true }
+              }
+            : prev
+        ));
+      }
+      return doc;
+    } finally {
+      aadhaarRequestsInFlightRef.current.delete(cleanId);
+    }
+  }, [isAuthenticated]);
 
   const ensureWorkerPhotos = useCallback(async (workerIds = []) => {
     if (!isAuthenticated) return;
@@ -790,15 +878,25 @@ export const WorkerProvider = ({ children }) => {
       createdAt: now,
       updatedAt: now,
       completedAt: null,
+      hasPhoto: Boolean(cleanHrData.photo),
+      hasAadhaarDoc: Boolean(cleanHrData.aadhaarCardUrl),
       stageTimestamps: isContractor
         ? { submittedAt: now }
         : { hrAt: now },
-      hr: cleanHrData,
+      hr: {
+        ...cleanHrData,
+        hasPhoto: Boolean(cleanHrData.photo),
+        hasAadhaarDoc: Boolean(cleanHrData.aadhaarCardUrl)
+      },
       medical: null,
       safety: null,
       it: null,
       camp: null
     };
+    if (cleanHrData.aadhaarCardUrl) {
+      removedAadhaarIdsRef.current.delete(newId);
+      aadhaarCacheRef.current.set(newId, { url: cleanHrData.aadhaarCardUrl, name: cleanHrData.aadhaarCardName || '' });
+    }
 
     const updated = [newWorker, ...workers];
     commitWorkers(updated);
@@ -851,17 +949,31 @@ export const WorkerProvider = ({ children }) => {
     const { assignedWorkerId: inputEmployeeId, id: _ignoredWorkerId, ...cleanHrData } = hrData || {};
     const now = new Date().toISOString();
 
+    if (cleanHrData.clearAadhaarDoc) {
+      removedAadhaarIdsRef.current.add(workerId);
+      aadhaarCacheRef.current.delete(workerId);
+    } else if (cleanHrData.aadhaarCardUrl) {
+      removedAadhaarIdsRef.current.delete(workerId);
+      aadhaarCacheRef.current.set(workerId, { url: cleanHrData.aadhaarCardUrl, name: cleanHrData.aadhaarCardName || '' });
+    }
+
     const updated = workers.map(w => {
       if (w.id !== workerId) return w;
       const shouldAdvance = acceptToMedical || (currentRole !== ROLES.CONTRACTOR && w.stage === STAGES.HR);
       const nextStage = shouldAdvance ? STAGES.MEDICAL : w.stage;
       const nextStatus = shouldAdvance ? 'IN_PROGRESS' : w.status;
+      const nextHasAadhaarDoc = cleanHrData.clearAadhaarDoc
+        ? false
+        : Boolean(cleanHrData.aadhaarCardUrl || cleanHrData.hasAadhaarDoc || w.hasAadhaarDoc || w.hr?.hasAadhaarDoc);
+      const nextHasPhoto = Boolean(cleanHrData.photo || w.hr?.photo || w.hasPhoto);
       return {
         ...w,
         assignedWorkerId: (inputEmployeeId || '').trim().toUpperCase() || w.assignedWorkerId,
         stage: nextStage,
         status: nextStatus,
         updatedAt: now,
+        hasPhoto: nextHasPhoto,
+        hasAadhaarDoc: nextHasAadhaarDoc,
         stageTimestamps: {
           ...(w.stageTimestamps || {}),
           ...(shouldAdvance ? { hrReviewedAt: now, hrAt: now } : {})
@@ -869,6 +981,9 @@ export const WorkerProvider = ({ children }) => {
         hr: {
           ...w.hr,
           ...cleanHrData,
+          hasPhoto: nextHasPhoto,
+          hasAadhaarDoc: nextHasAadhaarDoc,
+          ...(cleanHrData.clearAadhaarDoc ? { aadhaarCardUrl: '', aadhaarCardName: '' } : {}),
           ...(shouldAdvance ? {
             hrReviewedBy: currentUser?.name || currentUser?.email || 'HR Officer',
             hrReviewedAt: now
@@ -1470,6 +1585,89 @@ export const WorkerProvider = ({ children }) => {
     }
   }, [showToast]);
 
+  // Quick Aadhaar / Govt ID Document Update (for HR / Admin / Contractor pending Stage 1)
+  const updateWorkerAadhaarDoc = useCallback(async (workerId, { aadhaarCardUrl = '', aadhaarCardName = '' } = {}) => {
+    lastMutationAtRef.current = Date.now();
+    if (!aadhaarCardUrl) {
+      removedAadhaarIdsRef.current.add(workerId);
+      aadhaarCacheRef.current.delete(workerId);
+    } else {
+      removedAadhaarIdsRef.current.delete(workerId);
+      aadhaarCacheRef.current.set(workerId, { url: aadhaarCardUrl, name: aadhaarCardName || '' });
+    }
+    const hasAadhaarDoc = Boolean(aadhaarCardUrl);
+    setWorkers(prevWorkers => {
+      const updated = prevWorkers.map(w => (
+        w.id === workerId
+          ? {
+              ...w,
+              updatedAt: new Date().toISOString(),
+              hasAadhaarDoc,
+              hr: { ...w.hr, aadhaarCardUrl, aadhaarCardName: aadhaarCardName || '', hasAadhaarDoc }
+            }
+          : w
+      ));
+      saveWorkers(updated);
+      return updated;
+    });
+    setActiveWorker(prev => (
+      prev?.id === workerId
+        ? { ...prev, hasAadhaarDoc, hr: { ...prev.hr, aadhaarCardUrl, aadhaarCardName: aadhaarCardName || '', hasAadhaarDoc } }
+        : prev
+    ));
+    try {
+      await apiUpdateWorkerAadhaarDoc(workerId, { aadhaarCardUrl, aadhaarCardName });
+      lastMutationAtRef.current = Date.now();
+      showToast(hasAadhaarDoc ? 'Aadhaar / Govt ID document saved.' : 'Aadhaar document removed.', 'success');
+      return { ok: true };
+    } catch (err) {
+      showToast(`Aadhaar document save failed: ${err?.message || 'Network error'}`, 'danger');
+      return { ok: false, error: err?.message };
+    }
+  }, [showToast]);
+
+  // Transfer worker to a different contractor agency while retaining all stage progress & history
+  const transferWorker = useCallback(async (workerId, payload = {}) => {
+    if (currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN) {
+      showToast('Unauthorized: Only HR Operations or System Admin can perform worker transfers.', 'danger');
+      return { ok: false, error: 'Unauthorized' };
+    }
+    try {
+      lastMutationAtRef.current = Date.now();
+      const res = await apiTransferWorker(workerId, payload);
+      const transferredWorker = res?.data;
+      const transferEntry = res?.transfer;
+      if (!transferredWorker) {
+        throw new Error(res?.error || 'Worker transfer failed on server.');
+      }
+      const nextWorkers = preserveWorkerPhotos(
+        workersRef.current || [],
+        (workersRef.current || []).map(w => (w.id === workerId ? { ...w, ...transferredWorker } : w))
+      );
+      commitWorkers(nextWorkers);
+      setActiveWorker(prev => {
+        if (prev?.id !== workerId) return prev;
+        return preserveWorkerPhotos([prev], [{ ...prev, ...transferredWorker }])[0] || transferredWorker;
+      });
+      logAuditEvent({
+        role: currentRole,
+        action: 'WORKER_CONTRACTOR_TRANSFER',
+        workerId,
+        workerName: transferredWorker.hr?.fullName || '',
+        details: `Transferred ${transferEntry?.previousContractorName || 'previous agency'} (${transferEntry?.previousEmployeeId || '—'}) -> ${transferEntry?.newContractorName || ''} (${transferEntry?.newEmployeeId || ''}); carried forward Stage ${transferEntry?.carriedForwardStage}`
+      });
+      lastMutationAtRef.current = Date.now();
+      showToast(
+        `Transferred ${transferredWorker.hr?.fullName || workerId} to ${transferEntry?.newContractorName || 'new contractor'} (New Employee ID: ${transferEntry?.newEmployeeId}). All records carried forward.`,
+        'success'
+      );
+      return { ok: true, data: transferredWorker, transfer: transferEntry };
+    } catch (err) {
+      showToast(err?.message || 'Worker transfer failed.', 'danger');
+      return { ok: false, error: err?.message || 'Worker transfer failed.' };
+    }
+  }, [currentRole, preserveWorkerPhotos, showToast]);
+
   // Save or update a contractor in Master Register (Fabric SQL + Local Store)
   const saveContractor = useCallback(async (formData, editId = null) => {
     const isEdit = Boolean(editId);
@@ -1599,8 +1797,11 @@ export const WorkerProvider = ({ children }) => {
     fetchCwmsLogs,
     updateWorkerCamp,
     adminOverrideWorker,
+    transferWorker,
     updateWorkerPhoto,
     ensureWorkerPhotos,
+    ensureWorkerAadhaarDoc,
+    updateWorkerAadhaarDoc,
     resetAllData
   }), [
     workers,
@@ -1626,8 +1827,11 @@ export const WorkerProvider = ({ children }) => {
     deleteLocation,
     saveDropdownMasters,
     clearLocalCache,
+    transferWorker,
     updateWorkerPhoto,
     ensureWorkerPhotos,
+    ensureWorkerAadhaarDoc,
+    updateWorkerAadhaarDoc,
     fetchCwmsLogs,
     currentRole
   ]);

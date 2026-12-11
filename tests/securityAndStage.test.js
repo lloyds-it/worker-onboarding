@@ -9,11 +9,13 @@ const {
   isWorkerVisibleToUser,
   sanitizeWorkerForRole,
   isSafePhotoDataUrl,
+  isSafeDocumentDataUrl,
   validateClinicalVitals,
   computeStageTransition,
   resolvePortalUrl,
   resolveJwtSecret,
-  findIdempotentRegistrationMatch
+  findIdempotentRegistrationMatch,
+  buildWorkerTransferState
 } = await import('../server/server.js');
 const { mergeFallbackWorkerRecord } = await import('../server/fabricDb.js');
 
@@ -179,4 +181,113 @@ test('findIdempotentRegistrationMatch deduplicates timed-out retries even when s
     recentMap: new Map()
   });
   assert.equal(nonRetryFreshDup, null);
+});
+
+test('isSafeDocumentDataUrl allows safe raster images and PDFs while blocking scripted SVGs and huge payloads', () => {
+  assert.equal(isSafeDocumentDataUrl(''), true);
+  assert.equal(isSafeDocumentDataUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), true);
+  assert.equal(isSafeDocumentDataUrl('data:application/pdf;base64,JVBERi0xLjQK'), true);
+
+  assert.equal(isSafeDocumentDataUrl('data:image/svg+xml;utf8,<svg><script>alert(1)</script></svg>'), false);
+  assert.equal(isSafeDocumentDataUrl('data:text/html;base64,PHNjcmlwdD4='), false);
+  assert.equal(isSafeDocumentDataUrl(`data:image/jpeg;base64,${'A'.repeat(6000010)}`), false);
+});
+
+test('buildWorkerTransferState generates new Employee ID, carries forward completed stages, and logs transfer history', () => {
+  const existingWorkers = [
+    {
+      id: 'WRK-2026-500',
+      assignedWorkerId: 'OLDC150001',
+      stage: 7,
+      status: 'COMPLETED',
+      completedAt: '2026-12-01T12:00:00.000Z',
+      hasPhoto: true,
+      hasAadhaarDoc: true,
+      hr: {
+        fullName: 'VIJAY SAHNI',
+        contractorCode: 'OLDC',
+        contractorName: 'OLD VENDOR INFRA',
+        contractorLicense: 'LIC-100',
+        locationCode: '15',
+        locationName: 'HEDRI',
+        workingLocation: 'PLANT 1',
+        divisionCode: '604',
+        cwmsSite: '5500',
+        photo: 'data:image/jpeg;base64,abc',
+        aadhaarCardUrl: 'data:application/pdf;base64,JVBERi0=',
+        aadhaarCardName: 'vijay_aadhaar.pdf'
+      },
+      medical: { fitnessStatus: 'FIT', bloodGroup: 'O+', examinedAt: '2026-11-28T10:00:00.000Z' },
+      safety: { briefingDone: true, safetyOfficerName: 'R. SHARMA', inductedAt: '2026-11-29T10:00:00.000Z' },
+      cwms: { cwmsSite: '5500', divisionCode: '604', submittedAt: '2026-11-29T12:00:00.000Z' },
+      it: { faceBiometricRegistered: true, assignedWorkerId: 'OLDC150001', enrolledAt: '2026-11-30T10:00:00.000Z' },
+      camp: { campName: 'GD 4', blockNumber: 'BLOCK 1', roomNumber: '101', bedNumber: 'B2' }
+    },
+    {
+      id: 'WRK-2026-501',
+      assignedWorkerId: 'NEWC150002',
+      stage: 3,
+      status: 'IN_PROGRESS',
+      hr: { contractorCode: 'NEWC', locationCode: '15' }
+    }
+  ];
+
+  // Happy path: transfer to NEWC agency
+  const res = buildWorkerTransferState({
+    worker: existingWorkers[0],
+    targetContractor: {
+      companyName: 'NEW VENDOR PROJECTS',
+      contractorCode: 'NEWC',
+      licenseNo: 'LIC-200',
+      locationCode: '15',
+      locationName: 'HEDRI'
+    },
+    allWorkers: existingWorkers,
+    actor: { name: 'HR Manager', email: 'hr@lloyds.in', role: 'HR' },
+    reason: 'Contract Renewal Under New Agency',
+    nowIso: '2026-12-11T12:30:00.000Z'
+  });
+
+  assert.equal(res.error, undefined);
+  assert.equal(res.updatedWorker.assignedWorkerId, 'NEWC150003');
+  assert.equal(res.updatedWorker.stage, 7);
+  assert.equal(res.updatedWorker.status, 'COMPLETED');
+  assert.equal(res.updatedWorker.completedAt, '2026-12-01T12:00:00.000Z');
+  assert.equal(res.updatedWorker.medical.fitnessStatus, 'FIT');
+  assert.equal(res.updatedWorker.safety.briefingDone, true);
+  assert.equal(res.updatedWorker.it.faceBiometricRegistered, true);
+  assert.equal(res.updatedWorker.it.assignedWorkerId, 'NEWC150003');
+  assert.equal(res.updatedWorker.camp.bedNumber, 'B2');
+  assert.equal(res.updatedWorker.transferHistory.length, 1);
+  assert.equal(res.transferEntry.previousContractorName, 'OLD VENDOR INFRA');
+  assert.equal(res.transferEntry.newContractorName, 'NEW VENDOR PROJECTS');
+  assert.equal(res.transferEntry.previousEmployeeId, 'OLDC150001');
+  assert.equal(res.transferEntry.newEmployeeId, 'NEWC150003');
+  assert.ok(res.transferEntry.changes.some(c => c.field === 'assignedWorkerId' && c.from === 'OLDC150001' && c.to === 'NEWC150003'));
+
+  // Failure path: transferring to same contractor + same location must reject with 400
+  const sameRes = buildWorkerTransferState({
+    worker: existingWorkers[0],
+    targetContractor: { companyName: 'OLD VENDOR INFRA', contractorCode: 'OLDC', locationCode: '15' },
+    allWorkers: existingWorkers
+  });
+  assert.equal(sameRes.status, 400);
+  assert.match(sameRes.error, /already assigned/i);
+});
+
+test('mergeFallbackWorkerRecord retains Aadhaar doc and transferHistory across merges and supports explicit clear', () => {
+  const existing = {
+    id: 'WRK-1',
+    hasAadhaarDoc: true,
+    transferHistory: [{ transferId: 'TRF-1', transferredAt: '2026-12-10T10:00:00.000Z' }],
+    hr: { fullName: 'TEST', aadhaarCardUrl: 'data:application/pdf;base64,JVBERi0=', aadhaarCardName: 'doc.pdf' }
+  };
+
+  const kept = mergeFallbackWorkerRecord(existing, { id: 'WRK-1', hr: { fullName: 'TEST UPDATED' } }, false);
+  assert.equal(kept.hr.aadhaarCardUrl, 'data:application/pdf;base64,JVBERi0=');
+  assert.equal(kept.transferHistory.length, 1);
+
+  const cleared = mergeFallbackWorkerRecord(kept, { id: 'WRK-1', hr: { clearAadhaarDoc: true } }, false);
+  assert.equal(cleared.hr.aadhaarCardUrl, '');
+  assert.equal(cleared.hasAadhaarDoc, false);
 });

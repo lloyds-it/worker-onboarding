@@ -27,6 +27,8 @@ const TemporaryGatePassIdCard = lazy(() => import('./components/induction/Tempor
 const ContractorMaster = lazy(() => import('./components/admin/ContractorMaster').then(m => ({ default: m.ContractorMaster })));
 const EmailNotificationsCenter = lazy(() => import('./components/admin/EmailNotificationsCenter').then(m => ({ default: m.EmailNotificationsCenter })));
 const CwmsPushCenter = lazy(() => import('./components/stages/CwmsPushCenter').then(m => ({ default: m.CwmsPushCenter })));
+const WorkerTransferPage = lazy(() => import('./components/stages/WorkerTransferPage').then(m => ({ default: m.WorkerTransferPage })));
+const HrPhotoDownloadsPage = lazy(() => import('./components/stages/HrPhotoDownloadsPage').then(m => ({ default: m.HrPhotoDownloadsPage })));
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -124,7 +126,9 @@ const VIEW_TO_HASH = {
   user_management: 'users',
   contractors: 'contractors',
   email_reports: 'daily-report',
-  cwms_push: 'cwms-push'
+  cwms_push: 'cwms-push',
+  worker_transfer: 'transfer',
+  hr_photos: 'hr-photos'
 };
 
 const HASH_TO_VIEW = {
@@ -143,7 +147,9 @@ const HASH_TO_VIEW = {
   users: 'user_management',
   contractors: 'contractors',
   'daily-report': 'email_reports',
-  'cwms-push': 'cwms_push'
+  'cwms-push': 'cwms_push',
+  transfer: 'worker_transfer',
+  'hr-photos': 'hr_photos'
 };
 
 const ROLE_STAGE_DEFAULTS = {
@@ -176,6 +182,8 @@ const canRoleAccessView = (role, view) => {
     stageAllowed.add('register_worker');
     stageAllowed.add('hr_review');
     stageAllowed.add('id_card');
+    stageAllowed.add('worker_transfer');
+    stageAllowed.add('hr_photos');
   }
   if (role === ROLES.IT) {
     stageAllowed.add('cwms_push');
@@ -580,6 +588,16 @@ const AppContent = () => {
                     <button className="btn btn-primary" onClick={() => navigate('pipeline')} style={{ marginTop: '1rem' }}>Back to Pipeline</button>
                   </div>
                 )
+              )}
+
+              {/* VIEW 13: WORKER CONTRACTOR TRANSFER & HISTORY (Admin & HR) */}
+              {renderedView === 'worker_transfer' && (currentRole === ROLES.ADMIN || currentRole === ROLES.HR) && (
+                <WorkerTransferPage onSelectWorkerForProcess={handleStartProcessWorker} />
+              )}
+
+              {/* VIEW 14: MULTIPLE WORKER PHOTOS & AADHAAR DOWNLOAD CENTER (Admin & HR) */}
+              {renderedView === 'hr_photos' && (currentRole === ROLES.ADMIN || currentRole === ROLES.HR) && (
+                <HrPhotoDownloadsPage />
               )}
             </Suspense>
           </ErrorBoundary>

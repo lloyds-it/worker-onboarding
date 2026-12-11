@@ -5,6 +5,9 @@ export const DEFAULT_LOCATION_CODE = '15';
 export const hasWorkerPhoto = (worker) =>
   Boolean(String(worker?.hr?.photo || worker?.photo || '').trim() || worker?.hr?.hasPhoto || worker?.hasPhoto);
 
+export const hasWorkerAadhaarDoc = (worker) =>
+  Boolean(String(worker?.hr?.aadhaarCardUrl || '').trim() || worker?.hr?.hasAadhaarDoc || worker?.hasAadhaarDoc);
+
 export const generateEmployeeId = (
   existingWorkers = [],
   contractorCode = '',

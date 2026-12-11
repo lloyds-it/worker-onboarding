@@ -34,21 +34,54 @@ import { getWorkerMissingDetails } from '../../services/validationService';
 
 const toUpperSafe = (val, fallback = '') => String(val || fallback).trim().toUpperCase();
 
-const resolveWorkerDivisionWorkLocation = (targetWorker, dropdownMasters = {}) => {
+const getMergedDivisions = (dropdownMasters = {}) => {
+  const map = new Map();
+  CWMS_DIVISIONS.forEach(d => {
+    if (d?.value) map.set(String(d.value).trim(), d);
+  });
+  if (Array.isArray(dropdownMasters?.cwmsDivisions)) {
+    dropdownMasters.cwmsDivisions.forEach(d => {
+      if (d?.value) map.set(String(d.value).trim(), d);
+    });
+  }
+  return Array.from(map.values());
+};
+
+const resolveWorkerDivisionName = (targetWorker, dropdownMasters = {}) => {
   const hrData = targetWorker?.hr || {};
   const cwmsData = targetWorker?.cwms || {};
-  const divisionCode = String(cwmsData.divisionCode || hrData.divisionCode || '').trim();
-  const divisionList = Array.isArray(dropdownMasters?.cwmsDivisions) && dropdownMasters.cwmsDivisions.length > 0
-    ? dropdownMasters.cwmsDivisions
-    : CWMS_DIVISIONS;
-  const matchedDivision = divisionCode
-    ? divisionList.find(d => String(d.value) === divisionCode)
-    : null;
-  const divisionLabel = String(matchedDivision?.label || cwmsData.divisionLabel || hrData.divisionLabel || '').trim();
+  const rawDiv = String(cwmsData.divisionCode || hrData.divisionCode || '').trim();
+  const explicitLabel = String(cwmsData.divisionLabel || hrData.divisionLabel || '').trim();
+  const divisionList = getMergedDivisions(dropdownMasters);
+
+  if (rawDiv) {
+    const cleanCode = rawDiv.split(/[—-]/)[0].trim();
+    const byCode = divisionList.find(d => String(d.value).trim() === rawDiv || String(d.value).trim() === cleanCode);
+    if (byCode?.label) return toUpperSafe(byCode.label);
+    const byLabel = divisionList.find(d => String(d.label || '').trim().toUpperCase() === rawDiv.toUpperCase());
+    if (byLabel?.label) return toUpperSafe(byLabel.label);
+    return toUpperSafe(explicitLabel || rawDiv);
+  }
+  return toUpperSafe(explicitLabel || '');
+};
+
+const resolveWorkerDivisionWorkLocation = (targetWorker, dropdownMasters = {}) => {
+  const hrData = targetWorker?.hr || {};
+  const divisionLabel = resolveWorkerDivisionName(targetWorker, dropdownMasters);
   if (divisionLabel) {
-    return divisionLabel.toUpperCase();
+    return divisionLabel;
   }
   return toUpperSafe(hrData.workingLocation || hrData.locationName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI');
+};
+
+const resolveWorkerBedDisplay = (targetWorker) => {
+  const camp = targetWorker?.camp || {};
+  const bed = String(camp.bedNumber || '').trim();
+  const room = String(camp.roomNumber || '').trim();
+  const block = String(camp.blockNumber || '').trim();
+  const campName = String(camp.campName || '').trim();
+  if (!bed && !room && !campName) return '';
+  return toUpperSafe([bed, room ? `RM ${room}` : '', block, campName].filter(Boolean).join(' • '));
 };
 
 const DEFAULT_ID_CARD_ADDRESS = 'LLOYDS METALS AND ENERGY LIMITED HEDRI';
@@ -170,19 +203,24 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
   const [validFrom, setValidFrom] = useState(defaultDates.validFrom);
   const [validTo, setValidTo] = useState(defaultDates.validTo);
   const [companyName, setCompanyName] = useState('LLOYDS METALS AND ENERGY LIMITED HEDRI');
-  const [workingLocation, setWorkingLocation] = useState('LLOYDS METALS AND ENERGY LIMITED HEDRI');
+  const [workingLocation, setWorkingLocation] = useState(() => resolveWorkerDivisionWorkLocation(initialWorker, dropdownMasters));
+  const [divisionText, setDivisionText] = useState(() => resolveWorkerDivisionName(initialWorker, dropdownMasters));
+  const [bedNumberText, setBedNumberText] = useState(() => resolveWorkerBedDisplay(initialWorker));
   const [activity, setActivity] = useState('Welding & Structural Fabrication');
   const [customAddress, setCustomAddress] = useState(() => resolveWorkerDefaultIdCardAddress(initialWorker));
 
-  // Synchronize division-mapped working location, activity, address when worker or division changes
+  // Synchronize division-mapped working location, division, bed number, activity, address when worker changes
   const currentWorkerDivisionCode = String(currentWorker?.cwms?.divisionCode || currentWorker?.hr?.divisionCode || '').trim();
+  const currentWorkerBedKey = `${currentWorker?.camp?.campName || ''}|${currentWorker?.camp?.blockNumber || ''}|${currentWorker?.camp?.roomNumber || ''}|${currentWorker?.camp?.bedNumber || ''}`;
   useEffect(() => {
     if (currentWorker?.hr) {
       setWorkingLocation(resolveWorkerDivisionWorkLocation(currentWorker, dropdownMasters));
+      setDivisionText(resolveWorkerDivisionName(currentWorker, dropdownMasters));
+      setBedNumberText(resolveWorkerBedDisplay(currentWorker));
       setActivity(toUpperSafe(currentWorker.hr.activity || currentWorker.hr.trade || 'WELDING & STRUCTURAL FABRICATION'));
       setCustomAddress(resolveWorkerDefaultIdCardAddress(currentWorker));
     }
-  }, [currentWorker?.id, currentWorkerDivisionCode, currentWorker?.hr?.address, currentWorker?.hr?.idCardAddress, dropdownMasters]);
+  }, [currentWorker?.id, currentWorkerDivisionCode, currentWorkerBedKey, currentWorker?.hr?.address, currentWorker?.hr?.idCardAddress, dropdownMasters]);
 
   // When worker selection dropdown changes
   const handleWorkerChange = (e) => {
@@ -191,6 +229,8 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
     const worker = workers.find(w => w.id === newId);
     if (worker?.hr) {
       setWorkingLocation(resolveWorkerDivisionWorkLocation(worker, dropdownMasters));
+      setDivisionText(resolveWorkerDivisionName(worker, dropdownMasters));
+      setBedNumberText(resolveWorkerBedDisplay(worker));
       setActivity(toUpperSafe(worker.hr.activity || worker.hr.trade || 'WELDING & STRUCTURAL FABRICATION'));
       setCustomAddress(resolveWorkerDefaultIdCardAddress(worker));
     }
@@ -244,26 +284,22 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
 
   const getWorkerCardFields = (targetWorker, useLiveSingleState = true) => {
     const tHr = targetWorker?.hr || {};
-    const tCwms = targetWorker?.cwms || {};
     const tMed = targetWorker?.medical || {};
     const photo = String(tHr?.photo || targetWorker?.photo || '').trim();
-    const catCode = String(tCwms.categoryCode || tHr.categoryCode || '').trim();
-    const catList = Array.isArray(dropdownMasters?.cwmsCategories) && dropdownMasters.cwmsCategories.length > 0
-      ? dropdownMasters.cwmsCategories
-      : CWMS_CATEGORIES;
-    const siteCode = String(tCwms.cwmsSite || tHr.cwmsSite || '').trim();
-    const catMatch = catCode
-      ? (catList.find(c => String(c.value) === catCode && (!siteCode || !c.site || String(c.site) === siteCode)) ||
-        catList.find(c => String(c.value) === catCode))
-      : null;
-    const catLabel = toUpperSafe(catMatch?.label || '');
-    const catDisplay = catCode
-      ? (catLabel ? `${toUpperSafe(catCode)} — ${catLabel}` : toUpperSafe(catCode))
-      : '';
+    const catLabel = 'SKILLED';
+    const catDisplay = 'SKILLED';
+
+    const resolvedDivision = useLiveSingleState
+      ? toUpperSafe(divisionText || resolveWorkerDivisionName(targetWorker, dropdownMasters))
+      : resolveWorkerDivisionName(targetWorker, dropdownMasters);
 
     const resolvedWorkLocation = useLiveSingleState
       ? toUpperSafe(workingLocation || resolveWorkerDivisionWorkLocation(targetWorker, dropdownMasters))
       : resolveWorkerDivisionWorkLocation(targetWorker, dropdownMasters);
+
+    const resolvedBedDisplay = useLiveSingleState
+      ? toUpperSafe(bedNumberText || resolveWorkerBedDisplay(targetWorker))
+      : resolveWorkerBedDisplay(targetWorker);
 
     const resolvedActivity = useLiveSingleState
       ? toUpperSafe(activity || tHr.activity || tHr.trade || 'WELDING & STRUCTURAL FABRICATION')
@@ -278,7 +314,9 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
       medical: tMed,
       photo,
       companyDisplay: toUpperSafe(companyName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI'),
+      divisionDisplay: resolvedDivision,
       workingLocationDisplay: resolvedWorkLocation,
+      bedDisplay: resolvedBedDisplay,
       activityDisplay: resolvedActivity,
       addressDisplay: resolvedAddress,
       categoryLabel: catLabel,
@@ -504,6 +542,14 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
         </span>
       </div>
 
+      {/* Division (Resolved from Division Master) */}
+      <div className="id-field-row id-back-row">
+        <span className="id-field-label id-back-label">Division :</span>
+        <span className="id-field-line">
+          {!isBlankTemplate ? f.divisionDisplay : ''}
+        </span>
+      </div>
+
       {/* Working Location (Resolved from Division Master) */}
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Working Location:</span>
@@ -528,11 +574,19 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
         </span>
       </div>
 
-      {/* Category */}
+      {/* Category (Always SKILLED) */}
       <div className="id-field-row id-back-row">
         <span className="id-field-label id-back-label">Category :</span>
         <span className="id-field-line">
           {!isBlankTemplate ? f.categoryDisplay : ''}
+        </span>
+      </div>
+
+      {/* Camp Bed Number */}
+      <div className="id-field-row id-back-row">
+        <span className="id-field-label id-back-label">Bed No. :</span>
+        <span className="id-field-line">
+          {!isBlankTemplate ? f.bedDisplay : ''}
         </span>
       </div>
 
@@ -547,11 +601,13 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
                 validTo,
                 categoryLabel: f.categoryLabel,
                 companyName: f.companyDisplay,
+                division: f.divisionDisplay,
                 workingLocation: f.workingLocationDisplay,
+                bedNumber: f.bedDisplay,
                 activity: f.activityDisplay,
                 address: f.addressDisplay
               }}
-              size={130}
+              size={114}
               showCaption={false}
               frameless={true}
             />
@@ -888,6 +944,38 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
                 >
                   Hedri Site
                 </button>
+              </div>
+            </div>
+
+            {/* Division & Bed Number (Back of Card) */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+              <div className="form-group" style={{ minWidth: 0 }}>
+                <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                  Division (Back of Card)
+                </label>
+                <input
+                  id="idcard-division-input"
+                  type="text"
+                  className="form-input"
+                  style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem', textTransform: 'uppercase' }}
+                  value={divisionText}
+                  onChange={(e) => setDivisionText(e.target.value.toUpperCase())}
+                  placeholder="AUTO FROM DIVISION"
+                />
+              </div>
+              <div className="form-group" style={{ minWidth: 0 }}>
+                <label style={{ display: 'block', fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                  Bed No. (Camp Allocation)
+                </label>
+                <input
+                  id="idcard-bed-input"
+                  type="text"
+                  className="form-input"
+                  style={{ width: '100%', boxSizing: 'border-box', display: 'block', padding: '0.42rem 0.55rem', fontSize: '0.8rem', textTransform: 'uppercase' }}
+                  value={bedNumberText}
+                  onChange={(e) => setBedNumberText(e.target.value.toUpperCase())}
+                  placeholder="BED / ROOM / CAMP"
+                />
               </div>
             </div>
 

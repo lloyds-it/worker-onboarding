@@ -35,8 +35,11 @@ import {
   dbGetWorkerById,
   dbGetDueMedicalFollowUpWorkers,
   dbGetWorkerPhotos,
+  dbGetWorkerAadhaarDoc,
   dbRegisterWorkerHR,
   dbUpdateWorkerPhoto,
+  dbUpdateWorkerAadhaarDoc,
+  dbTransferWorker,
   dbUpdateMedical,
   dbUpdateSafety,
   dbUpdateCwmsData,
@@ -1872,6 +1875,20 @@ export const isSafePhotoDataUrl = (raw) => {
   return false;
 };
 
+export const isSafeDocumentDataUrl = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return true;
+  const str = String(raw).trim();
+  if (!str) return true;
+  if (str.length > 6000000) return false;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(str)) {
+    return true;
+  }
+  if (/^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/i.test(str)) {
+    return true;
+  }
+  return false;
+};
+
 export const validateClinicalVitals = (medical = {}) => {
   const hasSystolic = medical.bpSystolic !== undefined && medical.bpSystolic !== null && String(medical.bpSystolic).trim() !== '';
   const hasDiastolic = medical.bpDiastolic !== undefined && medical.bpDiastolic !== null && String(medical.bpDiastolic).trim() !== '';
@@ -1938,17 +1955,21 @@ export const computeStageTransition = (targetStep, currentWorker, stepPayload = 
 const stripWorkerPhotoForList = (worker) => {
   if (!worker || typeof worker !== 'object') return worker;
   const hasPhoto = Boolean(String(worker?.hr?.photo || worker?.photo || '').trim() || worker?.hr?.hasPhoto || worker?.hasPhoto);
+  const hasAadhaarDoc = Boolean(String(worker?.hr?.aadhaarCardUrl || '').trim() || worker?.hr?.hasAadhaarDoc || worker?.hasAadhaarDoc);
   if (!worker.hr) {
-    return { ...worker, photo: '', hasPhoto };
+    return { ...worker, photo: '', hasPhoto, hasAadhaarDoc };
   }
   return {
     ...worker,
     photo: '',
     hasPhoto,
+    hasAadhaarDoc,
     hr: {
       ...worker.hr,
       photo: '',
-      hasPhoto
+      hasPhoto,
+      aadhaarCardUrl: '',
+      hasAadhaarDoc
     }
   };
 };
@@ -2025,6 +2046,25 @@ app.get('/api/workers/:id/photo', authenticateToken, workersReadLimiter, async (
   } catch (err) {
     console.error('[API GET /api/workers/:id/photo] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to fetch worker photograph.' });
+  }
+});
+
+// GET Single Worker Aadhaar / Govt ID Document (Authenticated + Role-Scoped)
+app.get('/api/workers/:id/aadhaar-doc', authenticateToken, workersReadLimiter, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ success: false, error: 'Worker ID is required.' });
+    if (req.user.role === 'CONTRACTOR') {
+      const worker = await dbGetWorkerById(id);
+      if (!isWorkerVisibleToUser(worker, req.user)) {
+        return res.status(403).json({ success: false, error: 'Access denied.' });
+      }
+    }
+    const doc = await dbGetWorkerAadhaarDoc(id);
+    res.json({ success: true, id, ...doc });
+  } catch (err) {
+    console.error('[API GET /api/workers/:id/aadhaar-doc] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to fetch Aadhaar / Govt ID document.' });
   }
 });
 
@@ -2197,6 +2237,9 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
     if (!isSafePhotoDataUrl(newWorker.hr.photo)) {
       return res.status(400).json({ success: false, error: 'Invalid or unsafe photograph data URL format.' });
     }
+    if (!isSafeDocumentDataUrl(newWorker.hr.aadhaarCardUrl)) {
+      return res.status(400).json({ success: false, error: 'Invalid or oversized Aadhaar / Govt ID document (allowed: JPEG, PNG, WEBP, GIF, PDF up to 4MB).' });
+    }
 
     const txResult = await withWorkerRegistrationLock(async () => {
       const existing = await dbGetAllWorkers();
@@ -2277,9 +2320,25 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         };
       }
 
-      // 2. Portrait Photo (Optional at HR Registration; preserves existing photo if present)
+      // 2. Portrait Photo & Aadhaar Document (Optional at HR Registration; preserves existing files if present)
       const effectivePhoto = String(newWorker.hr.photo || existingRecord?.hr?.photo || '').trim();
       newWorker.hr.photo = effectivePhoto;
+
+      const clearAadhaarDoc = Boolean(newWorker.hr.clearAadhaarDoc);
+      const effectiveAadhaarUrl = clearAadhaarDoc
+        ? ''
+        : String(newWorker.hr.aadhaarCardUrl || existingRecord?.hr?.aadhaarCardUrl || '').trim();
+      const effectiveAadhaarName = clearAadhaarDoc
+        ? ''
+        : String(newWorker.hr.aadhaarCardName || existingRecord?.hr?.aadhaarCardName || '').trim();
+      newWorker.hr.aadhaarCardUrl = effectiveAadhaarUrl;
+      newWorker.hr.aadhaarCardName = effectiveAadhaarName;
+      newWorker.hr.hasAadhaarDoc = Boolean(effectiveAadhaarUrl || (!clearAadhaarDoc && (newWorker.hr.hasAadhaarDoc || existingRecord?.hasAadhaarDoc)));
+      newWorker.hasAadhaarDoc = newWorker.hr.hasAadhaarDoc;
+      if (Array.isArray(existingRecord?.transferHistory) && existingRecord.transferHistory.length > 0) {
+        newWorker.transferHistory = existingRecord.transferHistory;
+        newWorker.lastTransfer = existingRecord.lastTransfer || existingRecord.transferHistory[0];
+      }
 
       // 3. Concurrency-Safe Server ID Allocation (prevents duplicate Worker / Employee IDs across parallel HR desks)
       const allocated = allocateUniqueWorkerIds(existing, newWorker, { isUpdate: Boolean(_isUpdate) });
@@ -2391,6 +2450,326 @@ app.patch('/api/workers/:id/photo', authenticateToken, requireRole(['ADMIN', 'HR
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/photo] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to update candidate photograph.' });
+  }
+});
+
+// PATCH Worker Aadhaar / Govt ID Document (Restricted to ADMIN, HR, CONTRACTOR for own pending Stage 1 candidates)
+app.patch('/api/workers/:id/aadhaar-doc', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRACTOR']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { aadhaarCardUrl = '', aadhaarCardName = '' } = req.body || {};
+    if (!isSafeDocumentDataUrl(aadhaarCardUrl)) {
+      return res.status(400).json({ success: false, error: 'Unsupported or oversized Aadhaar / Govt ID file (allowed: JPEG, PNG, WEBP, GIF, PDF up to 4MB).' });
+    }
+    const existingWorker = await dbGetWorkerById(id);
+    if (!existingWorker) {
+      return res.status(404).json({ success: false, error: 'Worker record not found.' });
+    }
+    if (req.user.role === 'CONTRACTOR') {
+      if (!isWorkerVisibleToUser(existingWorker, req.user) || Number(existingWorker.stage) > 1) {
+        return res.status(403).json({ success: false, error: 'Access denied.' });
+      }
+    }
+    const updated = await dbUpdateWorkerAadhaarDoc(id, aadhaarCardUrl, aadhaarCardName);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    console.error('[API PATCH /api/workers/:id/aadhaar-doc] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to update Aadhaar / Govt ID document.' });
+  }
+});
+
+/**
+ * Pure state-builder for Worker Contractor Transfer.
+ * Generates a unique Employee ID under the target contractor, preserves all prior Medical / Safety /
+ * CWMS / IT / Camp records and documents, carries forward active induction stage without resetting,
+ * and records an immutable before/after field diff in transferHistory.
+ */
+export const buildWorkerTransferState = ({
+  worker,
+  targetContractor = {},
+  locations = [],
+  overrides = {},
+  allWorkers = [],
+  actor = {},
+  reason = '',
+  remarks = '',
+  nowIso = new Date().toISOString()
+} = {}) => {
+  if (!worker || !worker.id) {
+    return { error: 'Worker record is required.', status: 400 };
+  }
+  const prevHr = worker.hr || {};
+  const nextContractorName = String(targetContractor.companyName || overrides.contractorName || '').trim();
+  const nextContractorCode = String(targetContractor.contractorCode || overrides.contractorCode || '').trim().toUpperCase();
+  if (!nextContractorName && !nextContractorCode) {
+    return { error: 'Target contractor agency is required.', status: 400 };
+  }
+
+  const prevContractorCode = String(prevHr.contractorCode || '').trim().toUpperCase();
+  const prevContractorName = String(prevHr.contractorName || '').trim();
+  const prevLocationCode = String(prevHr.locationCode || '15').trim().toUpperCase() || '15';
+  const requestedLocationCode = String(
+    overrides.locationCode || targetContractor.locationCode || prevLocationCode || '15'
+  ).trim().toUpperCase() || '15';
+
+  const isSameContractor =
+    (nextContractorCode && prevContractorCode && nextContractorCode === prevContractorCode) ||
+    (!nextContractorCode && !prevContractorCode && nextContractorName.toUpperCase() === prevContractorName.toUpperCase());
+  if (isSameContractor && requestedLocationCode === prevLocationCode) {
+    return {
+      error: 'Worker is already assigned to this contractor and location. Select a different target contractor or location.',
+      status: 400
+    };
+  }
+
+  const locMatch = (locations || []).find(
+    (l) => String(l.locationCode || '').trim().toUpperCase() === requestedLocationCode
+  );
+  const nextLocationName = String(
+    overrides.locationName || targetContractor.locationName || locMatch?.locationName || prevHr.locationName || ''
+  ).trim();
+  const nextContractorLicense = String(
+    overrides.contractorLicense !== undefined && overrides.contractorLicense !== ''
+      ? overrides.contractorLicense
+      : (targetContractor.licenseNo || targetContractor.labourLicenseNo || '')
+  ).trim();
+  const nextWorkingLocation = String(
+    overrides.workingLocation !== undefined && overrides.workingLocation !== ''
+      ? overrides.workingLocation
+      : (prevHr.workingLocation || '')
+  ).trim();
+  const nextDivisionCode = String(
+    overrides.divisionCode !== undefined && overrides.divisionCode !== ''
+      ? overrides.divisionCode
+      : (prevHr.divisionCode || worker.cwms?.divisionCode || '')
+  ).trim();
+  const nextCwmsSite = String(
+    overrides.cwmsSite !== undefined && overrides.cwmsSite !== ''
+      ? overrides.cwmsSite
+      : (prevHr.cwmsSite || worker.cwms?.cwmsSite || '')
+  ).trim();
+
+  const prevEmployeeId = String(worker.assignedWorkerId || '').trim();
+  const existingHistory = Array.isArray(worker.transferHistory) ? worker.transferHistory : [];
+  const excludedIds = [
+    ...(Array.isArray(allWorkers) ? allWorkers : []),
+    ...(prevEmployeeId ? [{ id: '__PREV_EMPID__', assignedWorkerId: prevEmployeeId }] : []),
+    ...existingHistory
+      .filter(h => h?.previousEmployeeId || h?.newEmployeeId)
+      .flatMap((h, i) => [
+        h.previousEmployeeId ? { id: `__HIST_PREV_${i}`, assignedWorkerId: h.previousEmployeeId } : null,
+        h.newEmployeeId ? { id: `__HIST_NEW_${i}`, assignedWorkerId: h.newEmployeeId } : null
+      ])
+      .filter(Boolean)
+  ];
+
+  const allocated = allocateUniqueWorkerIds(
+    excludedIds,
+    {
+      id: worker.id,
+      assignedWorkerId: '',
+      hr: {
+        ...prevHr,
+        contractorCode: nextContractorCode,
+        contractorName: nextContractorName,
+        locationCode: requestedLocationCode
+      }
+    },
+    { isUpdate: true }
+  );
+  const newEmployeeId = allocated.assignedWorkerId;
+
+  const carriedForwardStage = Number(worker.stage || 1);
+  const carriedForwardStatus = worker.status || (carriedForwardStage >= 7 ? 'COMPLETED' : 'IN_PROGRESS');
+  const retainedRecords = {
+    hrProfileRetained: true,
+    photoRetained: Boolean(worker.hasPhoto || prevHr.hasPhoto || prevHr.photo),
+    aadhaarDocRetained: Boolean(worker.hasAadhaarDoc || prevHr.hasAadhaarDoc || prevHr.aadhaarCardUrl),
+    medicalRetained: Boolean(worker.medical),
+    safetyRetained: Boolean(worker.safety),
+    cwmsRetained: Boolean(worker.cwms || prevHr.cwmsEnteredAt),
+    itBiometricsRetained: Boolean(worker.it),
+    campRetained: Boolean(worker.camp)
+  };
+
+  const diffCandidates = [
+    { field: 'assignedWorkerId', label: 'Employee ID', from: prevEmployeeId || '—', to: newEmployeeId || '—' },
+    { field: 'contractorName', label: 'Contractor Agency', from: prevContractorName || '—', to: nextContractorName || '—' },
+    { field: 'contractorCode', label: 'Contractor Code', from: prevContractorCode || '—', to: nextContractorCode || '—' },
+    { field: 'contractorLicense', label: 'Contractor License', from: String(prevHr.contractorLicense || '') || '—', to: nextContractorLicense || '—' },
+    { field: 'locationCode', label: 'Location Code', from: prevLocationCode || '—', to: requestedLocationCode || '—' },
+    { field: 'locationName', label: 'Location Name', from: String(prevHr.locationName || '') || '—', to: nextLocationName || '—' },
+    { field: 'workingLocation', label: 'Working Location', from: String(prevHr.workingLocation || '') || '—', to: nextWorkingLocation || '—' },
+    { field: 'divisionCode', label: 'CWMS Division', from: String(prevHr.divisionCode || '') || '—', to: nextDivisionCode || '—' },
+    { field: 'cwmsSite', label: 'CWMS Site', from: String(prevHr.cwmsSite || '') || '—', to: nextCwmsSite || '—' }
+  ];
+  const changes = diffCandidates.filter((c) => c.from !== c.to);
+
+  const transferEntry = {
+    transferId: `TRF-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    workerId: worker.id,
+    previousEmployeeId: prevEmployeeId,
+    newEmployeeId,
+    previousContractorCode: prevContractorCode,
+    previousContractorName: prevContractorName,
+    previousContractorLicense: String(prevHr.contractorLicense || ''),
+    previousLocationCode: prevLocationCode,
+    previousLocationName: String(prevHr.locationName || ''),
+    previousWorkingLocation: String(prevHr.workingLocation || ''),
+    previousDivisionCode: String(prevHr.divisionCode || ''),
+    previousCwmsSite: String(prevHr.cwmsSite || ''),
+    newContractorCode: nextContractorCode,
+    newContractorName: nextContractorName,
+    newContractorLicense: nextContractorLicense,
+    newLocationCode: requestedLocationCode,
+    newLocationName: nextLocationName,
+    newWorkingLocation: nextWorkingLocation,
+    newDivisionCode: nextDivisionCode,
+    newCwmsSite: nextCwmsSite,
+    carriedForwardStage,
+    carriedForwardStatus,
+    retainedRecords,
+    changes,
+    reason: String(reason || '').trim(),
+    remarks: String(remarks || '').trim(),
+    transferredBy: String(actor.name || actor.email || 'HR Officer').trim(),
+    transferredByEmail: String(actor.email || '').trim(),
+    transferredByRole: String(actor.role || 'HR').trim(),
+    transferredAt: nowIso
+  };
+
+  const transferHistory = [transferEntry, ...existingHistory];
+
+  const updatedWorker = {
+    ...worker,
+    assignedWorkerId: newEmployeeId,
+    stage: carriedForwardStage,
+    status: carriedForwardStatus,
+    completedAt: worker.completedAt || null,
+    updatedAt: nowIso,
+    transferHistory,
+    lastTransfer: transferEntry,
+    hr: {
+      ...prevHr,
+      contractorName: nextContractorName,
+      contractorCode: nextContractorCode,
+      contractorLicense: nextContractorLicense,
+      locationCode: requestedLocationCode,
+      locationName: nextLocationName,
+      workingLocation: nextWorkingLocation,
+      divisionCode: nextDivisionCode,
+      cwmsSite: nextCwmsSite
+    },
+    cwms: worker.cwms ? {
+      ...worker.cwms,
+      divisionCode: nextDivisionCode,
+      cwmsSite: nextCwmsSite
+    } : worker.cwms,
+    it: worker.it ? {
+      ...worker.it,
+      assignedWorkerId: newEmployeeId
+    } : worker.it,
+    medical: worker.medical || null,
+    safety: worker.safety || null,
+    camp: worker.camp || null,
+    stageTimestamps: worker.stageTimestamps ? { ...worker.stageTimestamps } : {}
+  };
+
+  return { updatedWorker, transferEntry };
+};
+
+// POST Transfer Worker to Another Contractor (Retains Stage, Medical, Safety, IT & Camp records)
+app.post('/api/workers/:id/transfer', authenticateToken, requireRole(['ADMIN', 'HR']), async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const {
+      targetContractorId = '',
+      contractorCode = '',
+      contractorName = '',
+      contractorLicense = '',
+      locationCode = '',
+      locationName = '',
+      workingLocation = '',
+      divisionCode = '',
+      cwmsSite = '',
+      reason = '',
+      remarks = ''
+    } = req.body || {};
+
+    const txResult = await withWorkerRegistrationLock(async () => {
+      const [allWorkers, contractors, locations] = await Promise.all([
+        dbGetAllWorkers(),
+        dbGetAllContractors(),
+        dbGetAllLocations()
+      ]);
+      const worker = allWorkers.find(w => w.id === id);
+      if (!worker) {
+        return { status: 404, body: { success: false, error: 'Worker record not found.' } };
+      }
+
+      const normTargetCode = String(contractorCode || '').trim().toUpperCase();
+      const normTargetName = String(contractorName || '').trim().toUpperCase();
+      const matchedContractor = (contractors || []).find((c) =>
+        (targetContractorId && c.id === targetContractorId) ||
+        (normTargetCode && String(c.contractorCode || '').trim().toUpperCase() === normTargetCode) ||
+        (normTargetName && String(c.companyName || '').trim().toUpperCase() === normTargetName)
+      ) || {};
+
+      const transferOutcome = buildWorkerTransferState({
+        worker,
+        targetContractor: matchedContractor,
+        locations,
+        overrides: {
+          contractorCode: contractorCode || matchedContractor.contractorCode,
+          contractorName: contractorName || matchedContractor.companyName,
+          contractorLicense,
+          locationCode,
+          locationName,
+          workingLocation,
+          divisionCode,
+          cwmsSite
+        },
+        allWorkers,
+        actor: req.user,
+        reason,
+        remarks
+      });
+
+      if (transferOutcome.error) {
+        return {
+          status: transferOutcome.status || 400,
+          body: { success: false, error: transferOutcome.error }
+        };
+      }
+
+      const { updatedWorker, transferEntry } = transferOutcome;
+      const saved = await dbTransferWorker(updatedWorker, transferEntry);
+
+      await dbLogAudit({
+        role: req.user.role,
+        action: 'WORKER_CONTRACTOR_TRANSFER',
+        workerId: worker.id,
+        workerName: worker.hr?.fullName || '',
+        details: `Contractor transfer ${transferEntry.previousContractorName || transferEntry.previousContractorCode} (${transferEntry.previousEmployeeId || '—'}) -> ${transferEntry.newContractorName || transferEntry.newContractorCode} (${transferEntry.newEmployeeId}) | Stage carried forward: ${transferEntry.carriedForwardStage} (${transferEntry.carriedForwardStatus})${transferEntry.reason ? ` | Reason: ${transferEntry.reason}` : ''}`,
+        userId: req.user.id,
+        userEmail: req.user.email,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
+      });
+
+      return {
+        status: 200,
+        body: {
+          success: true,
+          data: stripWorkerPhotoForList(saved),
+          transfer: transferEntry
+        }
+      };
+    });
+
+    res.status(txResult.status).json(txResult.body);
+  } catch (err) {
+    console.error('[API POST /api/workers/:id/transfer] Error:', err.message);
+    res.status(500).json({ success: false, error: 'Failed to complete worker contractor transfer.' });
   }
 });
 

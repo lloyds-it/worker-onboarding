@@ -1887,7 +1887,7 @@ a {
 }
 
 .id-card-back {
-  gap: 8px;
+  gap: 5px;
 }
 
 /* FRONT SIDE STYLING */
@@ -2188,8 +2188,8 @@ a {
 }
 
 .id-back-qr-box svg {
-  width: 130px;
-  height: 130px;
+  width: 114px;
+  height: 114px;
   display: block;
 }
 
@@ -2357,7 +2357,7 @@ a {
   }
 
   .id-card-back {
-    gap: 2mm !important;
+    gap: 1.5mm !important;
   }
 
   .id-card-title-red {
@@ -2487,8 +2487,8 @@ a {
   }
 
   .id-back-qr-box svg {
-    width: 31mm !important;
-    height: 31mm !important;
+    width: 27mm !important;
+    height: 27mm !important;
   }
 
   .id-back-disclaimer {
@@ -2814,5 +2814,335 @@ a {
 
   .db-status-pill-text {
     display: none;
+  }
+}
+
+/* ============================================================================
+   OFFICIAL PRINTABLE HSE INDUCTION / TRAINING SHEET (BHQ/HSE/TD-001)
+   ============================================================================ */
+.hse-sheet-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+  width: 100%;
+  overflow-x: auto;
+  padding-bottom: 1rem;
+}
+
+.hse-sheet-page {
+  width: 100%;
+  max-width: 210mm;
+  min-width: 680px;
+  background: #FFFFFF;
+  color: #111827;
+  padding: 8mm 10mm 6mm;
+  border: 1px solid #CBD5E1;
+  box-shadow: var(--shadow-md);
+  font-family: 'Times New Roman', Times, Georgia, serif;
+  box-sizing: border-box;
+}
+
+.hse-sheet-outer-box {
+  border: 2px solid #111827;
+}
+
+.hse-sheet-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  border-bottom: 1.5px solid #111827;
+}
+
+.hse-sheet-doc-meta {
+  padding: 5px 8px;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9pt;
+  font-weight: 700;
+  line-height: 1.3;
+  border-right: 1.5px solid #111827;
+  min-width: 230px;
+}
+
+.hse-sheet-logo-cell {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 5px 10px;
+}
+
+.hse-sheet-logo-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px solid #111827;
+  padding: 3px 10px;
+  background: #FFFFFF;
+}
+
+.hse-sheet-logo-img {
+  height: 28px;
+  width: auto;
+  object-fit: contain;
+}
+
+.hse-sheet-logo-text {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16pt;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #111827;
+}
+
+.hse-sheet-title-row {
+  padding: 6px 10px 5px;
+  border-bottom: 1.5px solid #111827;
+}
+
+.hse-sheet-title-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.hse-sheet-title-heading {
+  font-size: 13.5pt;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+.hse-sheet-serial-no {
+  font-size: 14pt;
+  font-weight: 700;
+  color: #B91C1C;
+  min-width: 60px;
+  text-align: right;
+  font-family: Georgia, serif;
+}
+
+.hse-sheet-date-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 10pt;
+}
+
+.hse-sheet-label {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9pt;
+  font-weight: 700;
+}
+
+.hse-sheet-underline-value {
+  border-bottom: 1px solid #111827;
+  min-height: 18px;
+  padding: 0 6px;
+  font-weight: 700;
+  font-size: 10pt;
+  flex: 1;
+}
+
+.hse-sheet-project-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 10px;
+  border-bottom: 1.5px solid #111827;
+}
+
+.hse-sheet-field-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.hse-sheet-counts-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 10px;
+  border-bottom: 1.5px solid #111827;
+  font-size: 9.5pt;
+}
+
+.hse-sheet-dotted-field {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.hse-sheet-dotted-value {
+  flex: 1;
+  border-bottom: 1.2px dotted #111827;
+  min-height: 16px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 9.5pt;
+  padding: 0 4px;
+}
+
+.hse-sheet-topics-box {
+  padding: 6px 10px 7px;
+  border-bottom: 1.5px solid #111827;
+  font-size: 9.5pt;
+}
+
+.hse-sheet-checkboxes-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 5px;
+}
+
+.hse-sheet-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5pt;
+}
+
+.hse-sheet-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid #111827;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.hse-sheet-circle.checked {
+  background: #111827;
+  color: #FFFFFF;
+}
+
+.hse-sheet-topic-duration-row {
+  display: flex;
+  gap: 18px;
+  align-items: baseline;
+}
+
+.hse-sheet-induction-note {
+  padding: 5px 8px;
+  border-bottom: 1.5px solid #111827;
+  font-size: 8.6pt;
+  line-height: 1.28;
+  text-align: justify;
+  letter-spacing: 0.01em;
+}
+
+.hse-sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.hse-sheet-table th,
+.hse-sheet-table td {
+  border: 1px solid #111827;
+  padding: 3px 5px;
+  vertical-align: middle;
+}
+
+.hse-sheet-table th {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8.5pt;
+  font-weight: 700;
+  text-align: center;
+  background: #FFFFFF;
+  color: #111827;
+  padding: 6px 4px;
+}
+
+.hse-sheet-table tbody td {
+  height: 29px;
+  font-size: 9.5pt;
+  color: #111827;
+}
+
+.hse-col-sl {
+  text-align: center;
+  font-weight: 700;
+}
+
+.hse-col-center {
+  text-align: center;
+  font-weight: 600;
+}
+
+.hse-col-text {
+  text-align: left;
+  font-weight: 600;
+  word-break: break-word;
+  font-size: 9pt;
+}
+
+.hse-col-sig {
+  text-align: center;
+}
+
+.hse-sheet-officer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 10px 6px;
+  min-height: 44px;
+}
+
+.hse-sheet-officer-label {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9pt;
+  font-weight: 700;
+}
+
+.hse-sheet-officer-value {
+  font-size: 9.5pt;
+  font-weight: 700;
+  min-width: 180px;
+  text-align: right;
+}
+
+.hse-sheet-bottom-footnote {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8pt;
+  margin-top: 4px;
+  padding-left: 4px;
+  color: #111827;
+}
+
+@media print {
+  .hse-sheet-wrapper {
+    display: block !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    gap: 0 !important;
+  }
+
+  .hse-sheet-page {
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    margin: 0 auto !important;
+    padding: 4mm 6mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .hse-sheet-page:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .hse-sheet-table tbody td {
+    height: 8.6mm !important;
   }
 }

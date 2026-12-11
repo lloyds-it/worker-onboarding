@@ -45,6 +45,8 @@ CREATE TABLE dbo.WorkerHRData (
     emergencyRelationship VARCHAR(100) NULL,
     emergencyMobile VARCHAR(20) NULL,
     photo VARCHAR(MAX) NULL,
+    aadhaarCardUrl VARCHAR(MAX) NULL,
+    aadhaarCardName VARCHAR(200) NULL,
     tokenNumber VARCHAR(50) NULL,
     formLanguage VARCHAR(30) NULL,
     declarationAccepted BIT NULL,
@@ -299,4 +301,39 @@ CREATE TABLE dbo.CwmsPushLogs (
     pushedBy VARCHAR(200) NULL,
     pushedByEmail VARCHAR(200) NULL,
     pushedByRole VARCHAR(30) NULL
+);
+
+-- 17. Worker Contractor Transfer History Audit Table
+IF OBJECT_ID('dbo.WorkerTransferHistory', 'U') IS NULL
+CREATE TABLE dbo.WorkerTransferHistory (
+    transferId VARCHAR(80) NOT NULL PRIMARY KEY,
+    workerId VARCHAR(50) NOT NULL,
+    previousEmployeeId VARCHAR(50) NULL,
+    newEmployeeId VARCHAR(50) NULL,
+    previousContractorCode VARCHAR(50) NULL,
+    previousContractorName VARCHAR(200) NULL,
+    previousContractorLicense VARCHAR(100) NULL,
+    previousLocationCode VARCHAR(20) NULL,
+    previousLocationName VARCHAR(200) NULL,
+    previousWorkingLocation VARCHAR(250) NULL,
+    previousDivisionCode VARCHAR(30) NULL,
+    previousCwmsSite VARCHAR(20) NULL,
+    newContractorCode VARCHAR(50) NULL,
+    newContractorName VARCHAR(200) NULL,
+    newContractorLicense VARCHAR(100) NULL,
+    newLocationCode VARCHAR(20) NULL,
+    newLocationName VARCHAR(200) NULL,
+    newWorkingLocation VARCHAR(250) NULL,
+    newDivisionCode VARCHAR(30) NULL,
+    newCwmsSite VARCHAR(20) NULL,
+    carriedForwardStage INT NULL,
+    carriedForwardStatus VARCHAR(50) NULL,
+    retainedRecordsJson VARCHAR(1000) NULL,
+    changesJson VARCHAR(MAX) NULL,
+    reason VARCHAR(500) NULL,
+    remarks VARCHAR(1000) NULL,
+    transferredBy VARCHAR(200) NULL,
+    transferredByEmail VARCHAR(200) NULL,
+    transferredByRole VARCHAR(30) NULL,
+    transferredAt VARCHAR(50) NOT NULL
 );

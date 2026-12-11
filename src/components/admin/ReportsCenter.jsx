@@ -34,6 +34,7 @@ import {
   DEFAULT_DROPDOWN_MASTERS
 } from '../../types/constants';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { HseSafetyTrainingSheet } from '../reports/HseSafetyTrainingSheet';
 
 const STAGE_REPORT_META = {
   ALL: {
@@ -138,12 +139,14 @@ export const ReportsCenter = () => {
   const [selectedCampName, setSelectedCampName] = useState('ALL');
   const [selectedBlockNumber, setSelectedBlockNumber] = useState('ALL');
   const [selectedGatePassStatus, setSelectedGatePassStatus] = useState('ALL');
+  const [safetyViewMode, setSafetyViewMode] = useState('SHEET'); // 'SHEET' | 'TABLE'
 
   const activeStage = isAdmin
     ? reportStage
     : (isHR && reportStage === 'EMPLOYEE_MASTER'
       ? 'EMPLOYEE_MASTER'
       : (isCWMS && (reportStage === 'CWMS' || reportStage === 'EMPLOYEE_MASTER') ? reportStage : getRoleDefaultReportStage(currentRole)));
+  const isSafetySheetView = activeStage === 'SAFETY' && safetyViewMode === 'SHEET';
   const meta = STAGE_REPORT_META[activeStage] || STAGE_REPORT_META.ALL;
 
   const resetAllFilters = () => {
@@ -326,7 +329,7 @@ export const ReportsCenter = () => {
   return (
     <div>
       {/* Header */}
-      <div style={{
+      <div className={isSafetySheetView ? 'no-print' : ''} style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -781,14 +784,45 @@ export const ReportsCenter = () => {
             </>
           )}
 
+          {activeStage === 'SAFETY' && (
+            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+              <button
+                type="button"
+                id="btn-safety-view-sheet"
+                className={`btn ${safetyViewMode === 'SHEET' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '0.45rem 0.75rem', fontSize: '0.78rem' }}
+                onClick={() => setSafetyViewMode('SHEET')}
+              >
+                HSE Sheet Format
+              </button>
+              <button
+                type="button"
+                id="btn-safety-view-table"
+                className={`btn ${safetyViewMode === 'TABLE' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '0.45rem 0.75rem', fontSize: '0.78rem' }}
+                onClick={() => setSafetyViewMode('TABLE')}
+              >
+                Tabular Register
+              </button>
+            </div>
+          )}
+
           <div style={{ marginLeft: 'auto', fontSize: '0.85rem', color: 'var(--text-muted)', paddingBottom: '0.45rem' }}>
             Showing <strong>{filtered.length}</strong> records
           </div>
         </div>
       </div>
 
-      {/* Stage Report Table */}
-      <div className="table-card">
+      {isSafetySheetView ? (
+        <HseSafetyTrainingSheet
+          workers={filtered}
+          selectedContractor={selectedContractor}
+          fromDate={fromDate}
+          toDate={toDate}
+          onSwitchToTabular={() => setSafetyViewMode('TABLE')}
+        />
+      ) : (
+        <div className="table-card">
         <div style={{ padding: '1.15rem 1.25rem', borderBottom: '1px solid var(--border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
           <h3 style={{ fontSize: '1rem', fontWeight: 800 }}>
             {meta.tableTitle}
@@ -1343,6 +1377,7 @@ export const ReportsCenter = () => {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

@@ -4,6 +4,8 @@ import { validateHRStep, generateEmployeeId } from '../src/services/validationSe
 import { buildCwmsEmployeePayload, validateWorkerForCwms, getSiteCredentials } from '../server/cwmsService.js';
 import { filterWorkersByDateRange, filterRecordsByDateRange } from '../src/services/dateFilterUtils.js';
 import { findMatchingServerWorkerForOutboxItem, computeNextOutboxRetryAt } from '../src/services/outboxService.js';
+import { buildWorkerQrPayload } from '../src/services/qrService.js';
+import { buildZipBytes, computeCrc32 } from '../src/services/zipExport.js';
 
 test('generateEmployeeId increments sequence per contractor + location prefix', () => {
   const workers = [
@@ -176,4 +178,52 @@ test('outbox reconciliation matches server-confirmed registrations and computes 
   assert.equal(computeNextOutboxRetryAt(2, 1000), 31000);
   assert.equal(computeNextOutboxRetryAt(3, 1000), 61000);
   assert.equal(computeNextOutboxRetryAt(6, 1000), 121000);
+});
+
+test('buildWorkerQrPayload outputs employee details only (no portal URLs) and includes Skilled, Division, and Bed No', () => {
+  const qrText = buildWorkerQrPayload({
+    id: 'WRK-2026-009',
+    assignedWorkerId: 'MLM150009',
+    status: 'COMPLETED',
+    hr: {
+      fullName: 'VIJAY SAHNI',
+      contractorName: 'VISHAL CONSTRUCTION',
+      contractorCode: 'VCON',
+      trade: 'MASON',
+      divisionCode: '604',
+      address: 'GHUGGUS',
+      mobileNumber: '9876543210'
+    },
+    camp: {
+      campName: 'GD 4',
+      blockNumber: 'BLOCK A',
+      roomNumber: '12',
+      bedNumber: 'B-04'
+    }
+  });
+
+  assert.doesNotMatch(qrText, /https?:\/\//i);
+  assert.doesNotMatch(qrText, /^Link:/im);
+  assert.match(qrText, /Emp ID:\s*MLM150009/);
+  assert.match(qrText, /Name:\s*VIJAY SAHNI/);
+  assert.match(qrText, /Category:\s*SKILLED/);
+  assert.match(qrText, /Division:\s*Garotary/i);
+  assert.match(qrText, /Bed No:\s*B-04/);
+});
+
+test('buildZipBytes packages multiple worker photos into valid PKZIP archive with unique filenames', () => {
+  const sampleB64 = Buffer.from('fake-jpeg-bytes').toString('base64');
+  const zipBytes = buildZipBytes([
+    { name: 'EMP001_VIJAY_SAHNI', dataUrl: `data:image/jpeg;base64,${sampleB64}` },
+    { name: 'EMP001_VIJAY_SAHNI', dataUrl: `data:image/jpeg;base64,${sampleB64}` }
+  ]);
+  const view = new DataView(zipBytes.buffer);
+  assert.equal(view.getUint32(0, true), 0x04034b50); // Local file header signature PK\x03\x04
+  assert.equal(view.getUint32(zipBytes.length - 22, true), 0x06054b50); // End of central directory
+  assert.equal(view.getUint16(zipBytes.length - 14, true), 2); // 2 entries packed
+
+  const text = Buffer.from(zipBytes).toString('utf8');
+  assert.ok(text.includes('EMP001_VIJAY_SAHNI.jpg'));
+  assert.ok(text.includes('EMP001_VIJAY_SAHNI_2.jpg'));
+  assert.equal(view.getUint32(14, true), computeCrc32(Buffer.from('fake-jpeg-bytes')));
 });

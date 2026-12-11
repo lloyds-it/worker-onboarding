@@ -129,3 +129,39 @@ test('Registration submission, BFCache guard, and non-blocking Fabric flush regr
   assert.match(contractorSrc, /return saved;/, 'ContractorPortalPage handleCreateSubmit must return saved worker');
   assert.match(contractorSrc, /_pendingLocalSync/, 'ContractorPortalPage must surface pending sync state cleanly');
 });
+
+test('ID card prints Category as SKILLED, resolved Division, and Camp Bed No.', () => {
+  const idCardSrc = readSrc('src/components/induction/TemporaryGatePassIdCard.jsx');
+  assert.match(idCardSrc, /const catDisplay = 'SKILLED';/);
+  assert.match(idCardSrc, /Division\s*:/);
+  assert.match(idCardSrc, /Bed No\.\s*:/);
+});
+
+test('HR Step1 supports optional Aadhaar upload and pre-submit information review alongside Bulk Photos & Worker Transfer views', () => {
+  const step1Src = readSrc('src/components/stages/Step1HR.jsx');
+  assert.match(step1Src, /AadhaarDocUpload/);
+  assert.match(step1Src, /isReviewing/);
+  assert.match(step1Src, /btn-confirm-step1/);
+  assert.match(step1Src, /btn-step1-review-back/);
+  assert.match(step1Src, /SubmittedHrSummary/);
+
+  const appSrc = readSrc('src/App.jsx');
+  assert.match(appSrc, /worker_transfer:\s*'transfer'/);
+  assert.match(appSrc, /hr_photos:\s*'hr-photos'/);
+  assert.match(appSrc, /stageAllowed\.add\('worker_transfer'\)/);
+  assert.match(appSrc, /stageAllowed\.add\('hr_photos'\)/);
+
+  const sidebarSrc = readSrc('src/components/layout/Sidebar.jsx');
+  assert.match(sidebarSrc, /'worker_transfer'/);
+  assert.match(sidebarSrc, /'hr_photos'/);
+
+  const hseSrc = readSrc('src/components/reports/HseSafetyTrainingSheet.jsx');
+  assert.match(hseSrc, /BHQ\/HSE\/TD- 001- Safety Training/);
+  assert.match(hseSrc, /HSE INDUCTION \/ TRAINING/);
+  assert.match(hseSrc, /HSE_ROWS_PER_SHEET\s*=\s*15/);
+  assert.match(hseSrc, /NAME &amp; SIGNATURE OF SAFETY OFFICER/);
+
+  const schemaSql = readSrc('database/fabric_schema.sql');
+  assert.match(schemaSql, /CREATE TABLE dbo\.WorkerTransferHistory/);
+  assert.match(schemaSql, /aadhaarCardUrl/);
+});

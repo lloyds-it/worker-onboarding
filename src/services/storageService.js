@@ -64,14 +64,16 @@ const MAX_LOCAL_STORAGE_WORKERS_BYTES = 2400000;
 const buildCompactWorkersCache = (workers) => {
   return workers.map(w => {
     const hasPhoto = Boolean(String(w?.hr?.photo || w?.photo || '').trim() || w?.hr?.hasPhoto || w?.hasPhoto);
+    const hasAadhaarDoc = Boolean(String(w?.hr?.aadhaarCardUrl || '').trim() || w?.hr?.hasAadhaarDoc || w?.hasAadhaarDoc);
     if (!w?.hr) {
-      return w?.photo ? { ...w, photo: '', hasPhoto } : w;
+      return (w?.photo || w?.hasPhoto !== hasPhoto) ? { ...w, photo: '', hasPhoto, hasAadhaarDoc } : w;
     }
     return {
       ...w,
       photo: '',
       hasPhoto,
-      hr: { ...w.hr, photo: '', hasPhoto }
+      hasAadhaarDoc,
+      hr: { ...w.hr, photo: '', hasPhoto, aadhaarCardUrl: '', hasAadhaarDoc }
     };
   });
 };
