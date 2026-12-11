@@ -1,29 +1,45 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, UserPlus, CheckCircle2, QrCode, Clock, RefreshCw } from 'lucide-react';
 import { Step1HR } from './Step1HR';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 
+const normGov = (v) => String(v || '').replace(/[\s-]+/g, '').trim().toUpperCase();
+
 export const DedicatedRegistrationPage = ({ onBack }) => {
   const { registerWorkerHR, workers, retryPendingOutbox, isFlushingOutbox } = useWorkers();
   const [registeredWorker, setRegisteredWorker] = useState(null);
   const [formResetKey, setFormResetKey] = useState(0);
+  const formEpochRef = useRef(0);
 
-  // Sync confirmation card if a queued offline/timed-out registration uploads cleanly in the background
+  // Sync confirmation card if a queued offline/timed-out registration uploads cleanly in the background (even if server reallocated ID)
   useEffect(() => {
     if (!registeredWorker?.id) return;
-    const latest = workers.find(w => w.id === registeredWorker.id);
-    if (latest && Boolean(latest._pendingLocalSync) !== Boolean(registeredWorker._pendingLocalSync)) {
+    const targetSubId = registeredWorker.hr?.clientSubmissionId;
+    const targetGov = normGov(registeredWorker.hr?.idProofRef);
+    const latest = workers.find(w =>
+      w.id === registeredWorker.id ||
+      (targetSubId && w.hr?.clientSubmissionId === targetSubId) ||
+      (targetGov && normGov(w.hr?.idProofRef) === targetGov)
+    );
+    if (latest && (Boolean(latest._pendingLocalSync) !== Boolean(registeredWorker._pendingLocalSync) || latest.id !== registeredWorker.id)) {
       setRegisteredWorker(latest);
     }
   }, [workers, registeredWorker]);
 
   const handleSave = async (hrData) => {
+    const epoch = formEpochRef.current;
     const saved = await registerWorkerHR(hrData);
-    if (saved) {
+    if (saved && formEpochRef.current === epoch) {
       setRegisteredWorker(saved);
     }
     return saved;
+  };
+
+  const handleStartNextWorker = () => {
+    formEpochRef.current += 1;
+    setRegisteredWorker(null);
+    setFormResetKey(k => k + 1);
   };
 
   return (
@@ -90,17 +106,17 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
               ? 'Saved in Pending Sync Queue (Server Timed Out)'
               : 'Worker Registered & Routed to Medical Team'}
           </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: registeredWorker._pendingLocalSync ? '1rem' : '1.5rem' }}>
-            {registeredWorker._pendingLocalSync ? (
-              <>
-                <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}) is safely stored in your browser outbox and will auto-upload to the server.
-              </>
-            ) : (
-              <>
-                QR Code generated for <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}).
-              </>
-            )}
-          </p>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: registeredWorker._pendingLocalSync ? '1rem' : '1.5rem' }}>
+              {registeredWorker._pendingLocalSync ? (
+                <>
+                  <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}) is safely stored in your browser outbox and auto-syncs in the background. You can proceed with the next registration immediately.
+                </>
+              ) : (
+                <>
+                  QR Code generated for <strong>{registeredWorker.hr?.fullName}</strong> ({registeredWorker.assignedWorkerId || registeredWorker.id}).
+                </>
+              )}
+            </p>
           {registeredWorker._pendingLocalSync && (
             <div style={{ marginBottom: '1.25rem' }}>
               <button
@@ -130,18 +146,15 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
           <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="btn btn-secondary"
-              onClick={() => {
-                setRegisteredWorker(null);
-                setFormResetKey(k => k + 1);
-              }}
+              className={`btn ${registeredWorker._pendingLocalSync ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={handleStartNextWorker}
             >
               <UserPlus size={16} />
               <span>Register Another Worker</span>
             </button>
             <button
               type="button"
-              className="btn btn-primary"
+              className={`btn ${registeredWorker._pendingLocalSync ? 'btn-secondary' : 'btn-primary'}`}
               onClick={onBack}
             >
               <QrCode size={16} />
@@ -155,6 +168,7 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
             key={formResetKey}
             initialData={null}
             onSave={handleSave}
+            onContinueInBackground={handleStartNextWorker}
             isReadOnly={false}
           />
         </div>

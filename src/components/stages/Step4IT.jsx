@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { ROLES } from '../../types/constants';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
+import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
 export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser, currentRole } = useAuth();
@@ -28,7 +29,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
     (initialData?.itAdminSignature || loggedInIT || '').toUpperCase()
   );
   const [error, setError] = useState(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { isSubmitting, startSubmit, finishSubmit } = useSubmitGuard({ maxLockMs: 28000 });
   const [isPushingCwms, setIsPushingCwms] = useState(false);
   const [cwmsFeedback, setCwmsFeedback] = useState(null);
   const [cwmsHistory, setCwmsHistory] = useState([]);
@@ -130,7 +131,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
       return;
     }
 
-    setIsSubmitting(true);
+    const runId = startSubmit();
     isDirtyRef.current = false;
     try {
       await onSave({
@@ -142,7 +143,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
         itDate: new Date().toISOString().slice(0, 10)
       });
     } finally {
-      setIsSubmitting(false);
+      finishSubmit(runId);
     }
   };
 

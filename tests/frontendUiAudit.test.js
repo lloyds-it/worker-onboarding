@@ -100,3 +100,32 @@ test('All stage record views include DateFilterBar date range filtering', () => 
     assert.match(src, /<DateFilterBar/, `${file} missing DateFilterBar`);
   }
 });
+
+test('Registration submission, BFCache guard, and non-blocking Fabric flush regressions are preserved', () => {
+  const fabricSrc = readSrc('server/fabricDb.js');
+  assert.doesNotMatch(
+    fabricSrc,
+    /export const dbGetAllWorkers[\s\S]*?await flushPendingSyncToFabric/,
+    'dbGetAllWorkers must never synchronously await flushPendingSyncToFabric'
+  );
+  assert.match(fabricSrc, /schedulePendingSyncFlush\(/);
+
+  for (const stageFile of [
+    'src/components/stages/Step1HR.jsx',
+    'src/components/stages/Step2Medical.jsx',
+    'src/components/stages/Step3Safety.jsx',
+    'src/components/stages/Step4CWMS.jsx',
+    'src/components/stages/Step4IT.jsx',
+    'src/components/stages/Step5Camp.jsx'
+  ]) {
+    const src = readSrc(stageFile);
+    assert.match(src, /useSubmitGuard/, `${stageFile} should guard submit state via useSubmitGuard`);
+  }
+
+  const step1Src = readSrc('src/components/stages/Step1HR.jsx');
+  assert.match(step1Src, /btn-step1-background-next/, 'Step1HR must offer Start Next Registration escape on slow submits');
+
+  const contractorSrc = readSrc('src/components/stages/ContractorPortalPage.jsx');
+  assert.match(contractorSrc, /return saved;/, 'ContractorPortalPage handleCreateSubmit must return saved worker');
+  assert.match(contractorSrc, /_pendingLocalSync/, 'ContractorPortalPage must surface pending sync state cleanly');
+});

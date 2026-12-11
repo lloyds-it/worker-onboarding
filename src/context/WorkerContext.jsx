@@ -35,7 +35,9 @@ import {
   getOutboxItems,
   upsertOutboxItem,
   removeOutboxItem,
-  getCachedWorkersIdb
+  getCachedWorkersIdb,
+  findMatchingServerWorkerForOutboxItem,
+  computeNextOutboxRetryAt
 } from '../services/outboxService';
 
 const CONTRACTORS_STORAGE_KEY = 'lloyds_contractors_master_v2';
@@ -297,13 +299,28 @@ export const WorkerProvider = ({ children }) => {
           const remoteWorkers = workersRes.value;
           if (Array.isArray(remoteWorkers) && (force || lastMutationAtRef.current <= fetchStartedAt)) {
             const activeOutbox = await getOutboxItems().catch(() => []);
-            setPendingOutbox(activeOutbox);
-            const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, activeOutbox);
-            const finalWorkers = preserveWorkerPhotos(workersRef.current, mergedWorkers);
+            const reconciledDropIds = new Set();
+            const stillPendingOutbox = [];
+            for (const item of activeOutbox) {
+              const matchedServerWorker = findMatchingServerWorkerForOutboxItem(remoteWorkers, item);
+              if (matchedServerWorker) {
+                reconciledDropIds.add(item.workerId);
+                await removeOutboxItem(item.queueId).catch(() => { });
+              } else {
+                stillPendingOutbox.push(item);
+              }
+            }
+            setPendingOutbox(stillPendingOutbox);
+            const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, stillPendingOutbox);
+            const finalWorkers = preserveWorkerPhotos(
+              (workersRef.current || []).filter(w => !reconciledDropIds.has(w.id)),
+              mergedWorkers
+            );
             setWorkers(finalWorkers);
+            saveWorkers(finalWorkers);
             setActiveWorker(prev => {
               if (!prev) return finalWorkers[0] || null;
-              const match = finalWorkers.find(w => w.id === prev.id);
+              const match = finalWorkers.find(w => w.id === prev.id || (prev.hr?.clientSubmissionId && w.hr?.clientSubmissionId === prev.hr.clientSubmissionId));
               return match || finalWorkers[0] || null;
             });
           }
@@ -360,11 +377,12 @@ export const WorkerProvider = ({ children }) => {
   const executeOutboxMutation = async (item) => {
     switch (item.kind) {
       case 'REGISTER_HR':
-        return await apiRegisterWorker(item.stepPayload);
+        return await apiRegisterWorker({ ...item.stepPayload, _isOutboxRetry: true });
       case 'UPDATE_HR':
         return await apiRegisterWorker({
           ...item.workerSnapshot,
           _isUpdate: true,
+          _isOutboxRetry: true,
           _acceptReview: Boolean(item.meta?.isAccepting)
         });
       case 'MEDICAL':
@@ -388,12 +406,21 @@ export const WorkerProvider = ({ children }) => {
     setPendingOutbox(queue);
     if (!queue.length) return { synced: 0, remaining: 0 };
 
+    const nowMs = Date.now();
+    const dueQueue = manual
+      ? queue
+      : queue.filter(item => !item.nextRetryAt || nowMs >= Number(item.nextRetryAt));
+    if (!dueQueue.length) {
+      return { synced: 0, remaining: queue.length };
+    }
+
     flushInFlightRef.current = true;
     setIsFlushingOutbox(true);
     let syncedCount = 0;
+    let shouldRefreshServer = false;
 
     try {
-      for (const item of queue) {
+      for (const item of dueQueue) {
         try {
           const savedWorker = await executeOutboxMutation(item);
           await removeOutboxItem(item.queueId);
@@ -408,7 +435,8 @@ export const WorkerProvider = ({ children }) => {
             lastMutationAtRef.current = Date.now();
             setWorkers(prev => {
               const mergedSaved = preserveWorkerPhotos(prev, [savedWorker])[0] || savedWorker;
-              const replaced = prev.map(w => (w.id === item.workerId || w.id === mergedSaved.id ? mergedSaved : w));
+              const deduped = prev.filter(w => w.id !== item.workerId || w.id === mergedSaved.id);
+              const replaced = deduped.map(w => (w.id === mergedSaved.id ? mergedSaved : w));
               const exists = replaced.some(w => w.id === mergedSaved.id);
               const next = exists ? replaced : [mergedSaved, ...replaced];
               saveWorkers(next);
@@ -426,11 +454,28 @@ export const WorkerProvider = ({ children }) => {
             err?.status !== 429;
           if (isPermanentClientError) {
             await removeOutboxItem(item.queueId);
-            showToast(`Pending sync for ${item.workerSnapshot?.hr?.fullName || item.workerId} could not be applied: ${err.message}`, 'danger');
+            shouldRefreshServer = true;
+            setWorkers(prev => {
+              const next = item.kind === 'REGISTER_HR'
+                ? prev.filter(w => w.id !== item.workerId || !w._pendingLocalSync)
+                : prev.map(w => {
+                  if (w.id !== item.workerId) return w;
+                  const clean = { ...w };
+                  delete clean._pendingLocalSync;
+                  delete clean._outboxQueueId;
+                  delete clean._outboxError;
+                  return clean;
+                });
+              saveWorkers(next);
+              return next;
+            });
+            showToast(`Pending sync for ${item.workerSnapshot?.hr?.fullName || item.workerId}: ${err.message}`, 'danger');
           } else {
+            const nextAttempts = (item.attempts || 1) + 1;
             await upsertOutboxItem({
               ...item,
-              attempts: (item.attempts || 1) + 1,
+              attempts: nextAttempts,
+              nextRetryAt: computeNextOutboxRetryAt(nextAttempts),
               lastError: err?.message || 'Server unavailable'
             });
           }
@@ -439,8 +484,10 @@ export const WorkerProvider = ({ children }) => {
 
       const remaining = await getOutboxItems().catch(() => []);
       setPendingOutbox(remaining);
-      if (syncedCount > 0) {
-        showToast(`Synced ${syncedCount} pending offline/timed-out record(s) to server.`, 'success');
+      if (syncedCount > 0 || shouldRefreshServer) {
+        if (syncedCount > 0) {
+          showToast(`Synced ${syncedCount} pending offline/timed-out record(s) to server.`, 'success');
+        }
         void syncFabricData(true, true).catch(() => { });
       } else if (manual && remaining.length > 0) {
         showToast(`Server still unreachable — ${remaining.length} record(s) remain safely queued.`, 'warning');
@@ -662,7 +709,8 @@ export const WorkerProvider = ({ children }) => {
           ...outboxItem,
           auditEntry,
           lastError: err?.message || 'Timed out waiting for server',
-          attempts: 1
+          attempts: 1,
+          nextRetryAt: computeNextOutboxRetryAt(1)
         }).catch(() => null);
 
         if (queuedRecord) {
@@ -708,8 +756,14 @@ export const WorkerProvider = ({ children }) => {
     const { assignedWorkerId: inputEmployeeId, ...rawHrData } = hrData || {};
     const employeeId = (inputEmployeeId || '').trim().toUpperCase() || generateEmployeeId(workers, rawHrData.contractorCode, rawHrData.locationCode);
     const now = new Date().toISOString();
+    const clientSubmissionId = String(rawHrData.clientSubmissionId || '').trim() || (
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `sub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    );
     const cleanHrData = {
       ...rawHrData,
+      clientSubmissionId,
       fullName: (rawHrData.fullName || '').trim() || `Candidate (${employeeId})`,
       ...(isContractor ? {
         submittedByRole: 'CONTRACTOR',

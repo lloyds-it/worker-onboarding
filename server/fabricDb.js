@@ -263,30 +263,56 @@ const fetchWorkerPhotosBatch = async (targetPool, workerIds = []) => {
   return photos;
 };
 
-const upsertFallbackWorker = (workerId, updatedWorker, isPendingSync = false) => {
+const attachFabricSavedFlag = (record, fabricSaved) => {
+  if (record && typeof record === 'object') {
+    try {
+      Object.defineProperty(record, '_fabricSaved', {
+        value: Boolean(fabricSaved),
+        enumerable: false,
+        configurable: true
+      });
+    } catch (e) { }
+  }
+  return record;
+};
+
+export const mergeFallbackWorkerRecord = (existingRecord, updatedWorker, isPendingSync = false) => {
+  const cleanRecord = { ...updatedWorker };
+  delete cleanRecord._fabricPendingSync;
+
+  let merged;
+  if (existingRecord && typeof existingRecord === 'object') {
+    const existingPhoto = existingRecord?.hr?.photo || existingRecord?.photo || '';
+    const incomingPhoto = cleanRecord?.hr?.photo || cleanRecord?.photo || '';
+    const mergedHr = cleanRecord.hr
+      ? { ...existingRecord.hr, ...cleanRecord.hr, photo: incomingPhoto || existingPhoto }
+      : existingRecord.hr;
+    merged = { ...existingRecord, ...cleanRecord, hr: mergedHr };
+  } else {
+    merged = cleanRecord;
+  }
+
+  if (isPendingSync) {
+    merged._fabricPendingSync = true;
+  } else {
+    // Delete after spread so an old _fabricPendingSync flag on existingRecord cannot survive once Fabric write succeeds
+    delete merged._fabricPendingSync;
+  }
+  return merged;
+};
+
+export const upsertFallbackWorker = (workerId, updatedWorker, isPendingSync = false) => {
   if (isPendingSync) {
     // When Fabric write failed, fail loudly if disk fallback store is also unwritable so client queues into IndexedDB outbox instead of losing data in RAM
     assertWorkersStoreWritable();
   }
-  const cleanRecord = { ...updatedWorker };
-  if (isPendingSync) {
-    cleanRecord._fabricPendingSync = true;
-  } else {
-    delete cleanRecord._fabricPendingSync;
-  }
   const exists = fallbackWorkersCache.some(w => w.id === workerId);
   if (exists) {
-    fallbackWorkersCache = fallbackWorkersCache.map(w => {
-      if (w.id !== workerId) return w;
-      const existingPhoto = w?.hr?.photo || w?.photo || '';
-      const incomingPhoto = cleanRecord?.hr?.photo || cleanRecord?.photo || '';
-      const mergedHr = cleanRecord.hr
-        ? { ...w.hr, ...cleanRecord.hr, photo: incomingPhoto || existingPhoto }
-        : w.hr;
-      return { ...w, ...cleanRecord, hr: mergedHr };
-    });
+    fallbackWorkersCache = fallbackWorkersCache.map(w => (
+      w.id === workerId ? mergeFallbackWorkerRecord(w, updatedWorker, isPendingSync) : w
+    ));
   } else {
-    fallbackWorkersCache = [cleanRecord, ...fallbackWorkersCache];
+    fallbackWorkersCache = [mergeFallbackWorkerRecord(null, updatedWorker, isPendingSync), ...fallbackWorkersCache];
   }
   saveJsonStore(WORKERS_STORE_PATH, fallbackWorkersCache);
   invalidateWorkersReadCache(fallbackWorkersCache);
@@ -662,6 +688,15 @@ export const reconcileWorkersInFabric = async (targetPool = pool) => {
   }
 };
 
+const isTokenOrAuthFailure = (msg) => {
+  const lower = String(msg || '').toLowerCase();
+  return (
+    lower.includes('login failed') ||
+    lower.includes('token') ||
+    lower.includes('expired')
+  );
+};
+
 const runFabricWriteWithRetry = async (label, writeFn) => {
   const activePool = await connectToFabricFast(2000);
   if (!activePool || !activePool.connected) return false;
@@ -669,8 +704,15 @@ const runFabricWriteWithRetry = async (label, writeFn) => {
     await writeFn(activePool);
     return true;
   } catch (err) {
-    console.error(`[Microsoft Fabric] ${label} error:`, err.message);
-    if (String(err.message || '').includes('Invalid column') || String(err.message || '').includes('Invalid object')) {
+    const errMsg = String(err?.message || '');
+    console.error(`[Microsoft Fabric] ${label} error:`, errMsg);
+    if (isTokenOrAuthFailure(errMsg)) {
+      liveAccessToken = null;
+      tokenExpiresAt = 0;
+      pool = null;
+      lastFabricFailureAt = 0;
+    }
+    if (errMsg.includes('Invalid column') || errMsg.includes('Invalid object')) {
       try {
         await ensureFabricSchema(activePool, true);
         await writeFn(activePool);
@@ -846,6 +888,10 @@ export const connectWithToken = async (token) => {
     pool = new sql.ConnectionPool(config);
     pool.on('error', err => {
       console.warn('[Microsoft Fabric] Connection pool warning:', err.message);
+      if (isTokenOrAuthFailure(err?.message)) {
+        liveAccessToken = null;
+        tokenExpiresAt = 0;
+      }
       pool = null;
     });
     await pool.connect();
@@ -1087,6 +1133,7 @@ export const testFabricConnection = async () => {
 };
 
 let flushInFlightPromise = null;
+let lastBackgroundFlushAt = 0;
 
 /**
  * Flush any local fallback records marked _fabricPendingSync into Fabric SQL once online
@@ -1104,17 +1151,22 @@ export const flushPendingSyncToFabric = async () => {
 
     let flushed = 0;
     for (const w of pending) {
+      if (!pool || !pool.connected) break;
       let allSucceeded = true;
       try {
-        await dbRegisterWorkerHR(w);
-        if (w.medical?.fitnessStatus || w.medical?.examinerName) {
-          await dbUpdateMedical(w.id, w.medical, w);
+        const hrRes = await dbRegisterWorkerHR(w);
+        if (hrRes?._fabricSaved === false) allSucceeded = false;
+
+        if (allSucceeded && (w.medical?.fitnessStatus || w.medical?.examinerName)) {
+          const medRes = await dbUpdateMedical(w.id, w.medical, w);
+          if (medRes?._fabricSaved === false) allSucceeded = false;
         }
-        if (w.safety?.briefingDone || w.safety?.safetyOfficerName) {
-          await dbUpdateSafety(w.id, w.safety, w);
+        if (allSucceeded && (w.safety?.briefingDone || w.safety?.safetyOfficerName)) {
+          const safRes = await dbUpdateSafety(w.id, w.safety, w);
+          if (safRes?._fabricSaved === false) allSucceeded = false;
         }
-        if (w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode)) {
-          await dbUpdateCwmsData(w.id, w.cwms || {
+        if (allSucceeded && (w.cwms?.submittedAt || w.hr?.cwmsEnteredAt || (w.hr?.cwmsSite && w.hr?.deptCode && w.hr?.designationCode))) {
+          const cwmsRes = await dbUpdateCwmsData(w.id, w.cwms || {
             cwmsSite: w.hr?.cwmsSite || '',
             categoryCode: w.hr?.categoryCode || '',
             deptCode: w.hr?.deptCode || '',
@@ -1123,24 +1175,30 @@ export const flushPendingSyncToFabric = async () => {
             areaCode: w.hr?.areaCode || '601',
             enteredBy: w.hr?.cwmsEnteredBy || ''
           }, w);
+          if (cwmsRes?._fabricSaved === false) allSucceeded = false;
         }
-        if (w.it?.faceBiometricRegistered || w.it?.itAdminSignature || w.it?.cwmsSyncStatus || w.it?.enrolledAt) {
-          await dbUpdateIT(w.id, w.it, w);
+        if (allSucceeded && (w.it?.faceBiometricRegistered || w.it?.itAdminSignature || w.it?.cwmsSyncStatus || w.it?.enrolledAt)) {
+          const itRes = await dbUpdateIT(w.id, w.it, w);
+          if (itRes?._fabricSaved === false) allSucceeded = false;
         }
-        if (w.camp?.campName) {
-          await dbUpdateCamp(w.id, w.camp, w);
+        if (allSucceeded && w.camp?.campName) {
+          const campRes = await dbUpdateCamp(w.id, w.camp, w);
+          if (campRes?._fabricSaved === false) allSucceeded = false;
         }
-        flushed += 1;
+        if (allSucceeded) {
+          flushed += 1;
+        }
       } catch (err) {
         allSucceeded = false;
         console.warn(`[Microsoft Fabric] Pending sync flush error for ${w.id}:`, err.message);
       }
       if (!allSucceeded || !pool || !pool.connected) {
-        upsertFallbackWorker(w.id, w, true);
+        const latestRec = (fallbackWorkersCache || []).find(item => item?.id === w.id) || w;
+        upsertFallbackWorker(w.id, latestRec, true);
       }
     }
     if (flushed > 0) {
-      invalidateWorkersReadCache();
+      invalidateWorkersReadCache(fallbackWorkersCache);
     }
     return flushed;
   })();
@@ -1150,6 +1208,21 @@ export const flushPendingSyncToFabric = async () => {
   } finally {
     flushInFlightPromise = null;
   }
+};
+
+export const schedulePendingSyncFlush = (minIntervalMs = 20000) => {
+  if (flushInFlightPromise) return;
+  const hasPending = (fallbackWorkersCache || []).some(w => w && w._fabricPendingSync);
+  if (!hasPending) return;
+  const now = Date.now();
+  if (minIntervalMs > 0 && now - lastBackgroundFlushAt < minIntervalMs) return;
+  lastBackgroundFlushAt = now;
+  const trigger = setImmediate(() => {
+    void flushPendingSyncToFabric().catch(err => {
+      console.warn('[Microsoft Fabric] Background pending flush notice:', err?.message || err);
+    });
+  });
+  trigger.unref?.();
 };
 
 /**
@@ -1470,7 +1543,8 @@ export const dbGetAllWorkers = async () => {
     }
 
     if (pool && pool.connected) {
-      await flushPendingSyncToFabric().catch(() => {});
+      // Flush any _fabricPendingSync backlog asynchronously so HTTP reads/registrations never stall on background sync
+      schedulePendingSyncFlush(20000);
 
       const query = `
         SELECT ${WORKER_SELECT_COLUMNS_SQL}
@@ -1544,7 +1618,7 @@ export const dbGetAllWorkers = async () => {
           return r;
         });
 
-        // Preserve any locally-held records missing from Fabric or newer in local cache (plus photos), so Fabric reads never wipe local data
+        // Preserve any locally-held records missing from Fabric or strictly newer in local cache (plus photos), so Fabric reads never wipe local data
         const localList = Array.isArray(fallbackWorkersCache) ? fallbackWorkersCache.filter(Boolean) : [];
         const localById = new Map(localList.map(w => [w.id, w]));
         const mergedById = new Map(records.map(r => {
@@ -1562,9 +1636,14 @@ export const dbGetAllWorkers = async () => {
             mergedById.set(localRec.id, { ...localRec, ...resolved, _fabricPendingSync: true });
             return;
           }
+          const liveLocal = (fallbackWorkersCache || []).find(w => w?.id === localRec.id);
+          const stillPending = Boolean(liveLocal ? liveLocal._fabricPendingSync : localRec._fabricPendingSync);
           const localUpdatedMs = toTimeMs(localRec.updatedAt);
           const fabricUpdatedMs = toTimeMs(existing.updatedAt);
-          const isLocalNewer = Boolean(localRec._fabricPendingSync) && localUpdatedMs >= fabricUpdatedMs;
+          const isLocalNewer = stillPending && (
+            localUpdatedMs > fabricUpdatedMs ||
+            (localUpdatedMs === fabricUpdatedMs && Number(localRec.stage || 0) > Number(existing.stage || 0))
+          );
           const hasNewerLocalStage = localUpdatedMs > fabricUpdatedMs && (
             Number(localRec.stage || 0) > Number(existing.stage || 0) ||
             (!existing.it && Boolean(localRec.it)) ||
@@ -1611,6 +1690,11 @@ export const dbGetAllWorkers = async () => {
         }
         return finalRecords;
       } catch (err) {
+        if (isTokenOrAuthFailure(err?.message)) {
+          liveAccessToken = null;
+          tokenExpiresAt = 0;
+          pool = null;
+        }
         console.error('[Microsoft Fabric] Query error in dbGetAllWorkers, using fallback:', err.message);
       }
     }
@@ -1714,7 +1798,7 @@ export const dbRegisterWorkerHR = async (newWorker) => {
 
   // Keep fallback cache synced and preserve _fabricPendingSync if Fabric write failed
   upsertFallbackWorker(newWorker.id, newWorker, !fabricSaved);
-  return newWorker;
+  return attachFabricSavedFlag(newWorker, fabricSaved);
 };
 
 /**
@@ -1833,7 +1917,7 @@ export const dbUpdateMedical = async (workerId, medicalData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: masterUpdatedAt }, !fabricSaved);
-  return updatedWorker;
+  return attachFabricSavedFlag(updatedWorker, fabricSaved);
 };
 
 /**
@@ -1893,7 +1977,7 @@ export const dbUpdateSafety = async (workerId, safetyData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: masterUpdatedAt }, !fabricSaved);
-  return updatedWorker;
+  return attachFabricSavedFlag(updatedWorker, fabricSaved);
 };
 
 /**
@@ -1943,7 +2027,7 @@ export const dbUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: now }, !fabricSaved);
-  return updatedWorker;
+  return attachFabricSavedFlag(updatedWorker, fabricSaved);
 };
 
 /**
@@ -2009,7 +2093,7 @@ export const dbUpdateIT = async (workerId, itData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, { ...updatedWorker, updatedAt: masterUpdatedAt }, !fabricSaved);
-  return updatedWorker;
+  return attachFabricSavedFlag(updatedWorker, fabricSaved);
 };
 
 /**
@@ -2069,7 +2153,7 @@ export const dbUpdateCamp = async (workerId, campData, updatedWorker) => {
   });
 
   upsertFallbackWorker(workerId, persistedWorker, !fabricSaved);
-  return persistedWorker;
+  return attachFabricSavedFlag(persistedWorker, fabricSaved);
 };
 
 /**

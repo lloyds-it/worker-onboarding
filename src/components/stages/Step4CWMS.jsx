@@ -12,6 +12,7 @@ import { validateCwmsDataStep } from '../../services/validationService';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
 export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser } = useAuth();
@@ -65,7 +66,7 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
 
   const [formData, setFormData] = useState(() => buildInitialForm(initialData, worker?.hr));
   const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { isSubmitting, startSubmit, finishSubmit } = useSubmitGuard({ maxLockMs: 28000 });
   const isDirtyRef = useRef(false);
   const hrSyncSnapshot = (hrData) => ({
     hrSite: hrData?.cwmsSite || '',
@@ -144,7 +145,7 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
     const desigMatch = cwmsDesignationOptions.find(d => String(d.value) === String(formData.designationCode));
     const designationLabel = desigMatch?.label || '';
 
-    setIsSubmitting(true);
+    const runId = startSubmit();
     isDirtyRef.current = false;
     try {
       await onSave({
@@ -154,7 +155,7 @@ export const Step4CWMS = ({ initialData, worker, onSave, isReadOnly }) => {
         enteredBy: formData.enteredBy || loggedInOperator || 'CWMS Data Team'
       });
     } finally {
-      setIsSubmitting(false);
+      finishSubmit(runId);
     }
   };
 

@@ -12,8 +12,10 @@ const {
   validateClinicalVitals,
   computeStageTransition,
   resolvePortalUrl,
-  resolveJwtSecret
+  resolveJwtSecret,
+  findIdempotentRegistrationMatch
 } = await import('../server/server.js');
+const { mergeFallbackWorkerRecord } = await import('../server/fabricDb.js');
 
 test('isWorkerVisibleToUser enforces strict contractor agency scoping', () => {
   const ownWorker = { id: 'WRK-1', hr: { submittedByRole: 'CONTRACTOR', submittedByEmail: 'AgencyA@lloyds.in' } };
@@ -122,4 +124,59 @@ test('sanitizeWorkerForRole redacts detailed vitals from non-medical operational
   const safetyView = sanitizeWorkerForRole(worker, 'SAFETY');
   assert.equal(safetyView.medical.bloodGroup, 'O+');
   assert.equal(safetyView.medical.existingIllness, undefined);
+});
+
+test('mergeFallbackWorkerRecord clears stale _fabricPendingSync flag when Fabric sync succeeds', () => {
+  const existingPending = {
+    id: 'WRK-2026-2833',
+    stage: 4,
+    hr: { fullName: 'DHARMENDRA KUMAR', photo: 'data:image/jpeg;base64,abc' },
+    _fabricPendingSync: true
+  };
+  const cleared = mergeFallbackWorkerRecord(existingPending, { id: 'WRK-2026-2833', stage: 4 }, false);
+  assert.equal('_fabricPendingSync' in cleared, false);
+  assert.equal(cleared.hr.photo, 'data:image/jpeg;base64,abc');
+
+  const stillPending = mergeFallbackWorkerRecord(cleared, { id: 'WRK-2026-2833', stage: 5 }, true);
+  assert.equal(stillPending._fabricPendingSync, true);
+});
+
+test('findIdempotentRegistrationMatch deduplicates timed-out retries even when server reallocated ID', () => {
+  const nowIso = '2026-12-11T10:36:22.923Z';
+  const existing = [
+    {
+      id: 'WRK-2026-2848',
+      assignedWorkerId: 'MLM20807030027',
+      createdAt: nowIso,
+      hr: { fullName: 'SANJAY SINGH', idProofRef: '455622854672', clientSubmissionId: 'sub-uuid-1' }
+    }
+  ];
+  const map = new Map([['sub-uuid-1', 'WRK-2026-2848']]);
+
+  // Same clientSubmissionId with old tentative ID matches existing server worker
+  const matchBySub = findIdempotentRegistrationMatch({
+    existing,
+    newWorker: { id: 'WRK-2026-2847', createdAt: nowIso, hr: { fullName: 'SANJAY SINGH', idProofRef: '4556 2285 4672', clientSubmissionId: 'sub-uuid-1' } },
+    isOutboxRetry: true,
+    recentMap: map
+  });
+  assert.equal(matchBySub?.id, 'WRK-2026-2848');
+
+  // Legacy outbox retry (without clientSubmissionId) matches same Aadhaar + name within 10 min window
+  const matchLegacyRetry = findIdempotentRegistrationMatch({
+    existing,
+    newWorker: { id: 'WRK-2026-2847', createdAt: '2026-12-11T10:37:00.000Z', hr: { fullName: 'SANJAY SINGH', idProofRef: '455622854672' } },
+    isOutboxRetry: true,
+    recentMap: new Map()
+  });
+  assert.equal(matchLegacyRetry?.id, 'WRK-2026-2848');
+
+  // Fresh registration submission (not an outbox retry) with different worker ID must NOT falsely deduplicate
+  const nonRetryFreshDup = findIdempotentRegistrationMatch({
+    existing,
+    newWorker: { id: 'WRK-2026-2899', createdAt: '2026-12-11T10:40:00.000Z', hr: { fullName: 'SANJAY SINGH', idProofRef: '455622854672' } },
+    isOutboxRetry: false,
+    recentMap: new Map()
+  });
+  assert.equal(nonRetryFreshDup, null);
 });

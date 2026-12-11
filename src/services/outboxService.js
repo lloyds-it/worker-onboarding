@@ -11,41 +11,58 @@ const HR_DRAFT_KEY = 'hr_new_candidate_draft';
 const HR_DRAFT_LS_KEY = 'lloyds_hr_form_draft_v1';
 
 let dbConnectionPromise = null;
+const IDB_OP_TIMEOUT_MS = 2500;
+
+const withIdbTimeout = (promise, label = 'IndexedDB operation') =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out`)), IDB_OP_TIMEOUT_MS))
+  ]);
 
 const openResilienceDb = () => {
   if (typeof indexedDB === 'undefined') {
     return Promise.reject(new Error('IndexedDB unavailable'));
   }
   if (dbConnectionPromise) return dbConnectionPromise;
-  dbConnectionPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
-        db.createObjectStore(OUTBOX_STORE, { keyPath: 'queueId' });
-      }
-      if (!db.objectStoreNames.contains(DRAFT_STORE)) {
-        db.createObjectStore(DRAFT_STORE, { keyPath: 'draftKey' });
-      }
-      if (!db.objectStoreNames.contains(WORKERS_CACHE_STORE)) {
-        db.createObjectStore(WORKERS_CACHE_STORE, { keyPath: 'cacheKey' });
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = () => {
-        db.close();
-        dbConnectionPromise = null;
+  dbConnectionPromise = withIdbTimeout(
+    new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
+          db.createObjectStore(OUTBOX_STORE, { keyPath: 'queueId' });
+        }
+        if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+          db.createObjectStore(DRAFT_STORE, { keyPath: 'draftKey' });
+        }
+        if (!db.objectStoreNames.contains(WORKERS_CACHE_STORE)) {
+          db.createObjectStore(WORKERS_CACHE_STORE, { keyPath: 'cacheKey' });
+        }
       };
-      db.onclose = () => {
+      req.onblocked = () => {
         dbConnectionPromise = null;
+        reject(new Error('IndexedDB connection blocked'));
       };
-      resolve(db);
-    };
-    req.onerror = () => {
-      dbConnectionPromise = null;
-      reject(req.error || new Error('Failed to open resilience DB'));
-    };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          dbConnectionPromise = null;
+        };
+        db.onclose = () => {
+          dbConnectionPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        dbConnectionPromise = null;
+        reject(req.error || new Error('Failed to open resilience DB'));
+      };
+    }),
+    'IndexedDB open'
+  ).catch((err) => {
+    dbConnectionPromise = null;
+    throw err;
   });
   return dbConnectionPromise;
 };
@@ -89,12 +106,15 @@ const lsSetJson = (key, value) => {
 export const getOutboxItems = async () => {
   try {
     const db = await openResilienceDb();
-    const items = await new Promise((resolve, reject) => {
-      const tx = db.transaction(OUTBOX_STORE, 'readonly');
-      const req = tx.objectStore(OUTBOX_STORE).getAll();
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-      req.onerror = () => reject(req.error);
-    });
+    const items = await withIdbTimeout(
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(OUTBOX_STORE, 'readonly');
+        const req = tx.objectStore(OUTBOX_STORE).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => reject(req.error);
+      }),
+      'IndexedDB read outbox'
+    );
     return items.sort((a, b) => new Date(a.queuedAt || 0).getTime() - new Date(b.queuedAt || 0).getTime());
   } catch (e) {
     const list = lsGetJson(OUTBOX_LS_KEY, []);
@@ -113,12 +133,15 @@ export const upsertOutboxItem = async (item) => {
 
   try {
     const db = await openResilienceDb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(OUTBOX_STORE, 'readwrite');
-      tx.objectStore(OUTBOX_STORE).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await withIdbTimeout(
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(OUTBOX_STORE, 'readwrite');
+        tx.objectStore(OUTBOX_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+      'IndexedDB write outbox'
+    );
   } catch (e) {
     const existing = lsGetJson(OUTBOX_LS_KEY, []);
     const next = Array.isArray(existing)
@@ -132,12 +155,15 @@ export const upsertOutboxItem = async (item) => {
 export const removeOutboxItem = async (queueId) => {
   try {
     const db = await openResilienceDb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(OUTBOX_STORE, 'readwrite');
-      tx.objectStore(OUTBOX_STORE).delete(queueId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await withIdbTimeout(
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(OUTBOX_STORE, 'readwrite');
+        tx.objectStore(OUTBOX_STORE).delete(queueId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+      'IndexedDB delete outbox'
+    );
   } catch (e) {
     // fallback handled below
   }
@@ -145,6 +171,49 @@ export const removeOutboxItem = async (queueId) => {
   if (Array.isArray(existing) && existing.some(x => x.queueId === queueId)) {
     lsSetJson(OUTBOX_LS_KEY, existing.filter(x => x.queueId !== queueId));
   }
+};
+
+const normGovId = (val) => String(val || '').replace(/[\s-]+/g, '').trim().toUpperCase();
+const normName = (val) => String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
+
+/**
+ * Finds the matching authoritative server worker record when a client outbox item
+ * already landed on the server before the client timed out.
+ */
+export const findMatchingServerWorkerForOutboxItem = (remoteWorkers = [], item = null) => {
+  if (!Array.isArray(remoteWorkers) || remoteWorkers.length === 0 || !item) return null;
+  if (item.kind !== 'REGISTER_HR') return null;
+
+  const snap = item.stepPayload || item.workerSnapshot;
+  const subId = String(snap?.hr?.clientSubmissionId || item.workerSnapshot?.hr?.clientSubmissionId || '').trim();
+  const targetGov = normGovId(snap?.hr?.idProofRef || item.workerSnapshot?.hr?.idProofRef);
+  const targetName = normName(snap?.hr?.fullName || item.workerSnapshot?.hr?.fullName);
+
+  for (const w of remoteWorkers) {
+    if (!w || w._pendingLocalSync) continue;
+    if (subId && w.hr?.clientSubmissionId && w.hr.clientSubmissionId === subId) {
+      return w;
+    }
+    if (w.id && w.id === item.workerId) {
+      if (!targetGov || normGovId(w.hr?.idProofRef) === targetGov) {
+        return w;
+      }
+    }
+    if (targetGov && normGovId(w.hr?.idProofRef) === targetGov && (!targetName || normName(w.hr?.fullName) === targetName)) {
+      return w;
+    }
+  }
+  return null;
+};
+
+/**
+ * Exponential retry delay (15s, 30s, 60s, capped at 120s) so background outbox flushing
+ * never hammers the server back-to-back or keeps UI retry controls continuously locked.
+ */
+export const computeNextOutboxRetryAt = (attempts = 1, nowMs = Date.now()) => {
+  const step = Math.max(0, Math.min(3, Number(attempts || 1) - 1));
+  const delayMs = Math.min(120000, 15000 * Math.pow(2, step));
+  return nowMs + delayMs;
 };
 
 export const saveHrFormDraft = async (formData) => {

@@ -3,6 +3,7 @@ import { HardHat, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { SAFETY_TOPICS, PPE_ITEMS } from '../../types/constants';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
+import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
 export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
   const { currentUser } = useAuth();
@@ -42,7 +43,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
   );
   const [ppeNotes, setPpeNotes] = useState(initialData?.ppeNotes || '');
   const [error, setError] = useState(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { isSubmitting, startSubmit, finishSubmit } = useSubmitGuard({ maxLockMs: 28000 });
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
 
@@ -94,7 +95,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
     }
 
     setError(null);
-    setIsSubmitting(true);
+    const runId = startSubmit();
     isDirtyRef.current = false;
 
     try {
@@ -107,7 +108,7 @@ export const Step3Safety = ({ initialData, onSave, isReadOnly }) => {
         safetyDate
       });
     } finally {
-      setIsSubmitting(false);
+      finishSubmit(runId);
     }
   };
 

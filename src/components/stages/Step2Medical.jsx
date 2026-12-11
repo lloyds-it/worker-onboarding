@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { DEFAULT_DROPDOWN_MASTERS } from '../../types/constants';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
 export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
   const { currentUser } = useAuth();
@@ -91,7 +92,7 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
 
   const [formData, setFormData] = useState(() => buildInitialForm(initialData, loggedInExaminer));
   const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { isSubmitting, startSubmit, finishSubmit } = useSubmitGuard({ maxLockMs: 28000 });
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
   const formRef = useRef(null);
@@ -191,12 +192,12 @@ export const Step2Medical = ({ initialData, onSave, isReadOnly }) => {
       return;
     }
 
-    setIsSubmitting(true);
+    const runId = startSubmit();
     isDirtyRef.current = false;
     try {
       await onSave(formData);
     } finally {
-      setIsSubmitting(false);
+      finishSubmit(runId);
     }
   };
 

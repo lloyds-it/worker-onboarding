@@ -45,6 +45,7 @@ import {
   dbOverrideWorkerStage,
   reconcileWorkersInFabric,
   flushPendingSyncToFabric,
+  schedulePendingSyncFlush,
   dbLogAudit,
   dbGetAuditLogs,
   dbLogCwmsPushResult,
@@ -2056,6 +2057,62 @@ const withWorkerRegistrationLock = (taskFn) => {
 const normalizeGovIdServer = (value) =>
   String(value || '').replace(/[\s-]+/g, '').trim().toUpperCase();
 
+const recentClientSubmissions = new Map();
+const recordClientSubmission = (clientSubmissionId, workerId) => {
+  const key = String(clientSubmissionId || '').trim();
+  if (!key || !workerId) return;
+  recentClientSubmissions.set(key, workerId);
+  if (recentClientSubmissions.size > 2000) {
+    const oldestKey = recentClientSubmissions.keys().next().value;
+    if (oldestKey) recentClientSubmissions.delete(oldestKey);
+  }
+};
+
+/**
+ * Matches a duplicate POST /api/workers submission back to its already-persisted worker
+ * when an earlier request succeeded on the server after client timeout or concurrent ID reallocation.
+ */
+export const findIdempotentRegistrationMatch = ({
+  existing = [],
+  newWorker = {},
+  isOutboxRetry = false,
+  recentMap = recentClientSubmissions
+} = {}) => {
+  const normGovId = normalizeGovIdServer(newWorker?.hr?.idProofRef);
+  const clientSubId = String(newWorker?.hr?.clientSubmissionId || '').trim();
+
+  if (clientSubId) {
+    const mappedId = recentMap instanceof Map ? recentMap.get(clientSubId) : null;
+    const bySubId = existing.find(
+      w => w && ((mappedId && w.id === mappedId) || (w.hr?.clientSubmissionId && w.hr.clientSubmissionId === clientSubId))
+    );
+    if (bySubId) return bySubId;
+  }
+
+  if (!normGovId) return null;
+  const dupGov = existing.find(w => w && normalizeGovIdServer(w.hr?.idProofRef) === normGovId);
+  if (!dupGov) return null;
+
+  if (dupGov.id === newWorker.id) return dupGov;
+
+  if (isOutboxRetry) {
+    const reqName = String(newWorker?.hr?.fullName || '').trim().toUpperCase();
+    const existName = String(dupGov?.hr?.fullName || '').trim().toUpperCase();
+    const tReq = new Date(newWorker?.createdAt || 0).getTime();
+    const tExist = new Date(dupGov?.createdAt || 0).getTime();
+    if (
+      reqName &&
+      reqName === existName &&
+      !Number.isNaN(tReq) &&
+      !Number.isNaN(tExist) &&
+      Math.abs(tExist - tReq) < 10 * 60 * 1000
+    ) {
+      return dupGov;
+    }
+  }
+  return null;
+};
+
 const allocateUniqueWorkerIds = (existingWorkers, requestedWorker, { isUpdate = false } = {}) => {
   const year = new Date().getFullYear();
   const usedIds = new Set(existingWorkers.map(w => String(w.id || '').trim()).filter(Boolean));
@@ -2126,7 +2183,7 @@ const allocateUniqueWorkerIds = (existingWorkers, requestedWorker, { isUpdate = 
 // POST Register New Worker (Step 1: HR -> Medical Queue, or Contractor -> HR Review Queue)
 app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRACTOR']), async (req, res) => {
   try {
-    const { _isUpdate, _acceptReview, ...newWorker } = req.body || {};
+    const { _isUpdate, _acceptReview, _isOutboxRetry, ...newWorker } = req.body || {};
     if (!newWorker || !newWorker.id || !newWorker.hr) {
       return res.status(400).json({ success: false, error: 'Invalid worker registration payload: Missing worker ID or HR object.' });
     }
@@ -2190,16 +2247,27 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         };
       }
 
+      if (!_isUpdate) {
+        const idempotentMatch = findIdempotentRegistrationMatch({
+          existing,
+          newWorker,
+          isOutboxRetry: Boolean(_isOutboxRetry)
+        });
+        if (idempotentMatch) {
+          if (newWorker.hr?.clientSubmissionId) {
+            recordClientSubmission(newWorker.hr.clientSubmissionId, idempotentMatch.id);
+          }
+          return {
+            status: 200,
+            body: { success: true, data: idempotentMatch, deduplicated: true, emailNotification: null }
+          };
+        }
+      }
+
       const dupGov = existing.find(
         w => w && w.id !== targetIdForMatch && normalizeGovIdServer(w.hr?.idProofRef) === normGovId
       );
       if (dupGov) {
-        if (!_isUpdate && dupGov.id === newWorker.id) {
-          return {
-            status: 200,
-            body: { success: true, data: dupGov, deduplicated: true, emailNotification: null }
-          };
-        }
         return {
           status: 400,
           body: {
@@ -2264,6 +2332,9 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
       }
 
       const saved = await dbRegisterWorkerHR(newWorker);
+      if (!_isUpdate && newWorker.hr?.clientSubmissionId) {
+        recordClientSubmission(newWorker.hr.clientSubmissionId, saved.id);
+      }
 
       return {
         status: _isUpdate ? 200 : 201,
@@ -3070,16 +3141,24 @@ export const startServer = () => {
         if (connected) {
           const syncRes = await syncAllLocalStoresToFabric({ force: false });
           console.log('[Server] Initial Fabric master/users/logs sync completed:', JSON.stringify(syncRes));
+          schedulePendingSyncFlush(0);
         }
       })
       .catch(err => {
         allowUserFabricSync = true;
         console.warn('[Server] Initial Fabric connection attempt:', err.message);
       });
-    // Keep Fabric SQL connection warm across shift idle gaps
+    // Keep Fabric SQL connection warm across shift idle gaps and flush any deferred writes
     activeIntervals.push(setInterval(() => {
-      testFabricConnection().catch(() => {});
+      testFabricConnection()
+        .then(res => {
+          if (res?.success) schedulePendingSyncFlush(30000);
+        })
+        .catch(() => {});
     }, 10 * 60 * 1000));
+    activeIntervals.push(setInterval(() => {
+      schedulePendingSyncFlush(45000);
+    }, 60 * 1000));
     activeTimeouts.push(setTimeout(() => { processDueMedicalFollowUps(); }, 15000));
     activeIntervals.push(setInterval(() => { processDueMedicalFollowUps(); }, 15 * 60 * 1000));
     activeTimeouts.push(setTimeout(() => { processAutoDailySummary(); }, 25000));

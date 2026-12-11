@@ -485,7 +485,22 @@ const attachEmailNotification = (data, emailNotification) => {
   return data;
 };
 
-const WRITE_TIMEOUT_MS = 35000;
+const WRITE_TIMEOUT_MS = 25000;
+
+const fetchWithTimeout = async (url, options = {}, timeoutMs = WRITE_TIMEOUT_MS) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    controller.abort(new DOMException(`Request timed out after ${timeoutMs}ms`, 'TimeoutError'));
+  }, timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
 
 const makeTransientError = (message) => {
   const err = new Error(message);
@@ -511,12 +526,11 @@ const parseWriteResponse = async (res, fallbackMessage) => {
  */
 export const apiRegisterWorker = async (newWorker) => {
   try {
-    const res = await fetch(`${API_BASE}/workers`, {
+    const res = await fetchWithTimeout(`${API_BASE}/workers`, {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(newWorker),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-    });
+      body: JSON.stringify(newWorker)
+    }, WRITE_TIMEOUT_MS);
     return await parseWriteResponse(res, 'Failed to save worker HR registration.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
@@ -530,13 +544,19 @@ export const apiRegisterWorker = async (newWorker) => {
  * Update Worker Photograph (Direct to Fabric SQL - Authorized)
  */
 export const apiUpdateWorkerPhoto = async (workerId, photoUrl) => {
-  const res = await fetch(`${API_BASE}/workers/${workerId}/photo`, {
-    method: 'PATCH',
-    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ photo: photoUrl }),
-    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-  });
-  return await parseWriteResponse(res, 'Failed to save candidate photograph.');
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/photo`, {
+      method: 'PATCH',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ photo: photoUrl })
+    }, WRITE_TIMEOUT_MS);
+    return await parseWriteResponse(res, 'Failed to save candidate photograph.');
+  } catch (err) {
+    if (isRequestTimeoutOrNetworkError(err)) {
+      throw makeTransientError('Server connection timed out while saving candidate photograph.');
+    }
+    throw err;
+  }
 };
 
 /**
@@ -565,12 +585,11 @@ export const apiGetWorkerPhotos = async (workerIds = []) => {
  */
 export const apiUpdateMedical = async (workerId, medicalData, updatedWorker) => {
   try {
-    const res = await fetch(`${API_BASE}/workers/${workerId}/medical`, {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/medical`, {
       method: 'PATCH',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ medical: medicalData, worker: updatedWorker }),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-    });
+      body: JSON.stringify({ medical: medicalData, worker: updatedWorker })
+    }, WRITE_TIMEOUT_MS);
     return await parseWriteResponse(res, 'Failed to save medical examination.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
@@ -585,12 +604,11 @@ export const apiUpdateMedical = async (workerId, medicalData, updatedWorker) => 
  */
 export const apiUpdateSafety = async (workerId, safetyData, updatedWorker) => {
   try {
-    const res = await fetch(`${API_BASE}/workers/${workerId}/safety`, {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/safety`, {
       method: 'PATCH',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ safety: safetyData, worker: updatedWorker }),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-    });
+      body: JSON.stringify({ safety: safetyData, worker: updatedWorker })
+    }, WRITE_TIMEOUT_MS);
     return await parseWriteResponse(res, 'Failed to save EHS safety induction.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
@@ -605,12 +623,11 @@ export const apiUpdateSafety = async (workerId, safetyData, updatedWorker) => {
  */
 export const apiUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
   try {
-    const res = await fetch(`${API_BASE}/workers/${workerId}/cwms`, {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/cwms`, {
       method: 'PATCH',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ cwms: cwmsData, worker: updatedWorker }),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-    });
+      body: JSON.stringify({ cwms: cwmsData, worker: updatedWorker })
+    }, WRITE_TIMEOUT_MS);
     return await parseWriteResponse(res, 'Failed to save CWMS data entry.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
@@ -625,12 +642,11 @@ export const apiUpdateCwmsData = async (workerId, cwmsData, updatedWorker) => {
  */
 export const apiUpdateIT = async (workerId, itData, updatedWorker) => {
   try {
-    const res = await fetch(`${API_BASE}/workers/${workerId}/it`, {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/it`, {
       method: 'PATCH',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ it: itData, worker: updatedWorker }),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-    });
+      body: JSON.stringify({ it: itData, worker: updatedWorker })
+    }, WRITE_TIMEOUT_MS);
     return await parseWriteResponse(res, 'Failed to save IT biometric enrollment.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
@@ -698,12 +714,11 @@ export const apiGetCwmsLogs = async ({ workerId = '', siteCode = '', status = ''
  */
 export const apiUpdateCamp = async (workerId, campData, updatedWorker) => {
   try {
-    const res = await fetch(`${API_BASE}/workers/${workerId}/camp`, {
+    const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/camp`, {
       method: 'PATCH',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ camp: campData, worker: updatedWorker }),
-      signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-    });
+      body: JSON.stringify({ camp: campData, worker: updatedWorker })
+    }, WRITE_TIMEOUT_MS);
     return await parseWriteResponse(res, 'Failed to save camp allocation.');
   } catch (err) {
     if (isRequestTimeoutOrNetworkError(err)) {
@@ -717,12 +732,11 @@ export const apiUpdateCamp = async (workerId, campData, updatedWorker) => {
  * Admin Stage Override (Authorized Admin)
  */
 export const apiOverrideWorker = async (workerId, stage, status = null) => {
-  const res = await fetch(`${API_BASE}/workers/${workerId}/override`, {
+  const res = await fetchWithTimeout(`${API_BASE}/workers/${workerId}/override`, {
     method: 'PATCH',
     headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ stage, status }),
-    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS)
-  });
+    body: JSON.stringify({ stage, status })
+  }, WRITE_TIMEOUT_MS);
   return await parseWriteResponse(res, 'Failed to apply admin stage override.');
 };
 

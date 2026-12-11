@@ -7,8 +7,9 @@ import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { saveHrFormDraft, loadHrFormDraft, clearHrFormDraft } from '../../services/outboxService';
+import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
-export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null }) => {
+export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, onContinueInBackground = null }) => {
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
 
   const idTypeOptions = useMemo(() => {
@@ -153,7 +154,15 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
   const [formData, setFormData] = useState(() => buildInitialForm(initialData));
 
   const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const {
+    isSubmitting,
+    elapsedSeconds,
+    isMountedRef,
+    activeRunIdRef,
+    startSubmit,
+    finishSubmit,
+    cancelSubmitUi
+  } = useSubmitGuard({ maxLockMs: 28000 });
   const [hasRestoredDraft, setHasRestoredDraft] = useState(false);
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
@@ -341,19 +350,39 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
       }, 20);
       return;
     }
-    setIsSubmitting(true);
+    const submissionSnapshot = { ...formData };
+    // Clear draft as soon as submission is dispatched so navigating back and reopening registration never restores an in-progress candidate
+    if (!initialData) {
+      isDirtyRef.current = false;
+      setHasRestoredDraft(false);
+      void clearHrFormDraft();
+    }
+
+    const runId = startSubmit();
     try {
-      const saveResult = await onSave(formData);
+      const saveResult = await onSave(submissionSnapshot);
       const isOk = Boolean(saveResult) && saveResult?.ok !== false;
-      if (isOk) {
-        isDirtyRef.current = false;
-        setHasRestoredDraft(false);
-        if (!initialData) {
-          void clearHrFormDraft();
-        }
+      if (!isOk && !initialData && isMountedRef.current && activeRunIdRef.current === runId) {
+        isDirtyRef.current = true;
+        void saveHrFormDraft(submissionSnapshot);
       }
     } finally {
-      setIsSubmitting(false);
+      finishSubmit(runId);
+    }
+  };
+
+  const handleBackgroundNext = () => {
+    cancelSubmitUi();
+    isDirtyRef.current = false;
+    setHasRestoredDraft(false);
+    void clearHrFormDraft();
+    if (onContinueInBackground) {
+      onContinueInBackground();
+    } else if (!initialData) {
+      setIsIdManuallyEdited(false);
+      setIsEmergencySynced(true);
+      setErrors({});
+      setFormData(buildInitialForm(null));
     }
   };
 
@@ -862,16 +891,31 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null })
           <div style={{ fontSize: '0.8rem', color: Object.keys(errors).length > 0 ? 'var(--danger-solid, #EF4444)' : 'var(--text-muted)', fontWeight: 600 }}>
             {Object.keys(errors).length > 0
               ? `* Please resolve ${Object.keys(errors).length} required field(s) above before submitting.`
-              : 'All mandatory checks can be reviewed before saving.'}
+              : isSubmitting && elapsedSeconds >= 4
+                ? `Still waiting on server (${elapsedSeconds}s). Your data will sync safely even if you start the next worker.`
+                : 'All mandatory checks can be reviewed before saving.'}
           </div>
-          <button id="btn-save-step1" type="submit" disabled={isSubmitting} className="btn btn-primary">
-            <span>
-              {isSubmitting
-                ? (initialData ? 'Saving Changes...' : 'Submitting Candidate...')
-                : (submitLabel || (initialData ? 'Update HR Details' : 'Save & Route to Medical Team'))}
-            </span>
-            <CheckCircle2 size={16} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {isSubmitting && elapsedSeconds >= 4 && !initialData && (
+              <button
+                type="button"
+                id="btn-step1-background-next"
+                onClick={handleBackgroundNext}
+                className="btn btn-secondary"
+              >
+                <RefreshCw size={14} />
+                <span>Start Next Registration</span>
+              </button>
+            )}
+            <button id="btn-save-step1" type="submit" disabled={isSubmitting} className="btn btn-primary">
+              <span>
+                {isSubmitting
+                  ? (initialData ? 'Saving Changes...' : (elapsedSeconds >= 4 ? `Submitting Candidate (${elapsedSeconds}s)...` : 'Submitting Candidate...'))
+                  : (submitLabel || (initialData ? 'Update HR Details' : 'Save & Route to Medical Team'))}
+              </span>
+              <CheckCircle2 size={16} />
+            </button>
+          </div>
         </div>
       )}
     </form>

@@ -6,6 +6,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { hasWorkerPhoto } from '../../services/validationService';
+import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 
 const parseRoomBedCapacity = (roomMeta) => {
   const numericCap = Number(roomMeta?.capacity || 0);
@@ -58,7 +59,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
 
   const [formData, setFormData] = useState(() => buildInitialCamp(initialData, loggedInCampOfficer));
   const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { isSubmitting, startSubmit, finishSubmit } = useSubmitGuard({ maxLockMs: 28000 });
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));
 
@@ -198,7 +199,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
       return;
     }
 
-    setIsSubmitting(true);
+    const runId = startSubmit();
     isDirtyRef.current = false;
     try {
       await onSave({
@@ -209,7 +210,7 @@ export const Step5Camp = ({ initialData, worker, onSave, isReadOnly }) => {
         gatePassActive: true
       });
     } finally {
-      setIsSubmitting(false);
+      finishSubmit(runId);
     }
   };
 

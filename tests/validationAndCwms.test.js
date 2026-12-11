@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { validateHRStep, generateEmployeeId } from '../src/services/validationService.js';
 import { buildCwmsEmployeePayload, validateWorkerForCwms, getSiteCredentials } from '../server/cwmsService.js';
 import { filterWorkersByDateRange, filterRecordsByDateRange } from '../src/services/dateFilterUtils.js';
+import { findMatchingServerWorkerForOutboxItem, computeNextOutboxRetryAt } from '../src/services/outboxService.js';
 
 test('generateEmployeeId increments sequence per contractor + location prefix', () => {
   const workers = [
@@ -138,4 +139,41 @@ test('filterWorkersByDateRange and filterRecordsByDateRange filter accurately by
     filterRecordsByDateRange([{ id: 'L1', timestamp: '2026-12-08T12:00:00Z' }, { id: 'L2', timestamp: '2026-12-10T08:00:00Z' }], '2026-12-10', '2026-12-10').map(r => r.id),
     ['L2']
   );
+});
+
+test('outbox reconciliation matches server-confirmed registrations and computes exponential retry backoff', () => {
+  const remoteWorkers = [
+    {
+      id: 'WRK-2026-2848',
+      assignedWorkerId: 'MLM20807030026',
+      stage: 3,
+      hr: { fullName: 'SANJAY SINGH', idProofRef: '455622854672', clientSubmissionId: 'sub-999' }
+    },
+    {
+      id: 'WRK-2026-2849',
+      stage: 2,
+      _pendingLocalSync: true,
+      hr: { fullName: 'LOCAL ONLY', idProofRef: '111122223333' }
+    }
+  ];
+
+  // Reallocated ID on server still reconciles cleanly by clientSubmissionId or normalized Aadhaar + Name
+  const matchedBySub = findMatchingServerWorkerForOutboxItem(remoteWorkers, {
+    kind: 'REGISTER_HR',
+    workerId: 'WRK-2026-2847',
+    stepPayload: { id: 'WRK-2026-2847', hr: { fullName: 'SANJAY SINGH', idProofRef: '4556 2285 4672', clientSubmissionId: 'sub-999' } }
+  });
+  assert.equal(matchedBySub?.id, 'WRK-2026-2848');
+
+  const notMatchedPending = findMatchingServerWorkerForOutboxItem(remoteWorkers, {
+    kind: 'REGISTER_HR',
+    workerId: 'WRK-2026-2849',
+    stepPayload: { id: 'WRK-2026-2849', hr: { fullName: 'LOCAL ONLY', idProofRef: '111122223333' } }
+  });
+  assert.equal(notMatchedPending, null);
+
+  assert.equal(computeNextOutboxRetryAt(1, 1000), 16000);
+  assert.equal(computeNextOutboxRetryAt(2, 1000), 31000);
+  assert.equal(computeNextOutboxRetryAt(3, 1000), 61000);
+  assert.equal(computeNextOutboxRetryAt(6, 1000), 121000);
 });

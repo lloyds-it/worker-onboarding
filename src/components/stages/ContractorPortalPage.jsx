@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { UserPlus, ClipboardList, CheckCircle2, Clock, Pencil, Search, Briefcase, QrCode, ArrowLeft } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { UserPlus, ClipboardList, CheckCircle2, Clock, Pencil, Search, Briefcase, QrCode, ArrowLeft, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META } from '../../types/constants';
@@ -9,18 +9,35 @@ import { Step1HR } from './Step1HR';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { DateFilterBar } from '../common/DateFilterBar';
 
+const normGovRef = (v) => String(v || '').replace(/[\s-]+/g, '').trim().toUpperCase();
+
 export const ContractorPortalPage = () => {
   const { currentUser } = useAuth();
-  const { workers = [], registerWorkerHR, updateWorkerHR, isSyncing, refreshWorkers } = useWorkers();
+  const { workers = [], registerWorkerHR, updateWorkerHR, isSyncing, refreshWorkers, retryPendingOutbox, isFlushingOutbox } = useWorkers();
 
   const [activeTab, setActiveTab] = useState('SUBMIT'); // 'SUBMIT' | 'SUBMISSIONS'
   const [submittedWorker, setSubmittedWorker] = useState(null);
   const [editingWorker, setEditingWorker] = useState(null);
   const [formResetKey, setFormResetKey] = useState(0);
+  const formEpochRef = useRef(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [dateBasis, setDateBasis] = useState('STAGE');
+
+  useEffect(() => {
+    if (!submittedWorker?.id) return;
+    const subId = submittedWorker.hr?.clientSubmissionId;
+    const targetGov = normGovRef(submittedWorker.hr?.idProofRef);
+    const latest = workers.find(w =>
+      w.id === submittedWorker.id ||
+      (subId && w.hr?.clientSubmissionId === subId) ||
+      (targetGov && normGovRef(w.hr?.idProofRef) === targetGov)
+    );
+    if (latest && (Boolean(latest._pendingLocalSync) !== Boolean(submittedWorker._pendingLocalSync) || latest.id !== submittedWorker.id)) {
+      setSubmittedWorker(latest);
+    }
+  }, [workers, submittedWorker]);
 
   const mySubmissions = useMemo(() => {
     const userEmail = String(currentUser?.email || '').toLowerCase();
@@ -61,18 +78,27 @@ export const ContractorPortalPage = () => {
   const acceptedCount = mySubmissions.filter(w => w.stage > STAGES.HR || w.stage === STAGES.COMPLETED).length;
 
   const handleCreateSubmit = async (hrData) => {
+    const epoch = formEpochRef.current;
     const saved = await registerWorkerHR(hrData);
-    if (saved) {
+    if (saved && formEpochRef.current === epoch) {
       setSubmittedWorker(saved);
     }
+    return saved;
+  };
+
+  const handleStartNextWorker = () => {
+    formEpochRef.current += 1;
+    setSubmittedWorker(null);
+    setFormResetKey(k => k + 1);
   };
 
   const handleEditSubmit = async (hrData) => {
-    if (!editingWorker) return;
+    if (!editingWorker) return { ok: false };
     const res = await updateWorkerHR(editingWorker.id, hrData);
     if (res?.ok !== false) {
       setEditingWorker(null);
     }
+    return res;
   };
 
   if (editingWorker) {
@@ -205,7 +231,7 @@ export const ContractorPortalPage = () => {
             maxWidth: '640px',
             margin: '1.5rem auto',
             backgroundColor: 'var(--bg-surface)',
-            border: '2px solid var(--success-solid, #059669)',
+            border: `2px solid ${submittedWorker._pendingLocalSync ? '#D97706' : 'var(--success-solid, #059669)'}`,
             borderRadius: 'var(--radius-lg)',
             padding: '2rem',
             textAlign: 'center',
@@ -215,23 +241,41 @@ export const ContractorPortalPage = () => {
               width: '54px',
               height: '54px',
               borderRadius: '50%',
-              backgroundColor: 'var(--success-bg)',
-              color: 'var(--success-solid)',
+              backgroundColor: submittedWorker._pendingLocalSync ? '#FEF3C7' : 'var(--success-bg)',
+              color: submittedWorker._pendingLocalSync ? '#B45309' : 'var(--success-solid)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               margin: '0 auto 1rem'
             }}>
-              <CheckCircle2 size={28} />
+              {submittedWorker._pendingLocalSync ? <Clock size={28} /> : <CheckCircle2 size={28} />}
             </div>
 
             <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
-              Submitted Successfully for HR Review
+              {submittedWorker._pendingLocalSync
+                ? 'Saved in Pending Sync Queue (Server Timed Out)'
+                : 'Submitted Successfully for HR Review'}
             </h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
               <strong>{submittedWorker.hr?.fullName}</strong> ({submittedWorker.assignedWorkerId || submittedWorker.id})
-              {submittedWorker.hr?.tokenNumber ? ` • Token: ${submittedWorker.hr.tokenNumber}` : ''} has been queued for HR review and acceptance.
+              {submittedWorker.hr?.tokenNumber ? ` • Token: ${submittedWorker.hr.tokenNumber}` : ''}
+              {submittedWorker._pendingLocalSync
+                ? ' is safely stored in your browser outbox and auto-syncs in the background. You can submit the next worker immediately.'
+                : ' has been queued for HR review and acceptance.'}
             </p>
+            {submittedWorker._pendingLocalSync && (
+              <div style={{ marginBottom: '1.25rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={isFlushingOutbox}
+                  onClick={() => retryPendingOutbox && retryPendingOutbox()}
+                >
+                  <RefreshCw size={15} style={{ animation: isFlushingOutbox ? 'spin 1s linear infinite' : 'none' }} />
+                  <span>{isFlushingOutbox ? 'Retrying Server Upload...' : 'Retry Server Upload Now'}</span>
+                </button>
+              </div>
+            )}
 
             <div style={{
               display: 'flex',
@@ -248,18 +292,15 @@ export const ContractorPortalPage = () => {
             <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               <button
                 type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setSubmittedWorker(null);
-                  setFormResetKey(k => k + 1);
-                }}
+                className={`btn ${submittedWorker._pendingLocalSync ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={handleStartNextWorker}
               >
                 <UserPlus size={16} />
                 <span>Submit Another Worker</span>
               </button>
               <button
                 type="button"
-                className="btn btn-primary"
+                className={`btn ${submittedWorker._pendingLocalSync ? 'btn-secondary' : 'btn-primary'}`}
                 onClick={() => {
                   setSubmittedWorker(null);
                   setActiveTab('SUBMISSIONS');
@@ -276,6 +317,7 @@ export const ContractorPortalPage = () => {
               key={formResetKey}
               initialData={null}
               onSave={handleCreateSubmit}
+              onContinueInBackground={handleStartNextWorker}
               isReadOnly={false}
               submitLabel="Submit Candidate for HR Review"
             />
