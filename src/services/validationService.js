@@ -447,3 +447,40 @@ export const getWorkerMissingDetails = (worker) => {
     totalMissing
   };
 };
+
+/**
+ * Resolves default Working Location consistently from Division > CWMS Site > Contractor Location.
+ */
+export const resolveAutoWorkingLocation = ({
+  divisionCode = '',
+  cwmsSite = '',
+  locationName = '',
+  cwmsDivisions = [],
+  cwmsSites = [],
+  fallback = 'LLOYDS METALS AND ENERGY LIMITED HEDRI'
+} = {}) => {
+  const cleanDiv = String(divisionCode || '').trim();
+  if (cleanDiv && Array.isArray(cwmsDivisions)) {
+    const cleanCode = cleanDiv.split(/[—-]/)[0].trim();
+    const divMatch = cwmsDivisions.find(
+      d => String(d?.value || '').trim() === cleanDiv || String(d?.value || '').trim() === cleanCode
+    );
+    if (divMatch?.label) {
+      return String(divMatch.label).trim().toUpperCase();
+    }
+  }
+
+  const cleanSite = String(cwmsSite || '').trim();
+  if (cleanSite && Array.isArray(cwmsSites)) {
+    const siteMatch = cwmsSites.find(s => String(s?.value || '').trim() === cleanSite);
+    if (siteMatch?.label) {
+      const cleanedSiteLabel = String(siteMatch.label).replace(/\s*\([^)]*\)\s*$/, '').trim();
+      if (cleanedSiteLabel) return cleanedSiteLabel.toUpperCase();
+    }
+  }
+
+  const cleanLocName = String(locationName || '').trim();
+  if (cleanLocName) return cleanLocName.toUpperCase();
+
+  return fallback;
+};

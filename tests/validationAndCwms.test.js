@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateHRStep, generateEmployeeId } from '../src/services/validationService.js';
+import { validateHRStep, generateEmployeeId, resolveAutoWorkingLocation } from '../src/services/validationService.js';
 import { buildCwmsEmployeePayload, validateWorkerForCwms, getSiteCredentials } from '../server/cwmsService.js';
 import { filterWorkersByDateRange, filterRecordsByDateRange } from '../src/services/dateFilterUtils.js';
 import { findMatchingServerWorkerForOutboxItem, computeNextOutboxRetryAt } from '../src/services/outboxService.js';
@@ -226,4 +226,45 @@ test('buildZipBytes packages multiple worker photos into valid PKZIP archive wit
   assert.ok(text.includes('EMP001_VIJAY_SAHNI.jpg'));
   assert.ok(text.includes('EMP001_VIJAY_SAHNI_2.jpg'));
   assert.equal(view.getUint32(14, true), computeCrc32(Buffer.from('fake-jpeg-bytes')));
+});
+
+test('resolveAutoWorkingLocation prioritizes selected Division, then CWMS Site, then Contractor Location', () => {
+  const divisions = [{ value: '608', label: 'MALLAMPAHADI' }, { value: '604', label: 'Garotary' }];
+  const sites = [{ value: '2050', label: 'Mallampahadi / MP Site (2050)' }, { value: '5500', label: 'Hedri Plant (5500)' }];
+
+  // Selected Division 608 overrides generic contractor locationName
+  assert.equal(
+    resolveAutoWorkingLocation({
+      divisionCode: '608',
+      cwmsSite: '2050',
+      locationName: 'BHQ MALLAMPAHADI',
+      cwmsDivisions: divisions,
+      cwmsSites: sites
+    }),
+    'MALLAMPAHADI'
+  );
+
+  // Without division, selected CWMS site resolves clean site name without trailing numeric code
+  assert.equal(
+    resolveAutoWorkingLocation({
+      divisionCode: '',
+      cwmsSite: '2050',
+      locationName: 'Garotary',
+      cwmsDivisions: divisions,
+      cwmsSites: sites
+    }),
+    'MALLAMPAHADI / MP SITE'
+  );
+
+  // Without division or site, uses contractor locationName
+  assert.equal(
+    resolveAutoWorkingLocation({
+      divisionCode: '',
+      cwmsSite: '',
+      locationName: 'BHQ MALLAMPAHADI',
+      cwmsDivisions: divisions,
+      cwmsSites: sites
+    }),
+    'BHQ MALLAMPAHADI'
+  );
 });

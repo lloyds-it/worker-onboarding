@@ -298,6 +298,7 @@ export const ContractorPortalPage = () => {
                 data={submittedWorker.hr}
                 assignedWorkerId={submittedWorker.assignedWorkerId || submittedWorker.id}
                 divisionMasters={dropdownMasters?.cwmsDivisions}
+                siteMasters={dropdownMasters?.cwmsSites}
                 compact={true}
               />
             </div>

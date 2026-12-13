@@ -1,6 +1,7 @@
 import React from 'react';
 import { BadgeCheck, User, Briefcase, MapPin, Phone, FileCheck2 } from 'lucide-react';
 import { CWMS_DIVISIONS, CWMS_SITES } from '../../types/cwmsMasters';
+import { resolveAutoWorkingLocation } from '../../services/validationService';
 
 const SummaryRow = ({ label, value, mono = false }) => (
   <div style={{
@@ -27,10 +28,19 @@ const SummaryRow = ({ label, value, mono = false }) => (
   </div>
 );
 
-export const SubmittedHrSummary = ({ data = {}, assignedWorkerId = '', divisionMasters = [], compact = false }) => {
+export const SubmittedHrSummary = ({ data = {}, assignedWorkerId = '', divisionMasters = [], siteMasters = [], compact = false }) => {
   const divisions = Array.isArray(divisionMasters) && divisionMasters.length > 0 ? divisionMasters : CWMS_DIVISIONS;
+  const sites = Array.isArray(siteMasters) && siteMasters.length > 0 ? siteMasters : CWMS_SITES;
   const divMatch = divisions.find(d => String(d.value) === String(data.divisionCode || ''));
-  const siteMatch = CWMS_SITES.find(s => String(s.value) === String(data.cwmsSite || ''));
+  const siteMatch = sites.find(s => String(s.value) === String(data.cwmsSite || ''));
+  const resolvedWorkingLocation = data.workingLocation || resolveAutoWorkingLocation({
+    divisionCode: data.divisionCode,
+    cwmsSite: data.cwmsSite,
+    locationName: data.locationName,
+    cwmsDivisions: divisions,
+    cwmsSites: sites,
+    fallback: '—'
+  });
   const hasAadhaar = Boolean(data.aadhaarCardUrl || data.hasAadhaarDoc);
 
   return (
@@ -130,7 +140,7 @@ export const SubmittedHrSummary = ({ data = {}, assignedWorkerId = '', divisionM
           <SummaryRow label="Contractor Name" value={data.contractorName} />
           <SummaryRow label="Contractor Code" value={data.contractorCode} mono />
           <SummaryRow label="Plant Location" value={data.locationName ? `${data.locationName} (${data.locationCode || ''})` : data.locationCode} />
-          <SummaryRow label="Working Location" value={data.workingLocation} />
+          <SummaryRow label="Working Location" value={resolvedWorkingLocation} />
           <SummaryRow label="Trade / Activity" value={[data.trade, data.activity].filter(Boolean).join(' — ')} />
           <SummaryRow label="CWMS Site" value={siteMatch ? `${siteMatch.value} — ${siteMatch.label}` : data.cwmsSite} />
           <SummaryRow label="CWMS Division" value={divMatch ? `${divMatch.value} — ${divMatch.label}` : data.divisionCode} />

@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Wrench, RefreshCw, BadgeCheck, ArrowLeft } from 'lucide-react';
 import { ID_TYPES } from '../../types/constants';
 import { CWMS_SITES, CWMS_DIVISIONS, CWMS_DESIGNATIONS } from '../../types/cwmsMasters';
-import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, DEFAULT_LOCATION_CODE } from '../../services/validationService';
+import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, resolveAutoWorkingLocation, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
 import { AadhaarDocUpload } from '../common/AadhaarDocUpload';
@@ -113,6 +113,13 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
     const loc = data?.locationCode || initialContractor?.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE;
     const locName = data?.locationName || resolveLocationName(loc, initialContractor?.locationName || '');
     const mob = data?.mobileNumber || '';
+    const autoWorkLoc = resolveAutoWorkingLocation({
+      divisionCode: data?.divisionCode || '',
+      cwmsSite: data?.cwmsSite || '',
+      locationName: locName,
+      cwmsDivisions: cwmsDivisionOptions,
+      cwmsSites: cwmsSiteOptions
+    });
     return {
       assignedWorkerId: data?.assignedWorkerId || generateEmployeeId(workers, code, loc),
       tokenNumber: data?.tokenNumber || '',
@@ -136,7 +143,8 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       hasAadhaarDoc: Boolean(data?.aadhaarCardUrl || data?.hasAadhaarDoc),
       clearAadhaarDoc: false,
       address: data?.address || '',
-      workingLocation: data?.workingLocation || locName || 'LLOYDS METALS AND ENERGY LIMITED HEDRI',
+      workingLocation: data?.workingLocation || autoWorkLoc,
+      workingLocationCustom: Boolean(data?.workingLocationCustom),
       activity: data?.activity || (data?.trade ? `${data.trade} & Plant Operations` : 'Plant Operations'),
       emergencyPerson: data?.emergencyPerson || '',
       emergencyRelationship: data?.emergencyRelationship || '',
@@ -189,6 +197,15 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       setFormData(prev => ({
         ...prev,
         ...df,
+        workingLocation: df.workingLocationCustom
+          ? df.workingLocation
+          : resolveAutoWorkingLocation({
+              divisionCode: df.divisionCode ?? prev.divisionCode,
+              cwmsSite: df.cwmsSite ?? prev.cwmsSite,
+              locationName: df.locationName ?? prev.locationName,
+              cwmsDivisions: cwmsDivisionOptions,
+              cwmsSites: cwmsSiteOptions
+            }),
         assignedWorkerId: prev.assignedWorkerId || df.assignedWorkerId
       }));
     }).catch(() => { });
@@ -238,6 +255,15 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       const nextEmployeeId = !isIdManuallyEdited
         ? generateEmployeeId(workers, nextCode, nextLocation)
         : prev.assignedWorkerId;
+      const nextWorkingLocation = !prev.workingLocationCustom
+        ? resolveAutoWorkingLocation({
+            divisionCode: prev.divisionCode,
+            cwmsSite: prev.cwmsSite,
+            locationName: nextLocationName,
+            cwmsDivisions: cwmsDivisionOptions,
+            cwmsSites: cwmsSiteOptions
+          })
+        : prev.workingLocation;
 
       if (
         prev.contractorName === nextName &&
@@ -245,6 +271,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
         prev.contractorLicense === nextLicense &&
         prev.locationCode === nextLocation &&
         prev.locationName === nextLocationName &&
+        prev.workingLocation === nextWorkingLocation &&
         prev.assignedWorkerId === nextEmployeeId
       ) {
         return prev;
@@ -257,10 +284,11 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
         contractorLicense: nextLicense,
         locationCode: nextLocation,
         locationName: nextLocationName,
+        workingLocation: nextWorkingLocation,
         assignedWorkerId: nextEmployeeId
       };
     });
-  }, [availableContractors, availableLocations, initialData, isIdManuallyEdited, workers]);
+  }, [availableContractors, availableLocations, initialData, isIdManuallyEdited, cwmsDivisionOptions, cwmsSiteOptions, workers]);
 
   const UPPERCASE_HR_FIELDS = new Set([
     'assignedWorkerId',
@@ -310,24 +338,51 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
           setIsEmergencySynced(normalizedValue === prev.mobileNumber);
         }
       }
+      if (field === 'workingLocation') {
+        next.workingLocationCustom = Boolean(String(normalizedValue || '').trim());
+      }
       if (field === 'contractorName') {
         const match = availableContractors.find(c => c.companyName === value);
         next.contractorCode = match ? (match.contractorCode || '') : '';
         next.contractorLicense = match ? (match.licenseNo || '') : '';
         next.locationCode = match ? (match.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE) : DEFAULT_LOCATION_CODE;
         next.locationName = resolveLocationName(next.locationCode, match?.locationName || '');
+        if (!prev.workingLocationCustom) {
+          next.workingLocation = resolveAutoWorkingLocation({
+            divisionCode: next.divisionCode,
+            cwmsSite: next.cwmsSite,
+            locationName: next.locationName,
+            cwmsDivisions: cwmsDivisionOptions,
+            cwmsSites: cwmsSiteOptions
+          });
+        }
         if (!initialData && !isIdManuallyEdited) {
           next.assignedWorkerId = generateEmployeeId(workers, next.contractorCode, next.locationCode);
         }
       }
       if (field === 'locationCode') {
         next.locationName = resolveLocationName(normalizedValue, '');
-        if (next.locationName && (!prev.workingLocation || prev.workingLocation === prev.locationName)) {
-          next.workingLocation = next.locationName;
+        if (!prev.workingLocationCustom) {
+          next.workingLocation = resolveAutoWorkingLocation({
+            divisionCode: next.divisionCode,
+            cwmsSite: next.cwmsSite,
+            locationName: next.locationName,
+            cwmsDivisions: cwmsDivisionOptions,
+            cwmsSites: cwmsSiteOptions
+          });
         }
         if (!initialData && !isIdManuallyEdited) {
           next.assignedWorkerId = generateEmployeeId(workers, next.contractorCode, normalizedValue);
         }
+      }
+      if ((field === 'divisionCode' || field === 'cwmsSite') && !prev.workingLocationCustom) {
+        next.workingLocation = resolveAutoWorkingLocation({
+          divisionCode: next.divisionCode,
+          cwmsSite: next.cwmsSite,
+          locationName: next.locationName,
+          cwmsDivisions: cwmsDivisionOptions,
+          cwmsSites: cwmsSiteOptions
+        });
       }
       if (field === 'designationCode') {
         const matchedDesig = cwmsDesignationOptions.find(d => String(d.value) === String(normalizedValue));
@@ -446,6 +501,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
           data={formData}
           assignedWorkerId={formData.assignedWorkerId}
           divisionMasters={cwmsDivisionOptions}
+          siteMasters={cwmsSiteOptions}
         />
 
         {formData.aadhaarCardUrl && (
@@ -918,6 +974,46 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
             ))}
           </SearchableSelect>
           {errors.designationCode && <span className="error-text">{errors.designationCode}</span>}
+        </div>
+
+        {/* Working Location (Auto-synced from Division / Site / Contractor, Editable) */}
+        <div className="form-group">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+            <label htmlFor="worker-working-location" style={{ marginBottom: 0 }}>
+              Working Location
+            </label>
+            {!isReadOnly && formData.workingLocationCustom && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.15rem 0.45rem', fontSize: '0.68rem', minHeight: 'auto' }}
+                onClick={() => {
+                  setFormData(prev => ({
+                    ...prev,
+                    workingLocationCustom: false,
+                    workingLocation: resolveAutoWorkingLocation({
+                      divisionCode: prev.divisionCode,
+                      cwmsSite: prev.cwmsSite,
+                      locationName: prev.locationName,
+                      cwmsDivisions: cwmsDivisionOptions,
+                      cwmsSites: cwmsSiteOptions
+                    })
+                  }));
+                }}
+              >
+                Auto-Sync
+              </button>
+            )}
+          </div>
+          <input
+            id="worker-working-location"
+            type="text"
+            className="form-input"
+            placeholder="Auto-filled from Division / Site (Editable)"
+            value={formData.workingLocation || ''}
+            onChange={(e) => handleChange('workingLocation', e.target.value)}
+            disabled={isReadOnly}
+          />
         </div>
 
         {/* Worker Residential Address (Printed on Back of Gate Pass ID Card) */}

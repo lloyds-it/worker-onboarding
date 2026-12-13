@@ -152,6 +152,7 @@ export const DedicatedRegistrationPage = ({ onBack }) => {
               data={registeredWorker.hr}
               assignedWorkerId={registeredWorker.assignedWorkerId || registeredWorker.id}
               divisionMasters={dropdownMasters?.cwmsDivisions}
+              siteMasters={dropdownMasters?.cwmsSites}
               compact={true}
             />
           </div>

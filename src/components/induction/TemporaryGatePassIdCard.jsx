@@ -67,6 +67,9 @@ const resolveWorkerDivisionName = (targetWorker, dropdownMasters = {}) => {
 
 const resolveWorkerDivisionWorkLocation = (targetWorker, dropdownMasters = {}) => {
   const hrData = targetWorker?.hr || {};
+  if (hrData.workingLocationCustom && String(hrData.workingLocation || '').trim()) {
+    return toUpperSafe(hrData.workingLocation);
+  }
   const divisionLabel = resolveWorkerDivisionName(targetWorker, dropdownMasters);
   if (divisionLabel) {
     return divisionLabel;

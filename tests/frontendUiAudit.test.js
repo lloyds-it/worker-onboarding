@@ -144,6 +144,8 @@ test('HR Step1 supports optional Aadhaar upload and pre-submit information revie
   assert.match(step1Src, /btn-confirm-step1/);
   assert.match(step1Src, /btn-step1-review-back/);
   assert.match(step1Src, /SubmittedHrSummary/);
+  assert.match(step1Src, /id="worker-working-location"/);
+  assert.match(step1Src, /resolveAutoWorkingLocation/);
 
   const appSrc = readSrc('src/App.jsx');
   assert.match(appSrc, /worker_transfer:\s*'transfer'/);
