@@ -91,8 +91,14 @@ import {
   normalizeEmailList
 } from './emailService.js';
 import { pushWorkerToCwms } from './cwmsService.js';
+import { createDriveSyncManager } from './googleDriveService.js';
 
 dotenv.config();
+
+const driveSyncManager = createDriveSyncManager({
+  getWorkers: dbGetAllWorkers,
+  getPhotosByIds: dbGetWorkerPhotos
+});
 
 const app = express();
 app.set('trust proxy', 1);
@@ -2628,6 +2634,7 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         });
       }
       txResult.body.emailNotification = emailNotification;
+      driveSyncManager.enqueueWorkerPhotoSync(txResult.saved);
     }
 
     res.status(txResult.status).json(txResult.body);
@@ -2649,6 +2656,11 @@ app.patch('/api/workers/:id/photo', authenticateToken, requireRole(['ADMIN', 'HR
       return res.status(400).json({ success: false, error: 'Unsupported or unsafe photograph format/size.' });
     }
     const updated = await dbUpdateWorkerPhoto(id, photo);
+    driveSyncManager.enqueueWorkerPhotoSync({
+      ...(updated || { id }),
+      hr: { ...(updated?.hr || {}), photo, hasPhoto: true },
+      hasPhoto: true
+    });
     await recordServerAudit(req, {
       role: req.user.role,
       action: 'WORKER_PHOTO_UPDATED',
@@ -2977,6 +2989,7 @@ app.post('/api/workers/:id/transfer', authenticateToken, requireRole(['ADMIN', '
 
       return {
         status: 200,
+        saved,
         body: {
           success: true,
           data: stripWorkerPhotoForList(saved),
@@ -2984,6 +2997,10 @@ app.post('/api/workers/:id/transfer', authenticateToken, requireRole(['ADMIN', '
         }
       };
     });
+
+    if (txResult?.saved) {
+      driveSyncManager.enqueueWorkerPhotoSync(txResult.saved);
+    }
 
     res.status(txResult.status).json(txResult.body);
   } catch (err) {
@@ -3337,6 +3354,7 @@ app.patch('/api/workers/:id/it', authenticateToken, requireRole(['ADMIN', 'IT'])
       it: serverIt
     };
     const updated = await dbUpdateIT(id, serverIt, serverWorker);
+    driveSyncManager.enqueueWorkerPhotoSync(updated);
     await recordServerAudit(req, {
       role: req.user.role,
       action: 'IT_BIOMETRICS_REGISTERED',
@@ -3882,9 +3900,38 @@ export const startServer = () => {
     activeIntervals.push(setInterval(() => { processDueMedicalFollowUps(); }, 15 * 60 * 1000));
     activeTimeouts.push(setTimeout(() => { processAutoDailySummary(); }, 25000));
     activeIntervals.push(setInterval(() => { processAutoDailySummary(); }, 60 * 1000));
+    activeTimeouts.push(setTimeout(() => { void driveSyncManager.runBackfill().catch(() => {}); }, 20000));
+    activeIntervals.push(setInterval(() => { void driveSyncManager.runBackfill().catch(() => {}); }, 10 * 60 * 1000));
   });
   return httpServer;
 };
+
+app.get('/api/admin/drive-sync/status', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+  res.json({ success: true, ...driveSyncManager.getStatus() });
+});
+
+app.post('/api/admin/drive-sync/backfill', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  const force = Boolean(req.body?.force);
+  const currentStatus = driveSyncManager.getStatus();
+  if (!currentStatus.configured) {
+    return res.status(400).json({
+      success: false,
+      error: 'Google Drive credentials are not configured yet (set OAuth2 or Service Account credentials in server .env).',
+      ...currentStatus
+    });
+  }
+  void driveSyncManager.runBackfill({ force }).catch(err => {
+    console.warn('[Google Drive] Manual backfill error:', err.message);
+  });
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'GOOGLE_DRIVE_PHOTO_BACKFILL_TRIGGERED',
+    workerId: 'ALL',
+    workerName: 'All Workers',
+    details: `Triggered background Google Drive worker photo sync (folder ${currentStatus.folderId}, force=${force}).`
+  });
+  res.json({ success: true, started: true, ...driveSyncManager.getStatus() });
+});
 
 let shutdownInProgress = false;
 const handleGracefulShutdown = async (signal) => {

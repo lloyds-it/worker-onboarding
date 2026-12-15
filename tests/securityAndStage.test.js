@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import crypto from 'crypto';
 
 process.env.VITEST = 'true';
 process.env.NODE_ENV = 'test';
@@ -19,6 +23,13 @@ const {
   isDuplicateRecentAuditLog
 } = await import('../server/server.js');
 const { mergeFallbackWorkerRecord, mapAuditSqlRow, mergeAuditLogs, filterAuditLogs } = await import('../server/fabricDb.js');
+const {
+  extractDriveFolderId,
+  parsePhotoDataUrl,
+  resolveDrivePhotoFilename,
+  getDriveConfig,
+  createDriveSyncManager
+} = await import('../server/googleDriveService.js');
 
 test('isWorkerVisibleToUser enforces strict contractor agency scoping', () => {
   const ownWorker = { id: 'WRK-1', hr: { submittedByRole: 'CONTRACTOR', submittedByEmail: 'AgencyA@lloyds.in' } };
@@ -428,4 +439,87 @@ test('filterAuditLogs resolves worker Employee IDs and historical transfer IDs f
   // Unmatched Employee ID returns 0 rows
   const missing = filterAuditLogs(logs, { employeeId: 'NOTPRESENT123', workersList });
   assert.equal(missing.length, 0);
+});
+
+test('googleDriveService extracts folder ID, names photos by Employee ID, and runs OAuth2 backfill + transfer sync', async () => {
+  assert.equal(
+    extractDriveFolderId('https://drive.google.com/drive/folders/1GaF8HGh9yrLBHi7AqLOPRHh2WK109YUm?usp=sharing'),
+    '1GaF8HGh9yrLBHi7AqLOPRHh2WK109YUm'
+  );
+
+  const sampleJpg = `data:image/jpeg;base64,${Buffer.from('fake-jpeg-data').toString('base64')}`;
+  const samplePng = `data:image/png;base64,${Buffer.from('fake-png-data').toString('base64')}`;
+  assert.equal(parsePhotoDataUrl(sampleJpg)?.extension, 'jpg');
+  assert.equal(parsePhotoDataUrl('data:image/svg+xml;base64,PHN2Zz4='), null);
+
+  assert.equal(resolveDrivePhotoFilename({ id: 'WRK-1', assignedWorkerId: 'GRY1001150023' }, 'image/jpeg').fileName, 'GRY1001150023.jpg');
+  assert.equal(resolveDrivePhotoFilename({ id: 'WRK-2' }, 'image/png').fileName, 'WRK-2.png');
+
+  assert.equal(getDriveConfig({}).configured, false);
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const saCfg = getDriveConfig({
+    GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      client_email: 'drive-sync@example.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' })
+    })
+  });
+  assert.equal(saCfg.configured, true);
+  assert.equal(saCfg.authMode, 'SERVICE_ACCOUNT');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lloyds-drive-test-'));
+  try {
+    let workerList = [
+      { id: 'WRK-1', assignedWorkerId: 'MLM150001', hasPhoto: true, updatedAt: '2026-12-15T10:00:00.000Z' },
+      { id: 'WRK-2', assignedWorkerId: 'MLM150002', hasPhoto: false }
+    ];
+    const uploadedRequests = [];
+    const fetchMock = async (url, init = {}) => {
+      if (String(url).includes('oauth2.googleapis.com/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'mock-access-token', expires_in: 3600 }) };
+      }
+      if (String(url).includes('/drive/v3/files?q=')) {
+        return { ok: true, status: 200, json: async () => ({ files: [] }) };
+      }
+      if (String(url).includes('/upload/drive/v3/files')) {
+        const bodyText = Buffer.isBuffer(init.body) ? init.body.toString('utf8') : String(init.body || '');
+        uploadedRequests.push({ method: init.method, bodyText });
+        return { ok: true, status: 200, json: async () => ({ id: `DRV-${uploadedRequests.length}`, name: 'UPLOADED' }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const manager = createDriveSyncManager({
+      dataDir: tmpDir,
+      getWorkers: async () => workerList,
+      getPhotosByIds: async (ids) => (ids.includes('WRK-1') ? { 'WRK-1': sampleJpg } : {}),
+      fetchImpl: fetchMock,
+      env: {
+        GOOGLE_DRIVE_FOLDER_ID: '1GaF8HGh9yrLBHi7AqLOPRHh2WK109YUm',
+        GOOGLE_DRIVE_CLIENT_ID: 'cid',
+        GOOGLE_DRIVE_CLIENT_SECRET: 'csec',
+        GOOGLE_DRIVE_REFRESH_TOKEN: 'rtok'
+      }
+    });
+
+    const firstPass = await manager.runBackfill({ delayMs: 0 });
+    assert.equal(firstPass.uploaded, 1);
+    assert.equal(uploadedRequests.length, 1);
+    assert.ok(uploadedRequests[0].bodyText.includes('"name":"MLM150001.jpg"'));
+
+    // Second backfill without changes skips already synced workers
+    const secondPass = await manager.runBackfill({ delayMs: 0 });
+    assert.equal(secondPass.uploaded, 0);
+    assert.equal(secondPass.skippedAlreadySynced, 1);
+
+    // Contractor transfer assigns new Employee ID -> uploads under new Employee ID
+    workerList = [
+      { id: 'WRK-1', assignedWorkerId: 'NEWC150099', hasPhoto: true, updatedAt: '2026-12-15T11:00:00.000Z', hr: { photo: samplePng } }
+    ];
+    await manager.syncSingleWorkerNow(workerList[0], samplePng);
+    assert.equal(uploadedRequests.length, 2);
+    assert.ok(uploadedRequests[1].bodyText.includes('"name":"NEWC150099.png"'));
+    assert.equal(manager.getStatus().syncedCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
