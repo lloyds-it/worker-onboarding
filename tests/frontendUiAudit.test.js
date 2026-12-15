@@ -239,4 +239,11 @@ test('Employee ID search works globally in Header and across Pipeline, Induction
   const driveIdx = serverSrc.indexOf('/api/admin/drive-sync/status');
   const catchAllIdx = serverSrc.indexOf("error: 'Endpoint not found'");
   assert.ok(driveIdx > 0 && catchAllIdx > driveIdx, 'Drive sync status endpoint must be registered before SPA 404 handler');
+  assert.match(serverSrc, /\/api\/admin\/drive-sync\/oauth\/url/);
+  assert.match(serverSrc, /\/api\/admin\/drive-sync\/oauth\/callback/);
+  assert.match(serverSrc, /\/api\/admin\/drive-sync\/oauth\/exchange/);
+
+  const adminSrc = readSrc('src/components/admin/AdminDashboard.jsx');
+  assert.match(adminSrc, /id="admin-google-drive-sync-card"/);
+  assert.match(adminSrc, /apiGetDriveOAuthUrl/);
 });

@@ -28,6 +28,9 @@ const {
   parsePhotoDataUrl,
   resolveDrivePhotoFilename,
   getDriveConfig,
+  saveDriveOAuthConfig,
+  buildDriveOAuthConsentUrl,
+  exchangeAuthorizationCodeForTokens,
   createDriveSyncManager
 } = await import('../server/googleDriveService.js');
 
@@ -519,6 +522,45 @@ test('googleDriveService extracts folder ID, names photos by Employee ID, and ru
     assert.equal(uploadedRequests.length, 2);
     assert.ok(uploadedRequests[1].bodyText.includes('"name":"NEWC150099.png"'));
     assert.equal(manager.getStatus().syncedCount, 1);
+
+    // OAuth URL builder, code exchange & persistent token store
+    const consentUrl = buildDriveOAuthConsentUrl({
+      clientId: 'cid-1',
+      redirectUri: 'https://taskai.lloyds.in/onboarding/api/admin/drive-sync/oauth/callback',
+      state: 'signed-state-123'
+    });
+    assert.match(consentUrl, /access_type=offline/);
+    assert.match(consentUrl, /prompt=consent/);
+    assert.match(consentUrl, /state=signed-state-123/);
+
+    saveDriveOAuthConfig({
+      dataDir: tmpDir,
+      clientId: 'cid-1',
+      refreshToken: 'saved-refresh-token',
+      connectedEmail: 'drive-admin@lloyds.in'
+    });
+    const loadedCfg = getDriveConfig({ GOOGLE_DRIVE_CLIENT_ID: 'cid-1', GOOGLE_DRIVE_CLIENT_SECRET: 'csec-1' }, tmpDir);
+    assert.equal(loadedCfg.configured, true);
+    assert.equal(loadedCfg.refreshToken, 'saved-refresh-token');
+    assert.equal(loadedCfg.connectedEmail, 'drive-admin@lloyds.in');
+
+    const exchanged = await exchangeAuthorizationCodeForTokens({
+      clientId: 'cid-1',
+      clientSecret: 'csec-1',
+      code: 'auth-code-123',
+      redirectUri: 'https://taskai.lloyds.in/onboarding/api/admin/drive-sync/oauth/callback',
+      fetchImpl: async (u) => {
+        if (String(u).includes('oauth2.googleapis.com/token')) {
+          return { ok: true, status: 200, json: async () => ({ access_token: 'acc-1', refresh_token: 'ref-1', expires_in: 3600 }) };
+        }
+        if (String(u).includes('/drive/v3/about')) {
+          return { ok: true, status: 200, json: async () => ({ user: { emailAddress: 'owner@lloyds.in' } }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+    });
+    assert.equal(exchanged.refreshToken, 'ref-1');
+    assert.equal(exchanged.connectedEmail, 'owner@lloyds.in');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

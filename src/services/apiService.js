@@ -1112,3 +1112,57 @@ export const apiSendDailyReportNow = async (payload = {}) => {
   }
   return json;
 };
+
+export const apiGetDriveSyncStatus = async () => {
+  const res = await fetch(`${API_BASE}/admin/drive-sync/status`, {
+    headers: getAuthHeaders({ 'Cache-Control': 'no-cache' }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to load Google Drive sync status (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiGetDriveOAuthUrl = async (redirectUri = '') => {
+  const qs = redirectUri ? `?redirectUri=${encodeURIComponent(redirectUri)}` : '';
+  const res = await fetch(`${API_BASE}/admin/drive-sync/oauth/url${qs}`, {
+    headers: getAuthHeaders(),
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to generate Google Drive authorization URL (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiExchangeDriveOAuth = async (payload) => {
+  const res = await fetch(`${API_BASE}/admin/drive-sync/oauth/exchange`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to connect Google Drive OAuth token (HTTP ${res.status})`);
+  }
+  return json;
+};
+
+export const apiTriggerDriveBackfill = async (force = false) => {
+  const res = await fetch(`${API_BASE}/admin/drive-sync/backfill`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ force }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.error || `Failed to start Google Drive photo backfill (HTTP ${res.status})`);
+  }
+  return json;
+};

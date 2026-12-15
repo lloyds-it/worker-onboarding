@@ -30,6 +30,113 @@ export const extractDriveFolderId = (rawValue) => {
   return clean;
 };
 
+export const loadDriveOAuthConfig = (dataDir = DEFAULT_DATA_DIR) => {
+  const oauthPath = path.join(dataDir, 'drive_oauth_config.json');
+  try {
+    if (fs.existsSync(oauthPath)) {
+      const parsed = JSON.parse(fs.readFileSync(oauthPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && parsed.refreshToken) {
+        return {
+          clientId: String(parsed.clientId || '').trim(),
+          refreshToken: String(parsed.refreshToken || '').trim(),
+          connectedEmail: String(parsed.connectedEmail || '').trim(),
+          updatedAt: String(parsed.updatedAt || '').trim()
+        };
+      }
+    }
+  } catch {
+    // ignore corrupt oauth store
+  }
+  return null;
+};
+
+export const saveDriveOAuthConfig = ({
+  dataDir = DEFAULT_DATA_DIR,
+  clientId = '',
+  refreshToken = '',
+  connectedEmail = ''
+} = {}) => {
+  const oauthPath = path.join(dataDir, 'drive_oauth_config.json');
+  const dir = path.dirname(oauthPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const payload = {
+    clientId: String(clientId || '').trim(),
+    refreshToken: String(refreshToken || '').trim(),
+    connectedEmail: String(connectedEmail || '').trim(),
+    updatedAt: new Date().toISOString()
+  };
+  const tmp = `${oauthPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, oauthPath);
+  return payload;
+};
+
+export const buildDriveOAuthConsentUrl = ({ clientId, redirectUri, state }) => {
+  const params = new URLSearchParams({
+    client_id: String(clientId || '').trim(),
+    redirect_uri: String(redirectUri || '').trim(),
+    response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/drive',
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    ...(state ? { state: String(state) } : {})
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+};
+
+export const exchangeAuthorizationCodeForTokens = async ({
+  clientId,
+  clientSecret,
+  code,
+  redirectUri,
+  fetchImpl = fetch
+}) => {
+  const params = new URLSearchParams({
+    code: String(code || '').trim(),
+    client_id: String(clientId || '').trim(),
+    client_secret: String(clientSecret || '').trim(),
+    redirect_uri: String(redirectUri || '').trim(),
+    grant_type: 'authorization_code'
+  });
+
+  const res = await fetchImpl(TOKEN_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+    signal: AbortSignal.timeout(15000)
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.access_token) {
+    const errMsg = json.error_description || json.error || `HTTP ${res.status}`;
+    throw new Error(`Google OAuth token exchange failed: ${errMsg}`);
+  }
+
+  let connectedEmail = '';
+  try {
+    const aboutRes = await fetchImpl('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)', {
+      headers: { Authorization: `Bearer ${json.access_token}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (aboutRes.ok) {
+      const aboutJson = await aboutRes.json().catch(() => ({}));
+      connectedEmail = String(aboutJson?.user?.emailAddress || '').trim();
+    }
+  } catch {
+    // non-fatal user lookup
+  }
+
+  return {
+    accessToken: json.access_token,
+    refreshToken: String(json.refresh_token || '').trim(),
+    expiresIn: Number(json.expires_in) || 3500,
+    scope: String(json.scope || '').trim(),
+    connectedEmail
+  };
+};
+
 export const parsePhotoDataUrl = (rawDataUrl) => {
   const str = String(rawDataUrl || '').trim();
   if (!str) return null;
@@ -108,16 +215,24 @@ export const getDriveConfig = (env = process.env, dataDir = DEFAULT_DATA_DIR) =>
   const folderId = extractDriveFolderId(env.GOOGLE_DRIVE_FOLDER_ID || DEFAULT_GOOGLE_DRIVE_FOLDER_ID);
   const clientId = String(env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
   const clientSecret = String(env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
-  const refreshToken = String(env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
+  const storedOAuth = loadDriveOAuthConfig(dataDir);
+  const storedMatchesClient = !storedOAuth?.clientId || !clientId || storedOAuth.clientId === clientId;
+  const refreshToken = String(
+    env.GOOGLE_DRIVE_REFRESH_TOKEN ||
+    (storedMatchesClient ? storedOAuth?.refreshToken : '') ||
+    ''
+  ).trim();
 
   if (clientId && clientSecret && refreshToken) {
     return {
       configured: true,
+      hasOAuthClient: true,
       authMode: 'OAUTH2_REFRESH_TOKEN',
       folderId,
       clientId,
       clientSecret,
-      refreshToken
+      refreshToken,
+      connectedEmail: storedOAuth?.connectedEmail || ''
     };
   }
 
@@ -129,17 +244,23 @@ export const getDriveConfig = (env = process.env, dataDir = DEFAULT_DATA_DIR) =>
   if (serviceAccount) {
     return {
       configured: true,
+      hasOAuthClient: Boolean(clientId && clientSecret),
       authMode: 'SERVICE_ACCOUNT',
       folderId,
       serviceAccount,
-      impersonateEmail: String(env.GOOGLE_DRIVE_IMPERSONATE_EMAIL || '').trim()
+      impersonateEmail: String(env.GOOGLE_DRIVE_IMPERSONATE_EMAIL || '').trim(),
+      connectedEmail: serviceAccount.clientEmail
     };
   }
 
   return {
     configured: false,
-    authMode: 'UNCONFIGURED',
-    folderId
+    hasOAuthClient: Boolean(clientId && clientSecret),
+    authMode: clientId && clientSecret ? 'OAUTH2_NEEDS_CONSENT' : 'UNCONFIGURED',
+    folderId,
+    clientId,
+    clientSecret,
+    connectedEmail: ''
   };
 };
 
@@ -631,7 +752,9 @@ export const createDriveSyncManager = ({
     const failedEntries = entries.filter(e => e?.status === 'FAILED');
     return {
       configured: config.configured,
+      hasOAuthClient: Boolean(config.hasOAuthClient),
       authMode: config.authMode,
+      connectedEmail: config.connectedEmail || '',
       folderId: config.folderId,
       queuedCount: queuedWorkers.size,
       manifestCount: entries.length,

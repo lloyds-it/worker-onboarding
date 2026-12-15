@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
   Users,
@@ -21,10 +21,18 @@ import {
   MapPin,
   RotateCcw,
   Crown,
-  Mail
+  Mail,
+  RefreshCw,
+  ExternalLink
 } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { getDepartmentStats, filterWorkersByDateRange } from '../../services/reportService';
+import {
+  apiGetDriveSyncStatus,
+  apiGetDriveOAuthUrl,
+  apiExchangeDriveOAuth,
+  apiTriggerDriveBackfill
+} from '../../services/apiService';
 import { STAGES, TRADES } from '../../types/constants';
 import { SearchableSelect } from '../common/SearchableSelect';
 
@@ -47,6 +55,78 @@ export const AdminDashboard = ({
   const [selectedTrade, setSelectedTrade] = useState('ALL');
   const [selectedLocation, setSelectedLocation] = useState('ALL');
   const [dashboardTab, setDashboardTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'ANALYTICS' | 'HUBS' | 'ALL'
+  const [driveStatus, setDriveStatus] = useState(null);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveMsg, setDriveMsg] = useState('');
+  const [driveTokenInput, setDriveTokenInput] = useState('');
+
+  const refreshDriveStatus = useCallback(async () => {
+    if (isLeadershipView) return;
+    try {
+      const res = await apiGetDriveSyncStatus();
+      setDriveStatus(res);
+    } catch {
+      // ignore if user role or network unavailable
+    }
+  }, [isLeadershipView]);
+
+  useEffect(() => {
+    refreshDriveStatus();
+  }, [refreshDriveStatus]);
+
+  useEffect(() => {
+    if (isLeadershipView || !driveStatus?.isBackfillRunning) return undefined;
+    const timer = setInterval(() => {
+      void refreshDriveStatus();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [isLeadershipView, driveStatus?.isBackfillRunning, refreshDriveStatus]);
+
+  const handleConnectGoogleDrive = async () => {
+    setDriveBusy(true);
+    setDriveMsg('');
+    try {
+      const { authUrl, redirectUri } = await apiGetDriveOAuthUrl();
+      setDriveMsg(`Authorized Redirect URI: ${redirectUri}`);
+      window.open(authUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setDriveMsg(err.message || 'Unable to generate Google authorization link.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleSaveManualDriveToken = async (e) => {
+    e.preventDefault();
+    const clean = driveTokenInput.trim();
+    if (!clean) return;
+    setDriveBusy(true);
+    setDriveMsg('');
+    try {
+      const res = await apiExchangeDriveOAuth({ refreshToken: clean });
+      setDriveStatus(res);
+      setDriveTokenInput('');
+      setDriveMsg('Google Drive connected! Background photo backfill started.');
+    } catch (err) {
+      setDriveMsg(err.message || 'Failed to save Google Drive refresh token.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleRunDriveBackfill = async () => {
+    setDriveBusy(true);
+    setDriveMsg('');
+    try {
+      const res = await apiTriggerDriveBackfill(false);
+      setDriveStatus(res);
+      setDriveMsg('Background backfill scan started for all pending worker photos.');
+    } catch (err) {
+      setDriveMsg(err.message || 'Could not start Google Drive photo backfill.');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
 
   const toLocalDateStr = (d) => {
     const y = d.getFullYear();
@@ -1261,6 +1341,87 @@ export const AdminDashboard = ({
           </div>
         )}
       </div>
+
+      {/* Google Drive Automated Photo Sync Card (Admin Only) */}
+      {!isLeadershipView && driveStatus && (
+        <div
+          id="admin-google-drive-sync-card"
+          style={{
+            marginTop: '1.25rem',
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-light)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '1.25rem',
+            boxShadow: 'var(--shadow-xs)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: driveStatus.configured ? 'var(--success-bg)' : 'var(--warning-bg)', color: driveStatus.configured ? 'var(--success-solid)' : 'var(--warning-solid)' }}>
+                <Camera size={18} />
+              </div>
+              <div>
+                <h4 style={{ fontWeight: 700, fontSize: '0.95rem', margin: 0 }}>
+                  Google Drive Auto-Photo Sync (Named by Employee ID)
+                </h4>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  Folder: <span style={{ fontFamily: 'var(--font-family-mono)' }}>{driveStatus.folderId}</span> • Status:{' '}
+                  <strong style={{ color: driveStatus.configured ? 'var(--success-solid)' : 'var(--warning-text)' }}>
+                    {driveStatus.configured ? `Connected${driveStatus.connectedEmail ? ` (${driveStatus.connectedEmail})` : ''}` : (driveStatus.hasOAuthClient ? 'Awaiting Google Sign-In Consent' : 'Unconfigured')}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span className="badge badge-success">Synced: {driveStatus.syncedCount || 0}</span>
+              {driveStatus.failedCount > 0 && (
+                <span className="badge badge-danger">Failed: {driveStatus.failedCount}</span>
+              )}
+              {driveStatus.isBackfillRunning && (
+                <span className="badge badge-info">Syncing in Background...</span>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={refreshDriveStatus} disabled={driveBusy} style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem' }}>
+                <RefreshCw size={13} />
+                <span>Refresh</span>
+              </button>
+              {driveStatus.hasOAuthClient && (
+                <button type="button" className="btn btn-primary" onClick={handleConnectGoogleDrive} disabled={driveBusy} style={{ fontSize: '0.76rem', padding: '0.38rem 0.75rem' }}>
+                  <ExternalLink size={13} />
+                  <span>{driveStatus.configured ? 'Reconnect Google Drive' : 'Connect Google Drive'}</span>
+                </button>
+              )}
+              {driveStatus.configured && (
+                <button type="button" className="btn btn-secondary" onClick={handleRunDriveBackfill} disabled={driveBusy || driveStatus.isBackfillRunning} style={{ fontSize: '0.76rem', padding: '0.38rem 0.75rem' }}>
+                  <span>Sync All Previous Photos</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!driveStatus.configured && (
+            <form onSubmit={handleSaveManualDriveToken} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', paddingTop: '0.65rem', borderTop: '1px solid var(--border-light)' }}>
+              <input
+                type="password"
+                className="form-input"
+                style={{ flex: '1 1 280px', fontSize: '0.78rem' }}
+                placeholder="Or paste Google OAuth2 Refresh Token directly (if obtained via OAuth Playground)..."
+                value={driveTokenInput}
+                onChange={(e) => setDriveTokenInput(e.target.value)}
+              />
+              <button type="submit" className="btn btn-secondary" disabled={driveBusy || !driveTokenInput.trim()} style={{ fontSize: '0.76rem', padding: '0.4rem 0.85rem' }}>
+                Save Token &amp; Start Upload
+              </button>
+            </form>
+          )}
+
+          {(driveMsg || driveStatus.lastError) && (
+            <div style={{ marginTop: '0.55rem', fontSize: '0.76rem', color: driveStatus.lastError && !driveMsg ? 'var(--danger-text)' : 'var(--text-secondary)' }}>
+              {driveMsg || driveStatus.lastError}
+            </div>
+          )}
+        </div>
+      )}
       </>
       )}
     </div>

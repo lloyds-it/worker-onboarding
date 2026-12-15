@@ -91,7 +91,13 @@ import {
   normalizeEmailList
 } from './emailService.js';
 import { pushWorkerToCwms } from './cwmsService.js';
-import { createDriveSyncManager } from './googleDriveService.js';
+import {
+  createDriveSyncManager,
+  buildDriveOAuthConsentUrl,
+  exchangeAuthorizationCodeForTokens,
+  saveDriveOAuthConfig,
+  getDriveConfig
+} from './googleDriveService.js';
 
 dotenv.config();
 
@@ -3749,8 +3755,191 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distPath = path.join(__dirname, '../dist');
 
+const validateAllowedOAuthRedirectUri = (rawUri, portalUrl) => {
+  const clean = String(rawUri || '').trim();
+  if (!clean) return `${portalUrl.replace(/\/+$/, '')}/api/admin/drive-sync/oauth/callback`;
+  try {
+    const parsed = new URL(clean);
+    const portalParsed = new URL(portalUrl);
+    if (clean === 'https://developers.google.com/oauthplayground') return clean;
+    if (parsed.origin === portalParsed.origin) return clean;
+    if (['http://localhost', 'http://127.0.0.1'].includes(`${parsed.protocol}//${parsed.hostname}`)) return clean;
+  } catch {
+    // invalid url
+  }
+  return null;
+};
+
+const escapeDriveHtml = (val) =>
+  String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
 app.get('/api/admin/drive-sync/status', authenticateToken, requireRole(['ADMIN']), (req, res) => {
   res.json({ success: true, ...driveSyncManager.getStatus() });
+});
+
+app.get('/api/admin/drive-sync/oauth/url', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+  const cfg = getDriveConfig();
+  if (!cfg.clientId || !cfg.clientSecret) {
+    return res.status(400).json({
+      success: false,
+      error: 'GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET are required on the server first.'
+    });
+  }
+  const portalUrl = resolvePortalUrl(req);
+  const redirectUri = validateAllowedOAuthRedirectUri(req.query?.redirectUri, portalUrl);
+  if (!redirectUri) {
+    return res.status(400).json({ success: false, error: 'Unsupported OAuth redirect URI.' });
+  }
+  const state = jwt.sign(
+    { purpose: 'gdrive_oauth', adminId: req.user.id, adminEmail: req.user.email, redirectUri },
+    JWT_SECRET,
+    { expiresIn: '20m' }
+  );
+  const authUrl = buildDriveOAuthConsentUrl({ clientId: cfg.clientId, redirectUri, state });
+  res.json({ success: true, authUrl, redirectUri, folderId: cfg.folderId });
+});
+
+app.get('/api/admin/drive-sync/oauth/callback', async (req, res) => {
+  const { code, state, error } = req.query || {};
+  const portalUrl = resolvePortalUrl(req);
+  const renderPage = (title, message, ok = true) => res.status(ok ? 200 : 400).type('html').send(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeDriveHtml(title)}</title>` +
+    `<style>body{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}` +
+    `.card{max-width:520px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px;box-shadow:0 10px 25px rgba(15,23,42,.08);text-align:center}` +
+    `h1{font-size:1.25rem;margin:0 0 10px;color:${ok ? '#059669' : '#dc2626'}}p{font-size:.92rem;line-height:1.5;color:#475569;margin:0 0 20px}` +
+    `a{display:inline-block;padding:10px 18px;border-radius:8px;background:#e82329;color:#fff;text-decoration:none;font-weight:700;font-size:.88rem}</style></head>` +
+    `<body><div class="card"><h1>${escapeDriveHtml(title)}</h1><p>${escapeDriveHtml(message)}</p><a href="${escapeDriveHtml(portalUrl)}">Return to Portal</a></div></body></html>`
+  );
+
+  if (error) {
+    return renderPage('Google Drive Authorization Cancelled', `Google returned: ${error}`, false);
+  }
+  if (!code || !state) {
+    return renderPage('Missing OAuth Parameters', 'Missing authorization code or security state parameter.', false);
+  }
+  let verified;
+  try {
+    verified = jwt.verify(String(state), JWT_SECRET);
+    if (!verified || verified.purpose !== 'gdrive_oauth' || !verified.redirectUri) {
+      throw new Error('Invalid OAuth state');
+    }
+  } catch {
+    return renderPage('Session Expired or Invalid State', 'Please initiate Google Drive authorization again from the Admin Dashboard.', false);
+  }
+
+  try {
+    const cfg = getDriveConfig();
+    if (!cfg.clientId || !cfg.clientSecret) {
+      return renderPage('OAuth Client Missing', 'GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET are not configured on the server.', false);
+    }
+    const tokens = await exchangeAuthorizationCodeForTokens({
+      clientId: cfg.clientId,
+      clientSecret: cfg.clientSecret,
+      code: String(code),
+      redirectUri: verified.redirectUri
+    });
+    if (!tokens.refreshToken) {
+      return renderPage(
+        'No Refresh Token Issued',
+        'Google did not return an offline refresh token. Remove prior app access in your Google Account security settings and re-authorize.',
+        false
+      );
+    }
+    saveDriveOAuthConfig({
+      clientId: cfg.clientId,
+      refreshToken: tokens.refreshToken,
+      connectedEmail: tokens.connectedEmail
+    });
+    process.env.GOOGLE_DRIVE_REFRESH_TOKEN = tokens.refreshToken;
+    void driveSyncManager.runBackfill({ force: false }).catch(err => {
+      console.warn('[Google Drive] Post-OAuth backfill notice:', err.message);
+    });
+    await dbLogAudit({
+      role: 'ADMIN',
+      action: 'GOOGLE_DRIVE_OAUTH_CONNECTED',
+      workerId: 'ALL',
+      workerName: 'Google Drive Photo Sync',
+      details: `Connected Google Drive OAuth2 (${tokens.connectedEmail || 'Authorized User'}) and initiated background photo backfill to folder ${cfg.folderId}.`,
+      userId: verified.adminId || 'USR-ADMIN-01',
+      userEmail: verified.adminEmail || 'admin@lloyds.in',
+      ipAddress: getClientIp(req)
+    });
+    return renderPage(
+      'Google Drive Connected Successfully',
+      `Authorized ${tokens.connectedEmail ? `(${tokens.connectedEmail}) ` : ''}and started background upload of all worker photos into folder ${cfg.folderId}.`,
+      true
+    );
+  } catch (err) {
+    return renderPage('Google Drive Token Exchange Failed', err.message || 'OAuth exchange failed.', false);
+  }
+});
+
+app.post('/api/admin/drive-sync/oauth/exchange', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const cfg = getDriveConfig();
+    if (!cfg.clientId || !cfg.clientSecret) {
+      return res.status(400).json({
+        success: false,
+        error: 'GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET are not configured on the server.'
+      });
+    }
+    const { refreshToken: rawRefresh, code, redirectUri } = req.body || {};
+    let finalRefreshToken = String(rawRefresh || '').trim();
+    let connectedEmail = cfg.connectedEmail || '';
+
+    if (!finalRefreshToken && code) {
+      const portalUrl = resolvePortalUrl(req);
+      const resolvedRedirect = validateAllowedOAuthRedirectUri(redirectUri, portalUrl);
+      if (!resolvedRedirect) {
+        return res.status(400).json({ success: false, error: 'Unsupported redirect URI for OAuth code exchange.' });
+      }
+      const tokens = await exchangeAuthorizationCodeForTokens({
+        clientId: cfg.clientId,
+        clientSecret: cfg.clientSecret,
+        code: String(code),
+        redirectUri: resolvedRedirect
+      });
+      if (!tokens.refreshToken) {
+        return res.status(400).json({
+          success: false,
+          error: 'Google did not issue a refresh token for that code. Re-run consent with access_type=offline and prompt=consent.'
+        });
+      }
+      finalRefreshToken = tokens.refreshToken;
+      connectedEmail = tokens.connectedEmail || '';
+    }
+
+    if (!finalRefreshToken) {
+      return res.status(400).json({
+        success: false,
+        error: 'Provide either a Google OAuth refreshToken or authorization code.'
+      });
+    }
+
+    saveDriveOAuthConfig({
+      clientId: cfg.clientId,
+      refreshToken: finalRefreshToken,
+      connectedEmail
+    });
+    process.env.GOOGLE_DRIVE_REFRESH_TOKEN = finalRefreshToken;
+    void driveSyncManager.runBackfill({ force: false }).catch(err => {
+      console.warn('[Google Drive] Post-exchange backfill notice:', err.message);
+    });
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'GOOGLE_DRIVE_OAUTH_CONNECTED',
+      workerId: 'ALL',
+      workerName: 'Google Drive Photo Sync',
+      details: `Saved Google Drive OAuth2 refresh token (${connectedEmail || 'Authorized User'}) and started background backfill for folder ${cfg.folderId}.`
+    });
+    res.json({ success: true, started: true, ...driveSyncManager.getStatus() });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message || 'Failed to connect Google Drive OAuth credentials.' });
+  }
 });
 
 app.post('/api/admin/drive-sync/backfill', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
