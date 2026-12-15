@@ -44,7 +44,7 @@ export const HrPhotoDownloadsPage = () => {
   }, [contractors, workers]);
 
   const filteredWorkers = useMemo(() => {
-    const dateFiltered = filterWorkersByDateRange(workers, { fromDate, toDate, basis: dateBasis });
+    const dateFiltered = filterWorkersByDateRange(workers, fromDate, toDate, { dateBasis });
     const q = searchQuery.trim().toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
 
@@ -388,15 +388,18 @@ export const HrPhotoDownloadsPage = () => {
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
           <DateFilterBar
+            idPrefix="hr-photos-date"
             fromDate={fromDate}
             toDate={toDate}
-            dateBasis={dateBasis}
-            showBasis={true}
-            onChange={({ fromDate: fd, toDate: td, dateBasis: db }) => {
-              setFromDate(fd);
-              setToDate(td);
-              if (db) setDateBasis(db);
+            onFromDateChange={setFromDate}
+            onToDateChange={setToDate}
+            onReset={() => {
+              setFromDate('');
+              setToDate('');
             }}
+            dateBasis={dateBasis}
+            onDateBasisChange={setDateBasis}
+            showDateBasis={true}
           />
 
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>

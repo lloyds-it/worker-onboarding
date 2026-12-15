@@ -45,20 +45,23 @@ export const resolveWorkerDateValue = (worker, dateBasis = 'CREATED', role = '')
 };
 
 export const filterRecordsByDateRange = (records = [], fromDate = '', toDate = '', getDateFn = (r) => r?.timestamp || r?.createdAt) => {
-  if (!fromDate && !toDate) return records;
-  const cleanFrom = String(fromDate || '').trim();
-  const cleanTo = String(toDate || '').trim();
-  return records.filter(item => {
-    const key = toLocalDateKey(getDateFn(item));
+  const safeFrom = typeof fromDate === 'string' ? fromDate.trim() : '';
+  const safeTo = typeof toDate === 'string' ? toDate.trim() : '';
+  if (!safeFrom && !safeTo) return Array.isArray(records) ? records : [];
+  const extractor = typeof getDateFn === 'function' ? getDateFn : (r) => r?.timestamp || r?.createdAt;
+  return (Array.isArray(records) ? records : []).filter(item => {
+    const key = toLocalDateKey(extractor(item));
     if (!key) return false;
-    if (cleanFrom && key < cleanFrom) return false;
-    if (cleanTo && key > cleanTo) return false;
+    if (safeFrom && key < safeFrom) return false;
+    if (safeTo && key > safeTo) return false;
     return true;
   });
 };
 
 export const filterWorkersByDateRange = (workers = [], fromDate = '', toDate = '', options = {}) => {
-  if (!fromDate && !toDate) return workers;
-  const { dateBasis = 'CREATED', role = '' } = options || {};
-  return filterRecordsByDateRange(workers, fromDate, toDate, (w) => resolveWorkerDateValue(w, dateBasis, role));
+  const safeFrom = typeof fromDate === 'string' ? fromDate.trim() : '';
+  const safeTo = typeof toDate === 'string' ? toDate.trim() : '';
+  if (!safeFrom && !safeTo) return Array.isArray(workers) ? workers : [];
+  const { dateBasis = 'CREATED', role = '' } = options && typeof options === 'object' ? options : {};
+  return filterRecordsByDateRange(workers, safeFrom, safeTo, (w) => resolveWorkerDateValue(w, dateBasis, role));
 };

@@ -233,7 +233,7 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
   );
 
   const filteredHistoryEntries = useMemo(() => {
-    const byDate = filterRecordsByDateRange(allTransferEntries, tr => tr.transferredAt, historyFromDate, historyToDate);
+    const byDate = filterRecordsByDateRange(allTransferEntries, historyFromDate, historyToDate, tr => tr.transferredAt);
     const q = historySearch.trim().toLowerCase();
     if (!q) return byDate;
     return byDate.filter(tr => {
@@ -901,12 +901,17 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
               />
             </div>
             <DateFilterBar
+              idPrefix="worker-transfer-history-date"
               fromDate={historyFromDate}
               toDate={historyToDate}
-              onChange={({ fromDate: fd, toDate: td }) => {
-                setHistoryFromDate(fd);
-                setHistoryToDate(td);
+              onFromDateChange={setHistoryFromDate}
+              onToDateChange={setHistoryToDate}
+              onReset={() => {
+                setHistoryFromDate('');
+                setHistoryToDate('');
               }}
+              showDateBasis={false}
+              label="Transfer Date:"
             />
           </div>
 

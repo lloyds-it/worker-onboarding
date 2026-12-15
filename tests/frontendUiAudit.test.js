@@ -94,11 +94,21 @@ test('All stage record views include DateFilterBar date range filtering', () => 
     'src/components/stages/ContractorPortalPage.jsx',
     'src/components/stages/ContractorReviewPage.jsx',
     'src/components/stages/CwmsPushCenter.jsx',
+    'src/components/stages/WorkerTransferPage.jsx',
+    'src/components/stages/HrPhotoDownloadsPage.jsx',
     'src/components/admin/DepartmentDashboards.jsx'
   ]) {
     const src = readSrc(file);
     assert.match(src, /<DateFilterBar/, `${file} missing DateFilterBar`);
+    assert.match(src, /onFromDateChange=/, `${file} DateFilterBar missing onFromDateChange`);
+    assert.match(src, /onToDateChange=/, `${file} DateFilterBar missing onToDateChange`);
   }
+
+  const transferSrc = readSrc('src/components/stages/WorkerTransferPage.jsx');
+  assert.match(transferSrc, /filterRecordsByDateRange\(\s*allTransferEntries,\s*historyFromDate,\s*historyToDate,\s*tr\s*=>\s*tr\.transferredAt/);
+
+  const hrPhotosSrc = readSrc('src/components/stages/HrPhotoDownloadsPage.jsx');
+  assert.match(hrPhotosSrc, /filterWorkersByDateRange\(\s*workers,\s*fromDate,\s*toDate,\s*\{\s*dateBasis\s*\}/);
 });
 
 test('Registration submission, BFCache guard, and non-blocking Fabric flush regressions are preserved', () => {

@@ -141,6 +141,14 @@ test('filterWorkersByDateRange and filterRecordsByDateRange filter accurately by
     filterRecordsByDateRange([{ id: 'L1', timestamp: '2026-12-08T12:00:00Z' }, { id: 'L2', timestamp: '2026-12-10T08:00:00Z' }], '2026-12-10', '2026-12-10').map(r => r.id),
     ['L2']
   );
+  assert.deepEqual(
+    filterRecordsByDateRange([{ id: 'TR1', transferredAt: '2026-12-15T09:16:40Z' }], '', '', r => r.transferredAt).map(r => r.id),
+    ['TR1']
+  );
+  assert.deepEqual(
+    filterRecordsByDateRange([{ id: 'TR1', transferredAt: '2026-12-15T09:16:40Z' }], '2026-12-15', '2026-12-15', r => r.transferredAt).map(r => r.id),
+    ['TR1']
+  );
 });
 
 test('outbox reconciliation matches server-confirmed registrations and computes exponential retry backoff', () => {
