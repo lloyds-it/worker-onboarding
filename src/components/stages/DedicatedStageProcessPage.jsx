@@ -18,6 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META, ROLES, ROLE_LABELS } from '../../types/constants';
 import { formatTimestamp, formatDuration } from '../../services/validationService';
+import { buildWorkerSearchKeywords } from '../../services/workerSearchUtils';
 import { Step1HR } from './Step1HR';
 import { Step2Medical } from './Step2Medical';
 import { Step3Safety } from './Step3Safety';
@@ -250,10 +251,10 @@ export const DedicatedStageProcessPage = ({ worker: propWorker, onSelectWorker, 
                   width: 'min(100%, 275px)',
                   fontWeight: 600
                 }}
-                searchPlaceholder="Search worker name or ID..."
+                searchPlaceholder="Search by Employee ID, previous ID, or name..."
               >
                 {switcherWorkers.map(w => (
-                  <option key={w.id} value={w.id}>
+                  <option key={w.id} value={w.id} data-keywords={buildWorkerSearchKeywords(w)}>
                     {w.assignedWorkerId || w.id} — {w.hr?.fullName} ({STAGE_META[w.stage]?.label || `Stage ${w.stage}`})
                   </option>
                 ))}

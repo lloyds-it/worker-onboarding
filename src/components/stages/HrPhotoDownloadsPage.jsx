@@ -4,6 +4,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { STAGE_META } from '../../types/constants';
 import { hasWorkerPhoto, hasWorkerAadhaarDoc } from '../../services/validationService';
 import { filterWorkersByDateRange } from '../../services/dateFilterUtils';
+import { doesWorkerMatchSearch, searchAndRankWorkers } from '../../services/workerSearchUtils';
 import { apiGetWorkerPhotos, apiGetWorkerAadhaarDoc } from '../../services/apiService';
 import { buildZipBlob, sanitizeZipFilename } from '../../services/zipExport';
 import { WorkerPhotoLightbox, downloadWorkerPhoto } from '../common/WorkerPhotoLightbox';
@@ -45,29 +46,14 @@ export const HrPhotoDownloadsPage = () => {
 
   const filteredWorkers = useMemo(() => {
     const dateFiltered = filterWorkersByDateRange(workers, fromDate, toDate, { dateBasis });
-    const q = searchQuery.trim().toLowerCase();
-    const qCompact = q.replace(/\s+/g, '');
-
-    return dateFiltered.filter(w => {
+    const scoped = dateFiltered.filter(w => {
       if (selectedContractor !== 'ALL' && w.hr?.contractorName !== selectedContractor) return false;
       if (stageFilter !== 'ALL' && String(w.stage) !== String(stageFilter)) return false;
       if (mediaFilter === 'HAS_PHOTO' && !hasWorkerPhoto(w)) return false;
       if (mediaFilter === 'HAS_AADHAAR' && !hasWorkerAadhaarDoc(w)) return false;
-      if (q) {
-        const hay = [
-          w.id,
-          w.assignedWorkerId,
-          w.hr?.fullName,
-          w.hr?.contractorName,
-          w.hr?.tokenNumber,
-          w.hr?.mobileNumber,
-          w.hr?.trade
-        ].join(' ').toLowerCase();
-        const govCompact = String(w.hr?.idProofRef || '').toLowerCase().replace(/\s+/g, '');
-        if (!hay.includes(q) && (!qCompact || !govCompact.includes(qCompact))) return false;
-      }
-      return true;
+      return doesWorkerMatchSearch(w, searchQuery);
     });
+    return searchQuery.trim() ? searchAndRankWorkers(scoped, searchQuery) : scoped;
   }, [workers, fromDate, toDate, dateBasis, searchQuery, selectedContractor, stageFilter, mediaFilter]);
 
   useEffect(() => {

@@ -11,6 +11,7 @@ import { WorkerTable } from './components/dashboard/WorkerTable';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { Toast } from './components/common/Toast';
 import { ROLES, ROLE_LABELS, STAGES } from './types/constants';
+import { getWorkerEmployeeIds } from './services/workerSearchUtils';
 
 // Lazily-loaded views for zero-latency initial bundle
 const DepartmentDashboards = lazy(() => import('./components/admin/DepartmentDashboards').then(m => ({ default: m.DepartmentDashboards })));
@@ -260,20 +261,28 @@ const AppContent = () => {
         return;
       }
 
+      const findWorkerByRouteParam = (targetParam) => {
+        if (!targetParam) return null;
+        const cleanParam = decodeURIComponent(String(targetParam)).trim().toUpperCase();
+        return workers.find(w =>
+          getWorkerEmployeeIds(w).some(idVal => idVal.toUpperCase() === cleanParam)
+        ) || null;
+      };
+
       setActiveView(targetView);
       if (route === 'process' && workers && workers.length > 0) {
         const match = param
-          ? workers.find(w => w.id === param || w.assignedWorkerId === param)
+          ? findWorkerByRouteParam(param)
           : (processingWorker || activeWorker || workers[0]);
         if (match) setProcessingWorker(match);
       } else if (route === 'induction' && workers && workers.length > 0) {
         const match = param
-          ? workers.find(w => w.id === param || w.assignedWorkerId === param)
+          ? findWorkerByRouteParam(param)
           : (documentWorker || activeWorker || workers[0]);
         if (match) setDocumentWorker(match);
       } else if (route === 'idcard' && workers && workers.length > 0) {
         const match = param
-          ? workers.find(w => w.id === param || w.assignedWorkerId === param)
+          ? findWorkerByRouteParam(param)
           : (idCardWorker || activeWorker || workers[0]);
         if (match) setIdCardWorker(match);
       } else if (route === 'departments' && param && currentRole === ROLES.ADMIN) {
@@ -410,6 +419,10 @@ const AppContent = () => {
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebarCollapse={handleToggleSidebarCollapse}
           onToggleMobileSidebar={() => setIsMobileSidebarOpen(prev => !prev)}
+          activeView={renderedView}
+          onNavigateToPipeline={() => navigate(currentRole === ROLES.CONTRACTOR ? 'contractor_portal' : 'pipeline')}
+          onOpenProcessWorker={canRoleAccessView(currentRole, 'process_worker') ? handleStartProcessWorker : null}
+          onOpenIdCard={(currentRole === ROLES.ADMIN || currentRole === ROLES.HR) ? handleOpenIdCard : null}
         />
 
         <main className="page-body">
@@ -561,6 +574,10 @@ const AppContent = () => {
                 currentRole === ROLES.ADMIN ? (
                   <PrintableInductionDoc
                     worker={documentWorker || activeWorker || (workers && workers.length > 0 ? workers[0] : null)}
+                    onSelectWorker={(w) => {
+                      setDocumentWorker(w);
+                      navigate('induction_doc', w.id);
+                    }}
                     onBack={() => navigate('pipeline')}
                     onGenerateIdCard={handleOpenIdCard}
                   />

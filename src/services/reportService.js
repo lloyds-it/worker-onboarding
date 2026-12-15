@@ -2,6 +2,7 @@
 import { exportAoaToExcelFile } from './excelExport';
 import { STAGES, CAMPS, CAMP_HIERARCHY, PPE_ITEMS } from '../types/constants';
 import { formatTimestamp, formatDuration, isMedicalFitForNextStage, hasWorkerPhoto } from './validationService';
+import { doesWorkerMatchSearch, searchAndRankWorkers } from './workerSearchUtils';
 
 const formatDurationMs = (ms) => {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -741,7 +742,7 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
   const toMs = toDate ? new Date(`${toDate}T23:59:59.999`).getTime() : null;
   const q = String(searchQuery || '').trim().toLowerCase();
 
-  return (workers || []).filter((w) => {
+  const filteredList = (workers || []).filter((w) => {
     if (!hasStageRecord(w, reportStage)) return false;
 
     // Date range filter against the stage's recorded date/timestamp
@@ -752,23 +753,9 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
       if (toMs !== null && actMs > toMs) return false;
     }
 
-    // Free-text search
-    if (q) {
-      const hay = [
-        w.id,
-        w.assignedWorkerId,
-        w.hr?.tokenNumber,
-        w.hr?.fullName,
-        w.hr?.fatherHusbandName,
-        w.hr?.mobileNumber,
-        w.hr?.idProofRef,
-        w.hr?.contractorName,
-        w.hr?.contractorCode
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      if (!hay.includes(q)) return false;
+    // Free-text search (supports Employee ID, previous transfer IDs, IT/CWMS IDs, name, Aadhaar, mobile)
+    if (q && !doesWorkerMatchSearch(w, q)) {
+      return false;
     }
 
     if (contractor !== 'ALL' && w.hr?.contractorName !== contractor) return false;
@@ -826,6 +813,8 @@ export const filterWorkersForStageReport = (workers = [], reportStage = 'ALL', f
 
     return true;
   });
+
+  return q ? searchAndRankWorkers(filteredList, q) : filteredList;
 };
 
 export const exportStageReportToCSV = (workers = [], reportStage = 'ALL') => {

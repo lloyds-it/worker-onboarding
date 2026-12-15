@@ -5,6 +5,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META } from '../../types/constants';
 import { formatTimestamp } from '../../services/validationService';
 import { filterWorkersByDateRange } from '../../services/reportService';
+import { searchAndRankWorkers } from '../../services/workerSearchUtils';
 import { Step1HR } from './Step1HR';
 import { SubmittedHrSummary } from './SubmittedHrSummary';
 import { WorkerQrCode } from '../common/WorkerQrCode';
@@ -55,24 +56,8 @@ export const ContractorPortalPage = () => {
       dateBasis,
       role: 'CONTRACTOR'
     });
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return dateScoped;
-    return dateScoped.filter(w => {
-      const hay = [
-        w.id,
-        w.assignedWorkerId,
-        w.hr?.tokenNumber,
-        w.hr?.fullName,
-        w.hr?.mobileNumber,
-        w.hr?.idProofRef,
-        w.hr?.contractorName,
-        w.hr?.trade
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
-    });
+    if (!searchQuery.trim()) return dateScoped;
+    return searchAndRankWorkers(dateScoped, searchQuery);
   }, [mySubmissions, searchQuery, fromDate, toDate, dateBasis]);
 
   const pendingCount = mySubmissions.filter(w => w.stage === STAGES.HR).length;

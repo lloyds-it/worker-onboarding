@@ -6,6 +6,13 @@ import { filterWorkersByDateRange, filterRecordsByDateRange } from '../src/servi
 import { findMatchingServerWorkerForOutboxItem, computeNextOutboxRetryAt } from '../src/services/outboxService.js';
 import { buildWorkerQrPayload } from '../src/services/qrService.js';
 import { buildZipBytes, computeCrc32 } from '../src/services/zipExport.js';
+import {
+  getWorkerEmployeeIds,
+  doesWorkerMatchEmployeeId,
+  doesWorkerMatchSearch,
+  getMatchedPreviousEmployeeId,
+  searchAndRankWorkers
+} from '../src/services/workerSearchUtils.js';
 
 test('generateEmployeeId increments sequence per contractor + location prefix', () => {
   const workers = [
@@ -275,4 +282,46 @@ test('resolveAutoWorkingLocation prioritizes selected Division, then CWMS Site, 
     }),
     'BHQ MALLAMPAHADI'
   );
+});
+
+test('workerSearchUtils matches current, CWMS, system, and historical transfer Employee IDs and ranks exact matches first', () => {
+  const transferredWorker = {
+    id: 'WRK-2026-101',
+    assignedWorkerId: 'NEWC150025',
+    it: { cwmsEmpCode: 'CWMS9981' },
+    transferHistory: [
+      { previousEmployeeId: 'OLDC150009', newEmployeeId: 'NEWC150025' }
+    ],
+    hr: { fullName: 'Raju Kumar', mobileNumber: '9876543210', contractorName: 'New Vendor' }
+  };
+  const prefixWorker = {
+    id: 'WRK-2026-102',
+    assignedWorkerId: 'OLDC1500091',
+    hr: { fullName: 'Prefix Candidate', contractorName: 'Old Vendor' }
+  };
+  const unrelatedWorker = {
+    id: 'WRK-2026-103',
+    assignedWorkerId: 'XYZ150003',
+    hr: { fullName: 'Other Worker', contractorName: 'Third Vendor' }
+  };
+
+  const allIds = getWorkerEmployeeIds(transferredWorker);
+  assert.deepEqual(allIds, ['NEWC150025', 'WRK-2026-101', 'CWMS9981', 'OLDC150009']);
+
+  // Space- and case-insensitive Employee ID match + CWMS code + historical ID match
+  assert.equal(doesWorkerMatchEmployeeId(transferredWorker, 'newc 150025'), true);
+  assert.equal(doesWorkerMatchEmployeeId(transferredWorker, 'cwms9981'), true);
+  assert.equal(doesWorkerMatchEmployeeId(transferredWorker, 'OLDC150009'), true);
+  assert.equal(doesWorkerMatchEmployeeId(transferredWorker, 'NOTFOUND999'), false);
+  assert.equal(getMatchedPreviousEmployeeId(transferredWorker, 'OLDC150009'), 'OLDC150009');
+  assert.equal(getMatchedPreviousEmployeeId(transferredWorker, 'NEWC150025'), '');
+
+  // Ranking puts exact match (historical or current) ahead of longer prefix ID
+  const ranked = searchAndRankWorkers([prefixWorker, unrelatedWorker, transferredWorker], 'oldc150009');
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].id, 'WRK-2026-101');
+  assert.equal(ranked[1].id, 'WRK-2026-102');
+
+  // Empty search does not filter out records
+  assert.equal(doesWorkerMatchSearch(unrelatedWorker, ''), true);
 });

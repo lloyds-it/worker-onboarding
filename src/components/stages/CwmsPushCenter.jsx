@@ -19,6 +19,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { ROLES, STAGES, STAGE_META } from '../../types/constants';
 import { CWMS_SITES } from '../../types/cwmsMasters';
 import { filterWorkersByDateRange, filterRecordsByDateRange } from '../../services/reportService';
+import { doesWorkerMatchSearch } from '../../services/workerSearchUtils';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { DateFilterBar } from '../common/DateFilterBar';
 
@@ -142,17 +143,9 @@ export const CwmsPushCenter = () => {
       if (siteFilter !== 'ALL' && wSite !== siteFilter) return false;
 
       if (q) {
-        const hay = [
-          w.assignedWorkerId,
-          w.id,
-          w.hr?.fullName,
-          w.hr?.tokenNumber,
-          w.hr?.mobileNumber,
-          w.hr?.contractorName,
-          w.hr?.contractorCode,
-          w.it?.cwmsLastMessage
-        ].join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
+        const matchWorker = doesWorkerMatchSearch(w, q);
+        const matchMsg = String(w.it?.cwmsLastMessage || '').toLowerCase().includes(q);
+        if (!matchWorker && !matchMsg) return false;
       }
       return true;
     });

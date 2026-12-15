@@ -18,6 +18,7 @@ import { TRADES, SAFETY_TOPICS, PPE_ITEMS } from '../../types/constants';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
 import { getWorkerMissingDetails, getMedicalFitnessMeta } from '../../services/validationService';
+import { buildWorkerSearchKeywords } from '../../services/workerSearchUtils';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 
@@ -114,7 +115,7 @@ const getLocalizedCopy = (langCode) => {
   };
 };
 
-export const PrintableInductionDoc = ({ worker: propWorker, onBack, onGenerateIdCard }) => {
+export const PrintableInductionDoc = ({ worker: propWorker, onSelectWorker, onBack, onGenerateIdCard }) => {
   const { users = [] } = useAuth();
   const { workers = [], ensureWorkerPhotos } = useWorkers();
   const worker = (propWorker?.id && workers.find(w => w.id === propWorker.id)) || propWorker;
@@ -177,14 +178,47 @@ export const PrintableInductionDoc = ({ worker: propWorker, onBack, onGenerateId
       {/* Action Toolbar (Hidden in Print) */}
       <div className="no-print" style={{
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '0.75rem',
         marginBottom: '1.5rem'
       }}>
-        <button className="btn btn-secondary" onClick={onBack}>
-          <ArrowLeft size={16} />
-          <span>Back to Workspace</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" onClick={onBack}>
+            <ArrowLeft size={16} />
+            <span>Back to Workspace</span>
+          </button>
+
+          {workers.length > 0 && onSelectWorker && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <label htmlFor="worker-picker-induction" style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                Select Worker:
+              </label>
+              <SearchableSelect
+                id="worker-picker-induction"
+                className="form-select"
+                style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem', width: 'min(100%, 280px)' }}
+                value={worker.id}
+                onChange={(e) => {
+                  const chosen = workers.find(w => w.id === e.target.value);
+                  if (chosen) onSelectWorker(chosen);
+                }}
+                searchPlaceholder="Search by Employee ID, name, mobile..."
+              >
+                {workers.map(w => (
+                  <option
+                    key={w.id}
+                    value={w.id}
+                    data-keywords={buildWorkerSearchKeywords(w)}
+                  >
+                    {(w.assignedWorkerId || w.id)} — {w.hr?.fullName || 'Unnamed'} ({w.hr?.contractorName || 'Contractor'})
+                  </option>
+                ))}
+              </SearchableSelect>
+            </div>
+          )}
+        </div>
 
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: '220px' }}>

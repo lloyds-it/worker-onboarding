@@ -31,6 +31,7 @@ import { CWMS_CATEGORIES, CWMS_DIVISIONS } from '../../types/cwmsMasters';
 import { STAGES } from '../../types/constants';
 import { hasWorkerPhoto } from '../../services/validationService';
 import { getWorkerMissingDetails } from '../../services/validationService';
+import { doesWorkerMatchSearch, buildWorkerSearchKeywords } from '../../services/workerSearchUtils';
 
 const toUpperSafe = (val, fallback = '') => String(val || fallback).trim().toUpperCase();
 
@@ -247,8 +248,7 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
       if (batchFilterMode === 'WITH_PHOTO' && !hasWorkerPhoto(w)) return false;
       if (!q) return true;
       const divLoc = resolveWorkerDivisionWorkLocation(w, dropdownMasters);
-      const haystack = `${w.id || ''} ${w.assignedWorkerId || ''} ${w.hr?.fullName || ''} ${w.hr?.contractorName || ''} ${w.hr?.trade || ''} ${divLoc}`.toLowerCase();
-      return haystack.includes(q);
+      return doesWorkerMatchSearch(w, q) || divLoc.toLowerCase().includes(q);
     });
   }, [workers, batchSearch, batchFilterMode, dropdownMasters]);
 
@@ -657,12 +657,12 @@ export const TemporaryGatePassIdCard = ({ initialWorker, initialBatchIds = [], o
               style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem', width: 'min(100%, 260px)' }}
               value={selectedWorkerId || ''}
               onChange={handleWorkerChange}
-              searchPlaceholder="Search worker name or ID..."
+              searchPlaceholder="Search by Employee ID, previous ID, or name..."
             >
               {workers.map(w => {
                 const wComp = getWorkerMissingDetails(w);
                 return (
-                  <option key={w.id} value={w.id}>
+                  <option key={w.id} value={w.id} data-keywords={buildWorkerSearchKeywords(w)}>
                     {w.hr?.fullName || w.id} ({w.assignedWorkerId || w.id}) {wComp.isComplete ? '✔ (Complete)' : `⚠️ (${wComp.totalMissing} missing)`}
                   </option>
                 );

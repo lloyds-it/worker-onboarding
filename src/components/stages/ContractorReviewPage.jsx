@@ -15,6 +15,7 @@ import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META } from '../../types/constants';
 import { formatTimestamp, validateHRStep } from '../../services/validationService';
 import { filterWorkersByDateRange } from '../../services/reportService';
+import { doesWorkerMatchSearch } from '../../services/workerSearchUtils';
 import { Step1HR } from './Step1HR';
 import { DateFilterBar } from '../common/DateFilterBar';
 
@@ -58,27 +59,8 @@ export const ContractorReviewPage = ({ onBack }) => {
       ? pendingWorkers
       : (reviewTab === 'ACCEPTED' ? acceptedWorkers : dateScopedContractorWorkers);
 
-    const q = searchQuery.trim().toLowerCase();
-    const searched = q
-      ? base.filter(w => {
-        const hay = [
-          w.id,
-          w.assignedWorkerId,
-          w.hr?.tokenNumber,
-          w.hr?.fullName,
-          w.hr?.fatherHusbandName,
-          w.hr?.mobileNumber,
-          w.hr?.idProofRef,
-          w.hr?.contractorName,
-          w.hr?.contractorCode,
-          w.hr?.trade,
-          w.hr?.submittedBy
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        return hay.includes(q);
-      })
+    const searched = searchQuery.trim()
+      ? base.filter(w => doesWorkerMatchSearch(w, searchQuery))
       : base;
 
     const dir = sortConfig.direction === 'asc' ? 1 : -1;

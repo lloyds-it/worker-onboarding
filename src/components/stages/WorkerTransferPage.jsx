@@ -21,6 +21,7 @@ import { STAGES, STAGE_META } from '../../types/constants';
 import { CWMS_DIVISIONS, CWMS_SITES } from '../../types/cwmsMasters';
 import { generateEmployeeId, formatTimestamp, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { filterRecordsByDateRange } from '../../services/dateFilterUtils';
+import { searchAndRankWorkers, buildWorkerSearchKeywords } from '../../services/workerSearchUtils';
 import { exportAoaToExcelFile } from '../../services/excelExport';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { DateFilterBar } from '../common/DateFilterBar';
@@ -95,22 +96,8 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
   );
 
   const matchingWorkers = useMemo(() => {
-    const q = workerSearch.trim().toLowerCase();
-    const qCompact = q.replace(/\s+/g, '');
-    if (!q) return workers;
-    return workers.filter(w => {
-      const govCompact = String(w?.hr?.idProofRef || '').toLowerCase().replace(/\s+/g, '');
-      const hay = [
-        w.id,
-        w.assignedWorkerId,
-        w.hr?.fullName,
-        w.hr?.contractorName,
-        w.hr?.contractorCode,
-        w.hr?.mobileNumber,
-        w.hr?.tokenNumber
-      ].join(' ').toLowerCase();
-      return hay.includes(q) || (qCompact && govCompact.includes(qCompact));
-    });
+    if (!workerSearch.trim()) return workers;
+    return searchAndRankWorkers(workers, workerSearch);
   }, [workers, workerSearch]);
 
   const selectedWorker = useMemo(() => {
@@ -535,7 +522,7 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
                     <option value="">-- No Matching Workers --</option>
                   ) : (
                     matchingWorkers.map(w => (
-                      <option key={w.id} value={w.id}>
+                      <option key={w.id} value={w.id} data-keywords={buildWorkerSearchKeywords(w)}>
                         {(w.assignedWorkerId || w.id)} — {w.hr?.fullName || 'Unnamed'} ({w.hr?.contractorName || 'No Contractor'}) [{STAGE_META[w.stage]?.title || `Stage ${w.stage}`}]
                       </option>
                     ))

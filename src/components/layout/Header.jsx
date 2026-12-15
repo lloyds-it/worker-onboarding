@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Search,
   LogOut,
@@ -21,21 +21,37 @@ import {
   Briefcase,
   Menu,
   Clock,
-  X
+  X,
+  CreditCard,
+  ArrowRight
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useWorkers } from '../../context/WorkerContext';
-import { ROLE_LABELS, ROLES } from '../../types/constants';
+import { ROLE_LABELS, ROLES, STAGE_META } from '../../types/constants';
+import {
+  searchAndRankWorkers,
+  scoreWorkerSearchMatch,
+  getMatchedPreviousEmployeeId
+} from '../../services/workerSearchUtils';
 import { ChangePasswordModal } from '../common/ChangePasswordModal';
 import { DigitalSignatureModal } from '../common/DigitalSignatureModal';
 import logoMetals from '../../assets/logo_metals.png';
 import logoInfra from '../../assets/logo_infra.png';
 
-export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, onToggleMobileSidebar }) => {
+export const Header = ({
+  isSidebarCollapsed = false,
+  onToggleSidebarCollapse,
+  onToggleMobileSidebar,
+  activeView = '',
+  onNavigateToPipeline,
+  onOpenProcessWorker,
+  onOpenIdCard
+}) => {
   const { currentRole, currentUser, logout } = useAuth();
   const { toggleTheme, isDark } = useTheme();
   const {
+    workers = [],
     searchQuery,
     setSearchQuery,
     refreshWorkers,
@@ -51,10 +67,24 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
   const [showDbPopover, setShowDbPopover] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showSignatureModal, setShowSignatureModal] = useState(false);
+  const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(0);
   const dropdownRef = useRef(null);
   const dbStatusRef = useRef(null);
+  const quickSearchRef = useRef(null);
 
-  // Close dropdown and status popover on outside click or Escape key
+  const quickSearchMatches = useMemo(() => {
+    if (!String(searchQuery || '').trim()) return [];
+    return searchAndRankWorkers(workers, searchQuery);
+  }, [workers, searchQuery]);
+
+  const topQuickMatches = useMemo(() => quickSearchMatches.slice(0, 10), [quickSearchMatches]);
+
+  useEffect(() => {
+    setHighlightIdx(0);
+  }, [searchQuery]);
+
+  // Close dropdown, quick search, and status popover on outside click or Escape key
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
@@ -63,14 +93,18 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
       if (dbStatusRef.current && !dbStatusRef.current.contains(e.target)) {
         setShowDbPopover(false);
       }
+      if (quickSearchRef.current && !quickSearchRef.current.contains(e.target)) {
+        setIsQuickSearchOpen(false);
+      }
     };
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setIsDropdownOpen(false);
         setShowDbPopover(false);
+        setIsQuickSearchOpen(false);
       }
     };
-    if (isDropdownOpen || showDbPopover) {
+    if (isDropdownOpen || showDbPopover || isQuickSearchOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
       document.addEventListener('keydown', handleKeyDown);
     }
@@ -78,7 +112,46 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isDropdownOpen, showDbPopover]);
+  }, [isDropdownOpen, showDbPopover, isQuickSearchOpen]);
+
+  const handleSelectQuickWorker = (worker) => {
+    if (!worker) return;
+    setIsQuickSearchOpen(false);
+    if (onOpenProcessWorker) {
+      onOpenProcessWorker(worker);
+    } else if (onNavigateToPipeline) {
+      onNavigateToPipeline();
+    }
+  };
+
+  const handleQuickSearchKeyDown = (e) => {
+    const hasQuery = Boolean(String(searchQuery || '').trim());
+    if (!hasQuery) return;
+
+    if (e.key === 'ArrowDown' && topQuickMatches.length > 0) {
+      e.preventDefault();
+      setIsQuickSearchOpen(true);
+      setHighlightIdx(prev => (prev + 1) % topQuickMatches.length);
+      return;
+    }
+    if (e.key === 'ArrowUp' && topQuickMatches.length > 0) {
+      e.preventDefault();
+      setIsQuickSearchOpen(true);
+      setHighlightIdx(prev => (prev - 1 + topQuickMatches.length) % topQuickMatches.length);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = topQuickMatches[highlightIdx] || topQuickMatches[0];
+      const topScore = target ? scoreWorkerSearchMatch(target, searchQuery) : 0;
+      if (target && (quickSearchMatches.length === 1 || topScore >= 850 || highlightIdx > 0)) {
+        handleSelectQuickWorker(target);
+      } else if (onNavigateToPipeline && activeView !== 'pipeline') {
+        setIsQuickSearchOpen(false);
+        onNavigateToPipeline();
+      }
+    }
+  };
 
   const getRoleBadgeStyle = (role) => {
     switch (role) {
@@ -161,26 +234,205 @@ export const Header = ({ isSidebarCollapsed = false, onToggleSidebarCollapse, on
 
           {/* Global Quick Search (hidden on KPI-only Leadership login) */}
           {currentRole !== ROLES.LEADERSHIP && (
-            <div className="header-search-box">
+            <div ref={quickSearchRef} className="header-search-box" style={{ position: 'relative' }}>
               <Search size={16} className="search-icon" aria-hidden="true" />
               <input
                 id="worker-quick-search"
                 type="text"
-                aria-label="Quick search workers by name, employee ID, Aadhaar, or contractor"
-                placeholder="Search by name, Emp ID, Aadhaar, contractor..."
+                aria-label="Quick search workers by employee ID, name, Aadhaar, or contractor"
+                aria-expanded={isQuickSearchOpen && Boolean(String(searchQuery || '').trim())}
+                aria-controls="worker-quick-search-results"
+                placeholder="Search by Emp ID, name, Aadhaar, contractor..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onFocus={() => {
+                  if (String(searchQuery || '').trim()) setIsQuickSearchOpen(true);
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  setIsQuickSearchOpen(Boolean(val.trim()));
+                }}
+                onKeyDown={handleQuickSearchKeyDown}
               />
               {searchQuery && (
                 <button
                   type="button"
                   className="search-clear-btn"
-                  onClick={() => setSearchQuery('')}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setIsQuickSearchOpen(false);
+                  }}
                   title="Clear search"
                   aria-label="Clear search"
                 >
                   <X size={14} />
                 </button>
+              )}
+
+              {isQuickSearchOpen && Boolean(String(searchQuery || '').trim()) && (
+                <div
+                  id="worker-quick-search-results"
+                  role="region"
+                  aria-label="Employee ID Quick Search Results"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    left: 0,
+                    width: 'min(92vw, 480px)',
+                    maxHeight: 'min(70vh, 420px)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border-medium)',
+                    borderRadius: 'var(--radius-md)',
+                    boxShadow: 'var(--shadow-lg)',
+                    zIndex: 'var(--z-dropdown, 400)',
+                    overflow: 'hidden'
+                  }}
+                >
+                  <div style={{
+                    padding: '0.55rem 0.85rem',
+                    borderBottom: '1px solid var(--border-light)',
+                    backgroundColor: 'var(--bg-surface-subtle)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    fontSize: '0.75rem',
+                    color: 'var(--text-secondary)',
+                    fontWeight: 700
+                  }}>
+                    <span>
+                      {quickSearchMatches.length} matching employee{quickSearchMatches.length === 1 ? '' : 's'}
+                    </span>
+                    {onNavigateToPipeline && quickSearchMatches.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsQuickSearchOpen(false);
+                          onNavigateToPipeline();
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--brand-primary)',
+                          fontWeight: 700,
+                          fontSize: '0.74rem',
+                          cursor: 'pointer',
+                          minHeight: '32px',
+                          padding: '0 0.25rem'
+                        }}
+                      >
+                        <span>View all in Pipeline</span>
+                        <ArrowRight size={13} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ overflowY: 'auto', maxHeight: '340px' }}>
+                    {topQuickMatches.length === 0 ? (
+                      <div style={{ padding: '1.25rem', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        No employee matches &ldquo;{searchQuery}&rdquo;. Try Employee ID, previous ID, name, token, Aadhaar, or mobile.
+                      </div>
+                    ) : (
+                      topQuickMatches.map((w, idx) => {
+                        const matchedPrevId = getMatchedPreviousEmployeeId(w, searchQuery);
+                        const stageMeta = STAGE_META[w.stage] || {};
+                        const isHighlighted = idx === highlightIdx;
+                        return (
+                          <div
+                            key={w.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              padding: '0.35rem 0.55rem',
+                              borderBottom: '1px solid var(--border-light)',
+                              backgroundColor: isHighlighted ? 'var(--bg-surface-subtle)' : 'transparent'
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectQuickWorker(w)}
+                              onMouseEnter={() => setHighlightIdx(idx)}
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                textAlign: 'left',
+                                border: 'none',
+                                background: 'transparent',
+                                cursor: 'pointer',
+                                padding: '0.4rem 0.35rem',
+                                minHeight: '44px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.2rem'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                <span style={{
+                                  fontFamily: 'var(--font-family-mono)',
+                                  fontWeight: 800,
+                                  fontSize: '0.76rem',
+                                  color: 'var(--brand-primary)',
+                                  backgroundColor: 'rgba(232, 35, 41, 0.08)',
+                                  padding: '0.12rem 0.45rem',
+                                  borderRadius: '4px'
+                                }}>
+                                  {w.assignedWorkerId || w.id}
+                                </span>
+                                {matchedPrevId && (
+                                  <span style={{
+                                    fontFamily: 'var(--font-family-mono)',
+                                    fontSize: '0.68rem',
+                                    color: 'var(--warning-text)',
+                                    backgroundColor: 'var(--warning-bg)',
+                                    padding: '0.1rem 0.4rem',
+                                    borderRadius: '4px',
+                                    fontWeight: 700
+                                  }}>
+                                    Prev ID: {matchedPrevId}
+                                  </span>
+                                )}
+                                <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                                  {w.hr?.fullName || 'Unnamed Worker'}
+                                </span>
+                                <span className={`badge badge-${stageMeta.badge || 'neutral'}`} style={{ fontSize: '0.65rem', marginLeft: 'auto' }}>
+                                  {stageMeta.label || `Stage ${w.stage}`}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                <span>{w.hr?.contractorName || 'No Contractor'}</span>
+                                {w.hr?.trade && <span>• {w.hr.trade}</span>}
+                                {w.hr?.mobileNumber && <span>• {w.hr.mobileNumber}</span>}
+                              </div>
+                            </button>
+
+                            {onOpenIdCard && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                title="Open Temporary Gate Pass ID Card"
+                                aria-label={`Open ID card for ${w.assignedWorkerId || w.hr?.fullName || w.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setIsQuickSearchOpen(false);
+                                  onOpenIdCard(w);
+                                }}
+                                style={{ minHeight: '44px', padding: '0.35rem 0.55rem', fontSize: '0.72rem', flexShrink: 0 }}
+                              >
+                                <CreditCard size={14} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           )}

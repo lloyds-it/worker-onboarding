@@ -34,6 +34,11 @@ import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META, ROLES } from '../../types/constants';
 import { formatTimestamp, formatDuration, getMedicalFitnessMeta } from '../../services/validationService';
 import { filterWorkersByDateRange } from '../../services/reportService';
+import {
+  doesWorkerMatchEmployeeId,
+  doesWorkerMatchSearch,
+  scoreWorkerSearchMatch
+} from '../../services/workerSearchUtils';
 import { WorkerQrCode } from '../common/WorkerQrCode';
 import { WorkerPhotoLightbox } from '../common/WorkerPhotoLightbox';
 import { AadhaarDocUpload } from '../common/AadhaarDocUpload';
@@ -209,37 +214,17 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const pendingCount = dateScopedWorkers.filter(w => canProcessWorker(w)).length;
   const completedByStageCount = dateScopedWorkers.filter(w => isStageCompletedForRole(w, currentRole)).length;
 
-  // 2. Filter by queue tab / Admin stage filter, global search, and column bar filters
-  const filteredWorkers = dateScopedWorkers.filter(w => {
-    if (currentRole === ROLES.ADMIN) {
-      if (selectedStageFilter !== 'ALL' && w.stage !== selectedStageFilter) return false;
-    } else {
-      if (stageQueueTab === 'PENDING' && !canProcessWorker(w)) return false;
-      if (stageQueueTab === 'COMPLETED' && !isStageCompletedForRole(w, currentRole)) return false;
+  // 2. Match global search & column bar filters across date-scoped records first
+  const activeQuery = (searchQuery || searchInput).trim();
+  const activeIdColQuery = colFilters.workerId.trim();
+
+  const matchesSearchAndColumns = (w) => {
+    if (activeQuery && !doesWorkerMatchSearch(w, activeQuery)) {
+      return false;
     }
 
-    const activeQuery = (searchQuery || searchInput).trim();
-    if (activeQuery) {
-      const q = activeQuery.toLowerCase();
-      const qCompact = q.replace(/\s+/g, '');
-      const matchName = w.hr?.fullName?.toLowerCase().includes(q);
-      const matchId = w.assignedWorkerId?.toLowerCase().includes(q) || w.id?.toLowerCase().includes(q);
-      const matchToken = String(w.hr?.tokenNumber || '').toLowerCase().includes(q);
-      const matchAadhaar = qCompact
-        ? String(w.hr?.idProofRef || '').toLowerCase().replace(/\s+/g, '').includes(qCompact)
-        : false;
-      const matchContractor = w.hr?.contractorName?.toLowerCase().includes(q);
-      const matchTrade = w.hr?.trade?.toLowerCase().includes(q);
-      const matchMobile = w.hr?.mobileNumber?.includes(q);
-      if (!(matchName || matchId || matchToken || matchAadhaar || matchContractor || matchTrade || matchMobile)) {
-        return false;
-      }
-    }
-
-    if (colFilters.workerId.trim()) {
-      const f = colFilters.workerId.trim().toLowerCase();
-      const hay = `${w.assignedWorkerId || ''} ${w.id || ''}`.toLowerCase();
-      if (!hay.includes(f)) return false;
+    if (activeIdColQuery && !doesWorkerMatchEmployeeId(w, activeIdColQuery)) {
+      return false;
     }
     if (colFilters.tokenNumber.trim()) {
       const f = colFilters.tokenNumber.trim().toLowerCase();
@@ -298,9 +283,33 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     }
 
     return true;
+  };
+
+  const searchAndColumnMatchedAll = dateScopedWorkers.filter(matchesSearchAndColumns);
+  const tabFilteredWorkers = searchAndColumnMatchedAll.filter(w => {
+    if (currentRole === ROLES.ADMIN) {
+      if (selectedStageFilter !== 'ALL' && w.stage !== selectedStageFilter) return false;
+    } else {
+      if (stageQueueTab === 'PENDING' && !canProcessWorker(w)) return false;
+      if (stageQueueTab === 'COMPLETED' && !isStageCompletedForRole(w, currentRole)) return false;
+    }
+    return true;
   });
 
+  const isCrossTabSearchFallback = Boolean(
+    (activeQuery || activeIdColQuery) &&
+    tabFilteredWorkers.length === 0 &&
+    searchAndColumnMatchedAll.length > 0 &&
+    (currentRole === ROLES.ADMIN ? selectedStageFilter !== 'ALL' : stageQueueTab !== 'ALL')
+  );
+  const filteredWorkers = isCrossTabSearchFallback ? searchAndColumnMatchedAll : tabFilteredWorkers;
+  const rankQuery = activeIdColQuery || activeQuery;
+
   const sortedWorkers = [...filteredWorkers].sort((a, b) => {
+    if (rankQuery && sortConfig.key === 'createdAt' && sortConfig.direction === 'desc') {
+      const scoreDiff = scoreWorkerSearchMatch(b, rankQuery) - scoreWorkerSearchMatch(a, rankQuery);
+      if (scoreDiff !== 0) return scoreDiff;
+    }
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
     const cmp = (va, vb) => String(va || '').localeCompare(String(vb || ''), undefined, { numeric: true, sensitivity: 'base' }) * dir;
     switch (sortConfig.key) {
@@ -619,6 +628,37 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             <span style={{ marginLeft: 'auto', fontSize: '0.74rem', color: 'var(--info-text)', fontWeight: 600 }}>
               Tip: Select &ldquo;Re-Perform Test&rdquo; on any completed worker to log a follow-up exam (all prior records stay archived).
             </span>
+          )}
+        </div>
+      )}
+
+      {/* Informative notice when Employee ID / search match falls outside Pending/Filtered tab */}
+      {isCrossTabSearchFallback && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.5rem',
+          padding: '0.55rem 1.25rem',
+          borderBottom: '1px solid var(--info-border)',
+          backgroundColor: 'var(--info-bg)',
+          color: 'var(--info-text)',
+          fontSize: '0.78rem',
+          fontWeight: 600
+        }}>
+          <span>
+            Showing {filteredWorkers.length} matching worker{filteredWorkers.length === 1 ? '' : 's'} from <strong>All Records</strong> (outside your current stage tab filter).
+          </span>
+          {currentRole !== ROLES.ADMIN && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.25rem 0.65rem', fontSize: '0.74rem' }}
+              onClick={() => setStageQueueTab('ALL')}
+            >
+              Switch to All Records
+            </button>
           )}
         </div>
       )}

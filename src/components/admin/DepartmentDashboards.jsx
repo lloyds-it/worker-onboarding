@@ -12,11 +12,14 @@ import {
   AlertTriangle,
   Layers,
   BedDouble,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Search,
+  X
 } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { useAuth } from '../../context/AuthContext';
 import { getDepartmentStats, filterWorkersByDateRange } from '../../services/reportService';
+import { searchAndRankWorkers } from '../../services/workerSearchUtils';
 import { getMedicalFitnessMeta } from '../../services/validationService';
 import { TRADES, PPE_ITEMS, CAMPS, BLOCKS, CAMP_HIERARCHY, ROLES } from '../../types/constants';
 import { DateFilterBar } from '../common/DateFilterBar';
@@ -39,12 +42,18 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [dateBasis, setDateBasis] = useState('CREATED');
+  const [searchQuery, setSearchQuery] = useState('');
   const { workers, dropdownMasters } = useWorkers();
   const effectiveTab = isAdmin ? activeTab : lockedTab;
-  const dateFilteredWorkers = filterWorkersByDateRange(workers, fromDate, toDate, {
+  const dateScopedOnly = filterWorkersByDateRange(workers, fromDate, toDate, {
     dateBasis,
     role: effectiveTab.toUpperCase()
   });
+  const dateFilteredWorkers = searchQuery.trim()
+    ? searchAndRankWorkers(dateScopedOnly, searchQuery)
+    : dateScopedOnly;
+  const isSearchActive = Boolean(searchQuery.trim());
+  const rowRenderLimit = isSearchActive ? 500 : 100;
   const stats = getDepartmentStats(dateFilteredWorkers);
   const activePpeItems = dropdownMasters?.ppeItems?.length ? dropdownMasters.ppeItems : PPE_ITEMS;
   const activeCamps = dropdownMasters?.camps?.length ? dropdownMasters.camps : CAMPS;
@@ -68,8 +77,55 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
           onDateBasisChange={setDateBasis}
           stageLabel={`${effectiveTab.toUpperCase()} Stage Date`}
           label="Filter Department Records by Date:"
-          style={{ borderBottom: 'none' }}
+          style={{ borderBottom: '1px solid var(--border-light)' }}
         />
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.65rem',
+          padding: '0.65rem 1.25rem',
+          backgroundColor: 'var(--bg-surface)'
+        }}>
+          <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '460px' }}>
+            <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} aria-hidden="true" />
+            <input
+              id="dept-dashboard-empid-search"
+              type="text"
+              className="form-input"
+              style={{ paddingLeft: '32px', paddingRight: searchQuery ? '32px' : '12px', fontSize: '0.82rem' }}
+              placeholder="Search by Employee ID, previous ID, name, mobile, or contractor..."
+              aria-label="Search department records by Employee ID, name, mobile, or contractor"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear department search"
+                title="Clear search"
+                style={{
+                  position: 'absolute',
+                  right: '4px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '6px'
+                }}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+            Matched Records: <strong>{dateFilteredWorkers.length.toLocaleString()}</strong>{isSearchActive ? ` of ${dateScopedOnly.length.toLocaleString()}` : ''}
+          </span>
+        </div>
       </div>
       {/* Department Tabs (Multi-department switcher restricted strictly to Admin) */}
       {isAdmin && (
@@ -309,7 +365,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                         No medical screening records found for the selected criteria.
                       </td>
                     </tr>
-                  ) : dateFilteredWorkers.filter(w => w.medical?.fitnessStatus).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.medical?.fitnessStatus).slice(0, rowRenderLimit).map(w => (
                     <tr key={w.id}>
                       <td>
                         <div style={{ fontWeight: 700 }}>{w.hr?.fullName}</div>
@@ -503,7 +559,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                         No CWMS data mapping entries found for the selected criteria.
                       </td>
                     </tr>
-                  ) : dateFilteredWorkers.filter(w => w.hr?.cwmsSite || w.cwms).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.hr?.cwmsSite || w.cwms).slice(0, rowRenderLimit).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || w.id}</td>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
@@ -582,7 +638,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                         No IT biometric enrollment records found for the selected criteria.
                       </td>
                     </tr>
-                  ) : dateFilteredWorkers.filter(w => w.it).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.it).slice(0, rowRenderLimit).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
                       <td>
@@ -722,7 +778,7 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                         No camp accommodation allocations recorded for the selected criteria.
                       </td>
                     </tr>
-                  ) : dateFilteredWorkers.filter(w => w.camp?.campName).slice(0, 100).map(w => (
+                  ) : dateFilteredWorkers.filter(w => w.camp?.campName).slice(0, rowRenderLimit).map(w => (
                     <tr key={w.id}>
                       <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
                       <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId}</td>

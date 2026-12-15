@@ -207,3 +207,26 @@ test('All portal actions are audited to Fabric SQL and full ledger is viewable w
   assert.match(viewerSrc, /Performed By/);
   assert.match(viewerSrc, /Fabric SQL Ledger/);
 });
+
+test('Employee ID search works globally in Header and across Pipeline, Induction Sheet, Dept Dashboards, and pickers', () => {
+  const headerSrc = readSrc('src/components/layout/Header.jsx');
+  assert.match(headerSrc, /id="worker-quick-search-results"/);
+  assert.match(headerSrc, /searchAndRankWorkers/);
+  assert.match(headerSrc, /getMatchedPreviousEmployeeId/);
+
+  const tableSrc = readSrc('src/components/dashboard/WorkerTable.jsx');
+  assert.match(tableSrc, /doesWorkerMatchEmployeeId/);
+  assert.match(tableSrc, /doesWorkerMatchSearch/);
+  assert.match(tableSrc, /isCrossTabSearchFallback/);
+
+  const deptSrc = readSrc('src/components/admin/DepartmentDashboards.jsx');
+  assert.match(deptSrc, /id="dept-dashboard-empid-search"/);
+  assert.match(deptSrc, /searchAndRankWorkers/);
+
+  const inductionSrc = readSrc('src/components/induction/PrintableInductionDoc.jsx');
+  assert.match(inductionSrc, /id="worker-picker-induction"/);
+  assert.match(inductionSrc, /buildWorkerSearchKeywords/);
+
+  const selectSrc = readSrc('src/components/common/SearchableSelect.jsx');
+  assert.match(selectSrc, /data-keywords/);
+});

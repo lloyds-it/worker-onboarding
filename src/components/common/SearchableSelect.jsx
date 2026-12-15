@@ -9,10 +9,11 @@ const flattenOptions = (children, optionsProp) => {
         return {
           value: val !== undefined ? String(val) : '',
           label: String(item.label ?? val ?? ''),
+          keywords: String(item.keywords ?? ''),
           disabled: Boolean(item.disabled)
         };
       }
-      return { value: String(item ?? ''), label: String(item ?? ''), disabled: false };
+      return { value: String(item ?? ''), label: String(item ?? ''), keywords: '', disabled: false };
     });
   }
 
@@ -36,6 +37,7 @@ const flattenOptions = (children, optionsProp) => {
         parsed.push({
           value: rawVal !== undefined && rawVal !== null ? String(rawVal) : '',
           label: labelText,
+          keywords: String(child.props?.['data-keywords'] ?? ''),
           disabled: Boolean(child.props?.disabled)
         });
       }
@@ -82,11 +84,22 @@ export const SearchableSelect = ({
 
   const filteredOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const qCompact = q.replace(/\s+/g, '');
     if (!q) return allOptions;
-    return allOptions.filter(opt =>
-      opt.label.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q)
-    );
+    return allOptions.filter(opt => {
+      const lbl = opt.label.toLowerCase();
+      const val = opt.value.toLowerCase();
+      const kw = String(opt.keywords || '').toLowerCase();
+      if (lbl.includes(q) || val.includes(q) || (kw && kw.includes(q))) return true;
+      if (qCompact && kw && kw.replace(/\s+/g, '').includes(qCompact)) return true;
+      return false;
+    });
   }, [allOptions, query]);
+
+  const visibleOptions = useMemo(() => {
+    if (query.trim()) return filteredOptions.slice(0, 300);
+    return filteredOptions.slice(0, 250);
+  }, [filteredOptions, query]);
 
   const computePosition = useCallback(() => {
     if (!triggerRef.current) return;
@@ -155,19 +168,19 @@ export const SearchableSelect = ({
   }, [isOpen, computePosition]);
 
   const findNextEnabledIndex = useCallback((startIdx, delta) => {
-    const len = filteredOptions.length;
+    const len = visibleOptions.length;
     if (!len) return 0;
     for (let step = 1; step <= len; step++) {
       const idx = (startIdx + delta * step + len) % len;
-      if (!filteredOptions[idx]?.disabled) return idx;
+      if (!visibleOptions[idx]?.disabled) return idx;
     }
     return 0;
-  }, [filteredOptions]);
+  }, [visibleOptions]);
 
   useEffect(() => {
-    const firstEnabled = filteredOptions.findIndex(opt => !opt.disabled);
+    const firstEnabled = visibleOptions.findIndex(opt => !opt.disabled);
     setHighlightIdx(firstEnabled >= 0 ? firstEnabled : 0);
-  }, [query, isOpen, filteredOptions]);
+  }, [query, isOpen, visibleOptions]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -219,11 +232,11 @@ export const SearchableSelect = ({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
-      const targetOpt = filteredOptions[highlightIdx];
+      const targetOpt = visibleOptions[highlightIdx];
       if (targetOpt && !targetOpt.disabled) {
         commitSelection(targetOpt);
       } else {
-        const firstEnabled = filteredOptions.find(opt => !opt.disabled);
+        const firstEnabled = visibleOptions.find(opt => !opt.disabled);
         if (firstEnabled) commitSelection(firstEnabled);
       }
     }
@@ -310,7 +323,7 @@ export const SearchableSelect = ({
               aria-autocomplete="list"
               aria-expanded={isOpen}
               aria-controls={listboxId}
-              aria-activedescendant={filteredOptions[highlightIdx] ? `${listboxId}-opt-${highlightIdx}` : undefined}
+              aria-activedescendant={visibleOptions[highlightIdx] ? `${listboxId}-opt-${highlightIdx}` : undefined}
               aria-label={ariaLabel ? `Filter ${ariaLabel}` : 'Filter dropdown options'}
               className="searchable-select-search"
               placeholder={searchPlaceholder}
@@ -352,12 +365,13 @@ export const SearchableSelect = ({
 
           {/* Options List */}
           <div id={listboxId} role="listbox" style={{ maxHeight: `${menuStyle.listMaxHeight || 235}px`, overflowY: 'auto', padding: '0.25rem' }}>
-            {filteredOptions.length === 0 ? (
+            {visibleOptions.length === 0 ? (
               <div style={{ padding: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
                 No matching options found.
               </div>
             ) : (
-              filteredOptions.map((opt, idx) => {
+              <>
+                {visibleOptions.map((opt, idx) => {
                 const isSelected = opt.value === stringVal;
                 const isHighlighted = idx === highlightIdx;
                 return (
@@ -402,7 +416,13 @@ export const SearchableSelect = ({
                     {isSelected && <Check size={14} style={{ flexShrink: 0 }} />}
                   </button>
                 );
-              })
+                })}
+                {filteredOptions.length > visibleOptions.length && (
+                  <div style={{ padding: '0.45rem 0.6rem', fontSize: '0.72rem', color: 'var(--text-muted)', textAlign: 'center', borderTop: '1px solid var(--border-light)' }}>
+                    Showing first {visibleOptions.length} of {filteredOptions.length} options — type Employee ID or name to narrow results
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
