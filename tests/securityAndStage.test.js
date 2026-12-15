@@ -18,7 +18,7 @@ const {
   buildWorkerTransferState,
   isDuplicateRecentAuditLog
 } = await import('../server/server.js');
-const { mergeFallbackWorkerRecord, mapAuditSqlRow, mergeAuditLogs } = await import('../server/fabricDb.js');
+const { mergeFallbackWorkerRecord, mapAuditSqlRow, mergeAuditLogs, filterAuditLogs } = await import('../server/fabricDb.js');
 
 test('isWorkerVisibleToUser enforces strict contractor agency scoping', () => {
   const ownWorker = { id: 'WRK-1', hr: { submittedByRole: 'CONTRACTOR', submittedByEmail: 'AgencyA@lloyds.in' } };
@@ -377,4 +377,55 @@ test('mergeAuditLogs preserves all Fabric rows (>100), merges pending local logs
   const syncedRow = merged.find(r => r.logId === 'AUD-FAB-1');
   assert.ok(syncedRow);
   assert.ok(!syncedRow._fabricPendingSync);
+});
+
+test('filterAuditLogs resolves worker Employee IDs and historical transfer IDs from internal system workerId', () => {
+  const workersList = [
+    {
+      id: 'WRK-2026-3529',
+      assignedWorkerId: 'GRY1001150023',
+      transferHistory: [{ previousEmployeeId: 'OLDC150009', newEmployeeId: 'GRY1001150023' }],
+      hr: { fullName: 'Raju Kumar' }
+    },
+    {
+      id: 'WRK-2026-9999',
+      assignedWorkerId: 'XYZ150001',
+      hr: { fullName: 'Suresh' }
+    }
+  ];
+  const logs = [
+    {
+      logId: 'AUD-1',
+      role: 'IT',
+      action: 'IT_BIOMETRICS_REGISTERED',
+      workerId: 'WRK-2026-3529',
+      workerName: 'Raju Kumar',
+      details: 'Biometrics enrolled (system ID only in details)',
+      timestamp: '2026-12-15T10:40:52.365Z'
+    },
+    {
+      logId: 'AUD-2',
+      role: 'MEDICAL',
+      action: 'MEDICAL_SCREENING_UPDATED',
+      workerId: 'WRK-2026-9999',
+      workerName: 'Suresh',
+      details: 'Marked FIT',
+      timestamp: '2026-12-15T10:30:00.000Z'
+    }
+  ];
+
+  // Searching by current Employee ID matches audit row that only stored WRK-2026-3529
+  const byCurrentEmpId = filterAuditLogs(logs, { employeeId: 'gry 1001150023', workersList });
+  assert.equal(byCurrentEmpId.length, 1);
+  assert.equal(byCurrentEmpId[0].logId, 'AUD-1');
+  assert.equal(byCurrentEmpId[0].employeeId, 'GRY1001150023');
+
+  // Searching by previous transferred Employee ID in general search also resolves the worker's logs
+  const byPrevTransferEmpId = filterAuditLogs(logs, { search: 'OLDC150009', workersList });
+  assert.equal(byPrevTransferEmpId.length, 1);
+  assert.equal(byPrevTransferEmpId[0].logId, 'AUD-1');
+
+  // Unmatched Employee ID returns 0 rows
+  const missing = filterAuditLogs(logs, { employeeId: 'NOTPRESENT123', workersList });
+  assert.equal(missing.length, 0);
 });

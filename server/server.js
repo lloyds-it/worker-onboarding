@@ -3460,8 +3460,8 @@ app.patch('/api/workers/:id/override', authenticateToken, requireRole(['ADMIN'])
 // GET Audit Trail (Restricted to ADMIN and LEADERSHIP - returns full Fabric SQL ledger + pending local entries)
 app.get('/api/audit-logs', authenticateToken, requireRole(['ADMIN', 'LEADERSHIP']), async (req, res) => {
   try {
-    const { limit, offset, role, action, search, fromDate, toDate } = req.query || {};
-    const allLogs = await dbGetAuditLogs({ role, action, search, fromDate, toDate });
+    const { limit, offset, role, action, search, employeeId, fromDate, toDate } = req.query || {};
+    const allLogs = await dbGetAuditLogs({ role, action, search, employeeId, fromDate, toDate });
     const parsedLimit = limit !== undefined && String(limit).toUpperCase() !== 'ALL' ? parseInt(String(limit), 10) : NaN;
     const parsedOffset = parseInt(String(offset || 0), 10) || 0;
     const logs = Number.isInteger(parsedLimit) && parsedLimit > 0

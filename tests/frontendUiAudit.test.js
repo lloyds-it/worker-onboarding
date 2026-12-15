@@ -229,4 +229,9 @@ test('Employee ID search works globally in Header and across Pipeline, Induction
 
   const selectSrc = readSrc('src/components/common/SearchableSelect.jsx');
   assert.match(selectSrc, /data-keywords/);
+
+  const auditViewerSrc = readSrc('src/components/admin/AuditLogViewer.jsx');
+  assert.match(auditViewerSrc, /id="audit-empid-search"/);
+  assert.match(auditViewerSrc, /getWorkerEmployeeIds/);
+  assert.match(auditViewerSrc, /getLogEmployeeMeta/);
 });

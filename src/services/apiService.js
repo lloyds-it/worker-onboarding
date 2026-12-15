@@ -845,6 +845,7 @@ export const apiGetAuditLogsWithMeta = async ({
   role = '',
   action = '',
   search = '',
+  employeeId = '',
   fromDate = '',
   toDate = '',
   limit = 0,
@@ -855,6 +856,7 @@ export const apiGetAuditLogsWithMeta = async ({
     if (role && role !== 'ALL') qs.set('role', role);
     if (action && action !== 'ALL') qs.set('action', action);
     if (search) qs.set('search', search);
+    if (employeeId) qs.set('employeeId', employeeId);
     if (fromDate) qs.set('fromDate', fromDate);
     if (toDate) qs.set('toDate', toDate);
     if (limit > 0) qs.set('limit', String(limit));

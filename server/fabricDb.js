@@ -2695,11 +2695,140 @@ export const getAuditLedgerMeta = () => ({
   localCacheCount: (fallbackAuditLogs || []).length
 });
 
+const collectWorkerAuditIds = (worker) => {
+  if (!worker || typeof worker !== 'object') return [];
+  const raw = [
+    worker.assignedWorkerId,
+    worker.id,
+    worker.it?.assignedWorkerId,
+    worker.it?.cwmsEmpCode,
+    worker.cwms?.empCode,
+    worker.hr?.assignedWorkerId,
+    worker.hr?.empCode,
+    worker.hr?.employeeId,
+    ...(Array.isArray(worker.transferHistory)
+      ? worker.transferHistory.flatMap(h => [h?.previousEmployeeId, h?.newEmployeeId])
+      : [])
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const val of raw) {
+    const clean = String(val || '').trim();
+    if (!clean) continue;
+    const key = clean.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+};
+
+export const enrichAuditLogsWithEmployeeIds = (logs = [], workersList = null) => {
+  const sourceWorkers = Array.isArray(workersList)
+    ? workersList
+    : (Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0 ? workersMemoryCache : fallbackWorkersCache);
+
+  const byKey = new Map();
+  for (const w of sourceWorkers || []) {
+    if (!w || typeof w !== 'object') continue;
+    for (const keyId of collectWorkerAuditIds(w)) {
+      const upper = keyId.toUpperCase();
+      if (!byKey.has(upper)) byKey.set(upper, w);
+    }
+  }
+
+  return (Array.isArray(logs) ? logs : []).map((log) => {
+    if (!log || typeof log !== 'object') return log;
+    const lookupKeys = [log.workerId, log.assignedWorkerId, log.employeeId]
+      .map(v => String(v || '').trim().toUpperCase())
+      .filter(Boolean);
+    let matchedWorker = null;
+    for (const k of lookupKeys) {
+      if (byKey.has(k)) {
+        matchedWorker = byKey.get(k);
+        break;
+      }
+    }
+    const existingIds = Array.isArray(log.allEmployeeIds) ? log.allEmployeeIds : [];
+    const workerIds = matchedWorker ? collectWorkerAuditIds(matchedWorker) : [];
+    const allIds = Array.from(new Set([...workerIds, ...existingIds, ...lookupKeys].filter(Boolean)));
+    const primaryEmpId = String(
+      matchedWorker?.assignedWorkerId || log.assignedWorkerId || log.employeeId || ''
+    ).trim();
+
+    return {
+      ...log,
+      ...(primaryEmpId ? { employeeId: primaryEmpId, assignedWorkerId: primaryEmpId } : {}),
+      ...(allIds.length > 0 ? { allEmployeeIds: allIds } : {})
+    };
+  });
+};
+
+export const filterAuditLogs = (logs = [], options = {}) => {
+  const {
+    role = '',
+    action = '',
+    search = '',
+    employeeId = '',
+    fromDate = '',
+    toDate = '',
+    workersList = null
+  } = options || {};
+
+  let filtered = enrichAuditLogsWithEmployeeIds(logs, workersList);
+  if (role && role !== 'ALL') {
+    const cleanRole = String(role).trim().toUpperCase();
+    filtered = filtered.filter(l => String(l.role || '').trim().toUpperCase() === cleanRole);
+  }
+  if (action && action !== 'ALL') {
+    const cleanAction = String(action).trim().toUpperCase();
+    filtered = filtered.filter(l => String(l.action || '').trim().toUpperCase() === cleanAction);
+  }
+  if (fromDate || toDate) {
+    const cleanFrom = String(fromDate || '').trim();
+    const cleanTo = String(toDate || '').trim();
+    filtered = filtered.filter(l => {
+      const key = String(l.timestamp || '').slice(0, 10);
+      if (!key) return false;
+      if (cleanFrom && key < cleanFrom) return false;
+      if (cleanTo && key > cleanTo) return false;
+      return true;
+    });
+  }
+  if (employeeId && String(employeeId).trim()) {
+    const empCompact = String(employeeId).trim().toLowerCase().replace(/\s+/g, '');
+    filtered = filtered.filter(l => {
+      const idCandidates = [
+        l.employeeId,
+        l.assignedWorkerId,
+        l.workerId,
+        ...(Array.isArray(l.allEmployeeIds) ? l.allEmployeeIds : [])
+      ]
+        .filter(Boolean)
+        .map(v => String(v).toLowerCase().replace(/\s+/g, ''));
+      if (idCandidates.some(v => v.includes(empCompact))) return true;
+      return String(l.details || '').toLowerCase().replace(/\s+/g, '').includes(empCompact);
+    });
+  }
+  if (search && String(search).trim()) {
+    const q = String(search).trim().toLowerCase();
+    const qCompact = q.replace(/\s+/g, '');
+    filtered = filtered.filter(l => {
+      const idStr = Array.isArray(l.allEmployeeIds) ? l.allEmployeeIds.join(' ') : '';
+      const hay = `${l.logId} ${l.role} ${l.action} ${l.workerId} ${l.employeeId || ''} ${l.assignedWorkerId || ''} ${idStr} ${l.workerName} ${l.details} ${l.userEmail} ${l.ipAddress}`.toLowerCase();
+      if (hay.includes(q)) return true;
+      return qCompact && idStr.toLowerCase().replace(/\s+/g, '').includes(qCompact);
+    });
+  }
+  return filtered;
+};
+
 export const dbGetAuditLogs = async (options = {}) => {
   const {
     role = '',
     action = '',
     search = '',
+    employeeId = '',
     fromDate = '',
     toDate = '',
     limit = null,
@@ -2743,33 +2872,14 @@ export const dbGetAuditLogs = async (options = {}) => {
     }
   }
 
-  let filtered = combined;
-  if (role && role !== 'ALL') {
-    const cleanRole = String(role).trim().toUpperCase();
-    filtered = filtered.filter(l => String(l.role || '').trim().toUpperCase() === cleanRole);
-  }
-  if (action && action !== 'ALL') {
-    const cleanAction = String(action).trim().toUpperCase();
-    filtered = filtered.filter(l => String(l.action || '').trim().toUpperCase() === cleanAction);
-  }
-  if (fromDate || toDate) {
-    const cleanFrom = String(fromDate || '').trim();
-    const cleanTo = String(toDate || '').trim();
-    filtered = filtered.filter(l => {
-      const key = String(l.timestamp || '').slice(0, 10);
-      if (!key) return false;
-      if (cleanFrom && key < cleanFrom) return false;
-      if (cleanTo && key > cleanTo) return false;
-      return true;
-    });
-  }
-  if (search && String(search).trim()) {
-    const q = String(search).trim().toLowerCase();
-    filtered = filtered.filter(l => {
-      const hay = `${l.logId} ${l.role} ${l.action} ${l.workerId} ${l.workerName} ${l.details} ${l.userEmail} ${l.ipAddress}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }
+  const filtered = filterAuditLogs(combined, {
+    role,
+    action,
+    search,
+    employeeId,
+    fromDate,
+    toDate
+  });
 
   const parsedLimit = limit !== null && limit !== undefined && String(limit).toUpperCase() !== 'ALL'
     ? parseInt(String(limit), 10)

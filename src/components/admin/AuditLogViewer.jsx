@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Filter, ShieldCheck, RefreshCw, Lock, Download, ChevronLeft, ChevronRight, Database, CloudOff } from 'lucide-react';
+import { Filter, ShieldCheck, RefreshCw, Lock, Download, ChevronLeft, ChevronRight, Database, CloudOff, BadgeCheck, X } from 'lucide-react';
 import { getAuditLogs } from '../../services/auditService';
 import { apiGetAuditLogsWithMeta } from '../../services/apiService';
 import { filterRecordsByDateRange } from '../../services/dateFilterUtils';
 import { exportAoaToExcelFile } from '../../services/excelExport';
+import { useWorkers } from '../../context/WorkerContext';
+import { getWorkerEmployeeIds, compactSearchToken } from '../../services/workerSearchUtils';
 import { ROLES, ROLE_LABELS } from '../../types/constants';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { DateFilterBar } from '../common/DateFilterBar';
@@ -16,6 +18,7 @@ const PAGE_SIZE_OPTIONS = [
 ];
 
 export const AuditLogViewer = () => {
+  const { workers = [] } = useWorkers();
   const [logs, setLogs] = useState([]);
   const [ledgerSource, setLedgerSource] = useState('FABRIC_SQL');
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
@@ -23,10 +26,51 @@ export const AuditLogViewer = () => {
   const [filterAction, setFilterAction] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [employeeIdFilter, setEmployeeIdFilter] = useState('');
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(100);
   const [currentPage, setCurrentPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
+
+  const workerByKeyMap = useMemo(() => {
+    const map = new Map();
+    (workers || []).forEach(w => {
+      if (!w || typeof w !== 'object') return;
+      getWorkerEmployeeIds(w).forEach(idVal => {
+        const key = idVal.toUpperCase();
+        if (!map.has(key)) map.set(key, w);
+      });
+    });
+    return map;
+  }, [workers]);
+
+  const getLogEmployeeMeta = useMemo(() => {
+    return (log) => {
+      const lookupKeys = [log?.workerId, log?.assignedWorkerId, log?.employeeId]
+        .map(v => String(v || '').trim().toUpperCase())
+        .filter(Boolean);
+      let matchedWorker = null;
+      for (const k of lookupKeys) {
+        if (workerByKeyMap.has(k)) {
+          matchedWorker = workerByKeyMap.get(k);
+          break;
+        }
+      }
+      const workerIds = matchedWorker ? getWorkerEmployeeIds(matchedWorker) : [];
+      const logIds = [
+        log?.employeeId,
+        log?.assignedWorkerId,
+        log?.workerId,
+        ...(Array.isArray(log?.allEmployeeIds) ? log.allEmployeeIds : [])
+      ].filter(Boolean);
+      const allIds = Array.from(new Set([...workerIds, ...logIds].map(v => String(v).trim()).filter(Boolean)));
+      const primaryEmployeeId = String(
+        matchedWorker?.assignedWorkerId || log?.assignedWorkerId || log?.employeeId || ''
+      ).trim();
+      const resolvedWorkerName = log?.workerName || matchedWorker?.hr?.fullName || '';
+      return { primaryEmployeeId, allIds, resolvedWorkerName };
+    };
+  }, [workerByKeyMap]);
 
   const reloadLogs = async () => {
     setIsLoading(true);
@@ -59,25 +103,40 @@ export const AuditLogViewer = () => {
 
   const filteredLogs = useMemo(() => {
     const dateScoped = filterRecordsByDateRange(logs, fromDate, toDate, (l) => l?.timestamp);
+    const empCompact = compactSearchToken(employeeIdFilter);
+    const q = search.trim().toLowerCase();
+    const qCompact = compactSearchToken(search);
+
     return dateScoped.filter(log => {
       if (filterRole !== 'ALL' && log.role !== filterRole) return false;
       if (filterAction !== 'ALL' && log.action !== filterAction) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
+
+      const { allIds, resolvedWorkerName } = getLogEmployeeMeta(log);
+
+      if (empCompact) {
+        const matchEmpId = allIds.some(idVal => compactSearchToken(idVal).includes(empCompact))
+          || compactSearchToken(log.details).includes(empCompact);
+        if (!matchEmpId) return false;
+      }
+
+      if (q) {
         const matchAction = (log.action || '').toLowerCase().includes(q);
-        const matchWorker = (log.workerName || '').toLowerCase().includes(q) || (log.workerId || '').toLowerCase().includes(q);
-        const matchDetails = (log.details || '').toLowerCase().includes(q);
+        const matchWorker = resolvedWorkerName.toLowerCase().includes(q)
+          || (log.workerId || '').toLowerCase().includes(q)
+          || allIds.some(idVal => idVal.toLowerCase().includes(q) || (qCompact && compactSearchToken(idVal).includes(qCompact)));
+        const matchDetails = (log.details || '').toLowerCase().includes(q)
+          || (qCompact && compactSearchToken(log.details).includes(qCompact));
         const matchEmail = (log.userEmail || '').toLowerCase().includes(q);
         const matchIp = (log.ip || log.ipAddress || '').toLowerCase().includes(q);
         return matchAction || matchWorker || matchDetails || matchEmail || matchIp;
       }
       return true;
     });
-  }, [logs, fromDate, toDate, filterRole, filterAction, search]);
+  }, [logs, fromDate, toDate, filterRole, filterAction, employeeIdFilter, search, getLogEmployeeMeta]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filterRole, filterAction, fromDate, toDate, search, pageSize]);
+  }, [filterRole, filterAction, fromDate, toDate, employeeIdFilter, search, pageSize]);
 
   const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(filteredLogs.length / pageSize)) : 1;
   const safePage = Math.min(currentPage, totalPages);
@@ -95,21 +154,26 @@ export const AuditLogViewer = () => {
       'Department / Role',
       'Performed By',
       'System Action',
+      'Employee ID',
       'Target Worker',
-      'Target ID',
+      'Target System ID',
       'Audit Details & Parameters',
       'Gateway IP'
     ];
-    const rows = filteredLogs.map(log => [
-      log.timestamp ? new Date(log.timestamp).toLocaleString() : '',
-      log.role || '',
-      log.userEmail || 'System',
-      log.action || '',
-      log.workerName || '',
-      log.workerId || '',
-      log.details || '',
-      log.ip || log.ipAddress || ''
-    ]);
+    const rows = filteredLogs.map(log => {
+      const { primaryEmployeeId, resolvedWorkerName } = getLogEmployeeMeta(log);
+      return [
+        log.timestamp ? new Date(log.timestamp).toLocaleString() : '',
+        log.role || '',
+        log.userEmail || 'System',
+        log.action || '',
+        primaryEmployeeId || '',
+        resolvedWorkerName || '',
+        log.workerId || '',
+        log.details || '',
+        log.ip || log.ipAddress || ''
+      ];
+    });
     const dateSuffix = new Date().toISOString().slice(0, 10);
     exportAoaToExcelFile(headers, rows, 'Audit Trail', `Lloyd_Audit_Trail_${dateSuffix}.xlsx`);
   };
@@ -208,11 +272,47 @@ export const AuditLogViewer = () => {
           gap: '0.85rem',
           flexWrap: 'wrap'
         }}>
-          <div style={{ flex: '1 1 240px', minWidth: 'min(100%, 240px)' }}>
+          <div style={{ flex: '1 1 220px', minWidth: 'min(100%, 220px)', position: 'relative' }}>
+            <BadgeCheck size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--brand-primary)', pointerEvents: 'none' }} aria-hidden="true" />
             <input
+              id="audit-empid-search"
               type="text"
               className="form-input"
-              placeholder="Search action, worker, ID, user email, IP, details..."
+              style={{ paddingLeft: '32px', paddingRight: employeeIdFilter ? '32px' : '12px', fontFamily: 'var(--font-family-mono)', fontSize: '0.82rem' }}
+              placeholder="Search by Employee ID (e.g. GRY1001150023)..."
+              aria-label="Filter audit logs by Employee ID"
+              value={employeeIdFilter}
+              onChange={(e) => setEmployeeIdFilter(e.target.value)}
+            />
+            {employeeIdFilter && (
+              <button
+                type="button"
+                onClick={() => setEmployeeIdFilter('')}
+                aria-label="Clear Employee ID filter"
+                style={{
+                  position: 'absolute',
+                  right: '4px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '6px'
+                }}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          <div style={{ flex: '1 1 230px', minWidth: 'min(100%, 230px)' }}>
+            <input
+              id="audit-general-search"
+              type="text"
+              className="form-input"
+              placeholder="Search Employee ID, action, worker, user email, IP..."
+              aria-label="Search audit logs"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -319,8 +419,33 @@ export const AuditLogViewer = () => {
                         </span>
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600, fontSize: '0.825rem' }}>{log.workerName}</div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{log.workerId}</div>
+                        {(() => {
+                          const { primaryEmployeeId, resolvedWorkerName } = getLogEmployeeMeta(log);
+                          return (
+                            <>
+                              <div style={{ fontWeight: 600, fontSize: '0.825rem' }}>{resolvedWorkerName || '—'}</div>
+                              {primaryEmployeeId && (
+                                <div style={{
+                                  display: 'inline-block',
+                                  marginTop: '2px',
+                                  marginRight: '4px',
+                                  fontFamily: 'var(--font-family-mono)',
+                                  fontWeight: 700,
+                                  fontSize: '0.7rem',
+                                  color: 'var(--brand-primary)',
+                                  backgroundColor: 'rgba(232, 35, 41, 0.08)',
+                                  padding: '1px 5px',
+                                  borderRadius: '4px'
+                                }}>
+                                  {primaryEmployeeId}
+                                </div>
+                              )}
+                              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-family-mono)' }}>
+                                {log.workerId}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', maxWidth: '360px' }}>
                         {log.details}
