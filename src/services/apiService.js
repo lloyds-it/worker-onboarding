@@ -105,6 +105,25 @@ export const apiVerifySession = async () => {
 };
 
 /**
+ * Notify backend of explicit user logout so the event is recorded in Fabric AuditTrailLogs
+ */
+export const apiLogout = async () => {
+  try {
+    const headers = getAuthHeaders({ 'Content-Type': 'application/json' });
+    if (!headers.Authorization) return { success: true };
+    const res = await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers,
+      keepalive: true,
+      signal: AbortSignal.timeout(8000)
+    });
+    return await res.json().catch(() => ({ success: res.ok }));
+  } catch (err) {
+    return { success: false, error: err?.message };
+  }
+};
+
+/**
  * Authenticate via Enterprise Single Sign-On (Google Workspace @lloyds.in)
  */
 export const apiSSOLogin = async (provider, email, token, tenantId = 'lloyds.in') => {
@@ -822,21 +841,56 @@ export const apiLogAudit = async (entry) => {
 /**
  * Fetch immutable compliance audit logs from server (Authorized)
  */
-export const apiGetAuditLogs = async () => {
+export const apiGetAuditLogsWithMeta = async ({
+  role = '',
+  action = '',
+  search = '',
+  fromDate = '',
+  toDate = '',
+  limit = 0,
+  offset = 0
+} = {}) => {
   try {
-    const res = await fetch(`${API_BASE}/audit-logs`, {
-      headers: getAuthHeaders()
+    const qs = new URLSearchParams();
+    if (role && role !== 'ALL') qs.set('role', role);
+    if (action && action !== 'ALL') qs.set('action', action);
+    if (search) qs.set('search', search);
+    if (fromDate) qs.set('fromDate', fromDate);
+    if (toDate) qs.set('toDate', toDate);
+    if (limit > 0) qs.set('limit', String(limit));
+    if (offset > 0) qs.set('offset', String(offset));
+
+    const res = await fetch(`${API_BASE}/audit-logs${qs.toString() ? `?${qs.toString()}` : ''}`, {
+      headers: getAuthHeaders(),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(25000)
     });
     if (res.ok) {
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        return json.data;
+        return {
+          logs: json.data,
+          total: Number(json.total ?? json.data.length),
+          pendingSyncCount: Number(json.pendingSyncCount || 0),
+          source: json.source || 'FABRIC_SQL'
+        };
       }
     }
   } catch (err) {
     console.warn('[API] Could not fetch remote audit logs, using local cache.');
   }
-  return getLocalAuditLogs();
+  const localLogs = getLocalAuditLogs();
+  return {
+    logs: localLogs,
+    total: localLogs.length,
+    pendingSyncCount: localLogs.length,
+    source: 'LOCAL_BROWSER_CACHE'
+  };
+};
+
+export const apiGetAuditLogs = async (params = {}) => {
+  const result = await apiGetAuditLogsWithMeta(params);
+  return result.logs;
 };
 
 // ============================================================================

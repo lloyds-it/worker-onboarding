@@ -15,9 +15,10 @@ const {
   resolvePortalUrl,
   resolveJwtSecret,
   findIdempotentRegistrationMatch,
-  buildWorkerTransferState
+  buildWorkerTransferState,
+  isDuplicateRecentAuditLog
 } = await import('../server/server.js');
-const { mergeFallbackWorkerRecord } = await import('../server/fabricDb.js');
+const { mergeFallbackWorkerRecord, mapAuditSqlRow, mergeAuditLogs } = await import('../server/fabricDb.js');
 
 test('isWorkerVisibleToUser enforces strict contractor agency scoping', () => {
   const ownWorker = { id: 'WRK-1', hr: { submittedByRole: 'CONTRACTOR', submittedByEmail: 'AgencyA@lloyds.in' } };
@@ -290,4 +291,90 @@ test('mergeFallbackWorkerRecord retains Aadhaar doc and transferHistory across m
   const cleared = mergeFallbackWorkerRecord(kept, { id: 'WRK-1', hr: { clearAadhaarDoc: true } }, false);
   assert.equal(cleared.hr.aadhaarCardUrl, '');
   assert.equal(cleared.hasAadhaarDoc, false);
+});
+
+test('isDuplicateRecentAuditLog prevents duplicate client/server audit writes within dedup window', () => {
+  const baseNow = Date.parse('2026-12-15T12:00:00.000Z');
+  const recentList = [
+    {
+      logId: 'AUD-1',
+      role: 'HR',
+      action: 'HR_WORKER_REGISTERED',
+      workerId: 'WRK-101',
+      userEmail: 'hr@lloyds.in',
+      details: 'Registered Ram Kumar',
+      timestamp: '2026-12-15T11:59:55.000Z'
+    }
+  ];
+
+  const dup = isDuplicateRecentAuditLog(recentList, {
+    role: 'HR',
+    action: 'HR_WORKER_REGISTERED',
+    workerId: 'WRK-101',
+    userEmail: 'hr@lloyds.in',
+    details: 'Registered Ram Kumar'
+  }, 15000, baseNow);
+  assert.equal(dup?.logId, 'AUD-1');
+
+  // Different worker ID must not deduplicate
+  assert.equal(
+    isDuplicateRecentAuditLog(recentList, {
+      role: 'HR',
+      action: 'HR_WORKER_REGISTERED',
+      workerId: 'WRK-102',
+      userEmail: 'hr@lloyds.in',
+      details: 'Registered Ram Kumar'
+    }, 15000, baseNow),
+    null
+  );
+
+  // Outside dedup window must not deduplicate
+  assert.equal(
+    isDuplicateRecentAuditLog(recentList, {
+      role: 'HR',
+      action: 'HR_WORKER_REGISTERED',
+      workerId: 'WRK-101',
+      userEmail: 'hr@lloyds.in',
+      details: 'Registered Ram Kumar'
+    }, 15000, baseNow + 30000),
+    null
+  );
+});
+
+test('mergeAuditLogs preserves all Fabric rows (>100), merges pending local logs, and clears synced flags', () => {
+  const fabricRows = Array.from({ length: 250 }, (_, idx) => ({
+    logId: `AUD-FAB-${idx + 1}`,
+    role: 'MEDICAL',
+    action: 'MEDICAL_SCREENING_UPDATED',
+    workerId: `WRK-${idx + 1}`,
+    workerName: `Worker ${idx + 1}`,
+    details: 'Marked medically FIT',
+    userEmail: 'medical@lloyds.in',
+    ipAddress: '10.0.0.5',
+    timestamp: new Date(Date.parse('2026-12-15T10:00:00.000Z') - idx * 60000).toISOString()
+  }));
+
+  const localPendingAndDup = [
+    { ...fabricRows[0], _fabricPendingSync: true },
+    mapAuditSqlRow({
+      id: 'AUD-LOCAL-PENDING-1',
+      role: 'ADMIN',
+      action: 'USER_LOGOUT',
+      workerId: 'N/A',
+      workerName: 'Admin',
+      details: 'Signed out while Fabric reconnecting',
+      userEmail: 'admin@lloyds.in',
+      timestamp: '2026-12-15T11:30:00.000Z',
+      _fabricPendingSync: true
+    })
+  ];
+
+  const merged = mergeAuditLogs(fabricRows, localPendingAndDup);
+  assert.equal(merged.length, 251);
+  assert.equal(merged[0].logId, 'AUD-LOCAL-PENDING-1');
+  assert.equal(merged[0]._fabricPendingSync, true);
+
+  const syncedRow = merged.find(r => r.logId === 'AUD-FAB-1');
+  assert.ok(syncedRow);
+  assert.ok(!syncedRow._fabricPendingSync);
 });

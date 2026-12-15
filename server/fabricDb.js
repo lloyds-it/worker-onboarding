@@ -12,6 +12,7 @@ import fs from 'fs';
 import https from 'https';
 import querystring from 'querystring';
 import dns from 'dns';
+import crypto from 'crypto';
 
 // Force IPv4 DNS resolution first on Linux to avoid AAAA IPv6 timeouts / network_error
 try {
@@ -1189,15 +1190,16 @@ export const flushPendingSyncToFabric = async () => {
   if (flushInFlightPromise) {
     return await flushInFlightPromise;
   }
-  const pending = (fallbackWorkersCache || []).filter(w => w && w._fabricPendingSync);
-  if (!pending.length) return 0;
+  const pendingWorkers = (fallbackWorkersCache || []).filter(w => w && w._fabricPendingSync);
+  const pendingAudits = (fallbackAuditLogs || []).filter(l => l && l._fabricPendingSync);
+  if (!pendingWorkers.length && !pendingAudits.length) return 0;
 
   flushInFlightPromise = (async () => {
     await connectToFabricFast(3000);
     if (!pool || !pool.connected) return 0;
 
     let flushed = 0;
-    for (const w of pending) {
+    for (const w of pendingWorkers) {
       if (!pool || !pool.connected) break;
       let allSucceeded = true;
       try {
@@ -1252,7 +1254,8 @@ export const flushPendingSyncToFabric = async () => {
     if (flushed > 0) {
       invalidateWorkersReadCache(fallbackWorkersCache);
     }
-    return flushed;
+    const auditFlushed = await flushPendingAuditLogsToFabric().catch(() => 0);
+    return flushed + auditFlushed;
   })();
 
   try {
@@ -1264,8 +1267,9 @@ export const flushPendingSyncToFabric = async () => {
 
 export const schedulePendingSyncFlush = (minIntervalMs = 20000) => {
   if (flushInFlightPromise) return;
-  const hasPending = (fallbackWorkersCache || []).some(w => w && w._fabricPendingSync);
-  if (!hasPending) return;
+  const hasPendingWorkers = (fallbackWorkersCache || []).some(w => w && w._fabricPendingSync);
+  const hasPendingAudits = (fallbackAuditLogs || []).some(l => l && l._fabricPendingSync);
+  if (!hasPendingWorkers && !hasPendingAudits) return;
   const now = Date.now();
   if (minIntervalMs > 0 && now - lastBackgroundFlushAt < minIntervalMs) return;
   lastBackgroundFlushAt = now;
@@ -2541,55 +2545,240 @@ export const dbOverrideWorkerStage = async (workerId, newStage, newStatus = null
   return updatedRecord || { id: workerId, stage: newStage, status: resolvedStatus, updatedAt: now, completedAt };
 };
 
+const MAX_LOCAL_AUDIT_CACHE = 2000;
+
+export const mapAuditSqlRow = (row = {}) => {
+  const logId = String(row.logId || row.id || '').trim();
+  const ipAddress = String(row.ipAddress || row.ip || '').trim();
+  return {
+    id: logId,
+    logId,
+    role: row.role || 'SYSTEM',
+    action: row.action || 'UNKNOWN',
+    workerId: row.workerId || '',
+    workerName: row.workerName || '',
+    details: row.details || '',
+    userId: row.userId || '',
+    userEmail: row.userEmail || '',
+    ip: ipAddress,
+    ipAddress,
+    timestamp: row.timestamp || new Date().toISOString(),
+    ...(row._fabricPendingSync ? { _fabricPendingSync: true } : {})
+  };
+};
+
+export const mergeAuditLogs = (primary = [], secondary = []) => {
+  const byId = new Map();
+  [...(Array.isArray(secondary) ? secondary : []), ...(Array.isArray(primary) ? primary : [])].forEach((raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const item = mapAuditSqlRow(raw);
+    const key = item.logId || `${item.timestamp}_${item.action}_${item.workerId}`;
+    if (!key) return;
+    const prev = byId.get(key);
+    byId.set(key, prev ? { ...prev, ...item, _fabricPendingSync: Boolean(item._fabricPendingSync && !primary.includes(raw)) } : item);
+  });
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+  );
+};
+
+const upsertAuditLogWithPool = async (targetPool, entry) => {
+  const req = new sql.Request(targetPool);
+  await req
+    .input('logId', sql.VarChar(50), clipStr(entry.logId, 50))
+    .input('role', sql.VarChar(50), clipStr(entry.role || 'SYSTEM', 50))
+    .input('action', sql.VarChar(100), clipStr(entry.action || 'UNKNOWN', 100))
+    .input('workerId', sql.VarChar(50), clipStr(entry.workerId || '', 50))
+    .input('workerName', sql.VarChar(200), clipStr(entry.workerName || '', 200))
+    .input('details', sql.VarChar(2000), clipStr(entry.details || '', 2000))
+    .input('userId', sql.VarChar(50), clipStr(entry.userId || '', 50))
+    .input('userEmail', sql.VarChar(200), clipStr(entry.userEmail || '', 200))
+    .input('ipAddress', sql.VarChar(60), clipStr(entry.ipAddress || '', 60))
+    .input('timestamp', sql.VarChar(50), clipStr(entry.timestamp || new Date().toISOString(), 50))
+    .query(`
+      IF NOT EXISTS (SELECT 1 FROM dbo.AuditTrailLogs WHERE logId = @logId)
+      INSERT INTO dbo.AuditTrailLogs (logId, role, action, workerId, workerName, details, userId, userEmail, ipAddress, timestamp)
+      VALUES (@logId, @role, @action, @workerId, @workerName, @details, @userId, @userEmail, @ipAddress, @timestamp);
+    `);
+};
+
+const trimLocalAuditCache = (list = []) => {
+  if (list.length <= MAX_LOCAL_AUDIT_CACHE) return list;
+  const pending = list.filter(item => item && item._fabricPendingSync);
+  const synced = list.filter(item => item && !item._fabricPendingSync).slice(0, Math.max(0, MAX_LOCAL_AUDIT_CACHE - pending.length));
+  return [...pending, ...synced].sort(
+    (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+  );
+};
+
+export const flushPendingAuditLogsToFabric = async () => {
+  if (!pool || !pool.connected) return 0;
+  const pending = (fallbackAuditLogs || []).filter(l => l && l._fabricPendingSync);
+  if (pending.length === 0) return 0;
+  let flushed = 0;
+  const syncedIds = new Set();
+  for (const raw of pending) {
+    if (!pool || !pool.connected) break;
+    try {
+      const normalized = mapAuditSqlRow(raw);
+      await ensureFabricSchema(pool);
+      await upsertAuditLogWithPool(pool, normalized);
+      syncedIds.add(normalized.logId);
+      flushed += 1;
+    } catch (err) {
+      console.warn('[Microsoft Fabric] Pending audit sync notice:', err.message);
+      break;
+    }
+  }
+  if (syncedIds.size > 0) {
+    fallbackAuditLogs = fallbackAuditLogs.map(item => {
+      const id = String(item?.logId || item?.id || '').trim();
+      if (!syncedIds.has(id)) return item;
+      const clean = { ...item };
+      delete clean._fabricPendingSync;
+      return clean;
+    });
+    saveJsonStore(AUDIT_STORE_PATH, fallbackAuditLogs);
+  }
+  return flushed;
+};
+
 /**
- * Log Audit Trail Event
+ * Log Audit Trail Event (Persists immediately to Fabric SQL + local store, queues pending retry if Fabric offline)
  */
 export const dbLogAudit = async (entry) => {
   const now = new Date().toISOString();
-  const logId = entry?.logId || entry?.id || `AUD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const logId = clipStr(
+    entry?.logId || entry?.id || `AUD-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    50
+  );
   const ts = entry?.timestamp || now;
+  const normalized = mapAuditSqlRow({
+    ...entry,
+    logId,
+    id: logId,
+    timestamp: ts
+  });
+
+  let fabricSaved = false;
   await connectToFabricFast(1500);
   if (pool && pool.connected) {
     try {
       await ensureFabricSchema(pool);
-      const request = new sql.Request(pool);
-      await request
-        .input('logId', sql.VarChar(50), clipStr(logId, 50))
-        .input('role', sql.VarChar(50), clipStr(entry?.role || 'SYSTEM', 50))
-        .input('action', sql.VarChar(100), clipStr(entry?.action || 'UNKNOWN', 100))
-        .input('workerId', sql.VarChar(50), clipStr(entry?.workerId || '', 50))
-        .input('workerName', sql.VarChar(200), clipStr(entry?.workerName || '', 200))
-        .input('details', sql.VarChar(2000), clipStr(entry?.details || '', 2000))
-        .input('userId', sql.VarChar(50), clipStr(entry?.userId || '', 50))
-        .input('userEmail', sql.VarChar(200), clipStr(entry?.userEmail || '', 200))
-        .input('ipAddress', sql.VarChar(60), clipStr(entry?.ipAddress || '', 60))
-        .input('timestamp', sql.VarChar(50), clipStr(ts, 50))
-        .query(`
-          IF NOT EXISTS (SELECT 1 FROM dbo.AuditTrailLogs WHERE logId = @logId)
-          INSERT INTO dbo.AuditTrailLogs (logId, role, action, workerId, workerName, details, userId, userEmail, ipAddress, timestamp)
-          VALUES (@logId, @role, @action, @workerId, @workerName, @details, @userId, @userEmail, @ipAddress, @timestamp);
-        `);
+      await upsertAuditLogWithPool(pool, normalized);
+      fabricSaved = true;
     } catch (err) {
+      if (isTokenOrAuthFailure(err?.message)) {
+        liveAccessToken = null;
+        tokenExpiresAt = 0;
+        pool = null;
+      }
       console.error('[Microsoft Fabric] Audit log error:', err.message);
     }
   }
 
-  fallbackAuditLogs.unshift({ ...entry, id: logId, timestamp: ts });
-  if (fallbackAuditLogs.length > 500) fallbackAuditLogs = fallbackAuditLogs.slice(0, 500);
+  const localRecord = fabricSaved ? normalized : { ...normalized, _fabricPendingSync: true };
+  fallbackAuditLogs = trimLocalAuditCache([
+    localRecord,
+    ...fallbackAuditLogs.filter(x => String(x?.logId || x?.id || '') !== logId)
+  ]);
   saveJsonStore(AUDIT_STORE_PATH, fallbackAuditLogs);
-  return entry;
+  if (!fabricSaved) {
+    schedulePendingSyncFlush(15000);
+  }
+  return localRecord;
 };
 
-export const dbGetAuditLogs = async () => {
+export const getAuditLedgerMeta = () => ({
+  fabricConnected: Boolean(pool && pool.connected),
+  pendingSyncCount: (fallbackAuditLogs || []).filter(l => l && l._fabricPendingSync).length,
+  localCacheCount: (fallbackAuditLogs || []).length
+});
+
+export const dbGetAuditLogs = async (options = {}) => {
+  const {
+    role = '',
+    action = '',
+    search = '',
+    fromDate = '',
+    toDate = '',
+    limit = null,
+    offset = 0
+  } = options || {};
+
+  let combined = (fallbackAuditLogs || []).map(mapAuditSqlRow);
+
+  await connectToFabricFast(2000);
   if (pool && pool.connected) {
+    schedulePendingSyncFlush(20000);
     try {
-      const result = await pool.request().query('SELECT TOP 100 * FROM dbo.AuditTrailLogs ORDER BY timestamp DESC');
-      return result.recordset;
+      const result = await pool.request().query('SELECT * FROM dbo.AuditTrailLogs ORDER BY timestamp DESC');
+      const fabricRows = Array.isArray(result?.recordset) ? result.recordset.map(mapAuditSqlRow) : [];
+      const fabricIdSet = new Set(fabricRows.map(r => r.logId));
+      const unsyncedLocal = (fallbackAuditLogs || [])
+        .map(mapAuditSqlRow)
+        .filter(l => !fabricIdSet.has(l.logId));
+      combined = [...unsyncedLocal, ...fabricRows].sort(
+        (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+      );
+      if (combined.length > 0) {
+        const syncedLocalSlice = trimLocalAuditCache(combined.map(r => {
+          if (fabricIdSet.has(r.logId)) {
+            const clean = { ...r };
+            delete clean._fabricPendingSync;
+            return clean;
+          }
+          return { ...r, _fabricPendingSync: true };
+        }));
+        fallbackAuditLogs = syncedLocalSlice;
+        saveJsonStore(AUDIT_STORE_PATH, fallbackAuditLogs);
+      }
     } catch (err) {
-      // fallback
+      if (isTokenOrAuthFailure(err?.message)) {
+        liveAccessToken = null;
+        tokenExpiresAt = 0;
+        pool = null;
+      }
+      console.warn('[Microsoft Fabric] dbGetAuditLogs notice, using local store:', err.message);
     }
   }
-  return fallbackAuditLogs;
+
+  let filtered = combined;
+  if (role && role !== 'ALL') {
+    const cleanRole = String(role).trim().toUpperCase();
+    filtered = filtered.filter(l => String(l.role || '').trim().toUpperCase() === cleanRole);
+  }
+  if (action && action !== 'ALL') {
+    const cleanAction = String(action).trim().toUpperCase();
+    filtered = filtered.filter(l => String(l.action || '').trim().toUpperCase() === cleanAction);
+  }
+  if (fromDate || toDate) {
+    const cleanFrom = String(fromDate || '').trim();
+    const cleanTo = String(toDate || '').trim();
+    filtered = filtered.filter(l => {
+      const key = String(l.timestamp || '').slice(0, 10);
+      if (!key) return false;
+      if (cleanFrom && key < cleanFrom) return false;
+      if (cleanTo && key > cleanTo) return false;
+      return true;
+    });
+  }
+  if (search && String(search).trim()) {
+    const q = String(search).trim().toLowerCase();
+    filtered = filtered.filter(l => {
+      const hay = `${l.logId} ${l.role} ${l.action} ${l.workerId} ${l.workerName} ${l.details} ${l.userEmail} ${l.ipAddress}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  const parsedLimit = limit !== null && limit !== undefined && String(limit).toUpperCase() !== 'ALL'
+    ? parseInt(String(limit), 10)
+    : NaN;
+  const parsedOffset = parseInt(String(offset || 0), 10) || 0;
+  if (Number.isInteger(parsedLimit) && parsedLimit > 0) {
+    return filtered.slice(Math.max(0, parsedOffset), Math.max(0, parsedOffset) + parsedLimit);
+  }
+  return filtered;
 };
 
 // ============================================================================
@@ -3272,27 +3461,23 @@ export const dbSyncAuditLogsBatch = async (logs = []) => {
   const existingRes = await pool.request().query('SELECT logId FROM dbo.AuditTrailLogs;');
   const existingIds = new Set((existingRes?.recordset || []).map(r => String(r.logId)));
   let inserted = 0;
-  for (const entry of logs) {
-    const logId = entry?.logId || entry?.id;
-    if (!logId || existingIds.has(String(logId))) continue;
-    await pool.request()
-      .input('logId', sql.VarChar(50), clipStr(logId, 50))
-      .input('role', sql.VarChar(50), clipStr(entry.role || 'SYSTEM', 50))
-      .input('action', sql.VarChar(100), clipStr(entry.action || 'UNKNOWN', 100))
-      .input('workerId', sql.VarChar(50), clipStr(entry.workerId || '', 50))
-      .input('workerName', sql.VarChar(200), clipStr(entry.workerName || '', 200))
-      .input('details', sql.VarChar(2000), clipStr(entry.details || '', 2000))
-      .input('userId', sql.VarChar(50), clipStr(entry.userId || '', 50))
-      .input('userEmail', sql.VarChar(200), clipStr(entry.userEmail || '', 200))
-      .input('ipAddress', sql.VarChar(60), clipStr(entry.ipAddress || '', 60))
-      .input('timestamp', sql.VarChar(50), clipStr(entry.timestamp || new Date().toISOString(), 50))
-      .query(`
-        IF NOT EXISTS (SELECT 1 FROM dbo.AuditTrailLogs WHERE logId = @logId)
-        INSERT INTO dbo.AuditTrailLogs (logId, role, action, workerId, workerName, details, userId, userEmail, ipAddress, timestamp)
-        VALUES (@logId, @role, @action, @workerId, @workerName, @details, @userId, @userEmail, @ipAddress, @timestamp);
-      `);
-    existingIds.add(String(logId));
+  for (const raw of logs) {
+    const entry = mapAuditSqlRow(raw);
+    const logId = entry.logId;
+    if (!logId || existingIds.has(logId)) continue;
+    await upsertAuditLogWithPool(pool, entry);
+    existingIds.add(logId);
     inserted += 1;
+  }
+  if (Array.isArray(fallbackAuditLogs) && fallbackAuditLogs.length > 0) {
+    fallbackAuditLogs = fallbackAuditLogs.map(item => {
+      const id = String(item?.logId || item?.id || '').trim();
+      if (!existingIds.has(id)) return item;
+      const clean = { ...item };
+      delete clean._fabricPendingSync;
+      return clean;
+    });
+    saveJsonStore(AUDIT_STORE_PATH, fallbackAuditLogs);
   }
   return { count: logs.length, inserted, synced: true };
 };

@@ -516,7 +516,6 @@ export const WorkerProvider = ({ children }) => {
 
           if (item.auditEntry) {
             logAuditEvent(item.auditEntry);
-            apiLogAudit(item.auditEntry);
           }
 
           if (savedWorker && savedWorker.id) {
@@ -762,7 +761,6 @@ export const WorkerProvider = ({ children }) => {
 
       if (auditEntry) {
         logAuditEvent(auditEntry);
-        apiLogAudit(auditEntry);
       }
       if (successToast?.message) {
         showToast(successToast.message, successToast.type || 'success');
@@ -1512,7 +1510,6 @@ export const WorkerProvider = ({ children }) => {
       details: `Admin force shifted worker stage to ${newStage}. Reason: ${reason}`
     };
     logAuditEvent(auditEntry);
-    apiLogAudit(auditEntry);
 
     showToast(`Admin override applied: Worker transitioned to stage ${newStage}.`, 'info');
     return await persistStageMutation(apiOverrideWorker(workerId, newStage, resolvedStatus), 'Override', workerId);

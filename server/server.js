@@ -51,6 +51,7 @@ import {
   schedulePendingSyncFlush,
   dbLogAudit,
   dbGetAuditLogs,
+  getAuditLedgerMeta,
   dbLogCwmsPushResult,
   dbGetCwmsPushLogs,
   dbSyncCwmsPushLogsBatch,
@@ -755,6 +756,58 @@ const dispatchStageNotification = async (payload, fastWaitMs = 800) => {
   ]);
 };
 
+const recentServerAuditEvents = [];
+
+const getClientIp = (req) => {
+  const fwd = req?.headers?.['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req?.ip || '127.0.0.1';
+};
+
+/**
+ * Checks whether a matching audit event (same userEmail + action + workerId) was already persisted
+ * within the dedup window so redundant client POST /api/audit-logs calls do not duplicate server logs.
+ */
+export const isDuplicateRecentAuditLog = (recentList = [], entry = {}, windowMs = 15000, nowMs = Date.now()) => {
+  const cleanAction = String(entry?.action || '').trim().toUpperCase();
+  const cleanWorkerId = String(entry?.workerId || '').trim();
+  const cleanEmail = String(entry?.userEmail || '').trim().toLowerCase();
+  if (!cleanAction) return null;
+  return (recentList || []).find((item) => {
+    if (!item) return false;
+    const t = new Date(item.timestamp || 0).getTime();
+    if (!Number.isFinite(t) || Math.abs(nowMs - t) > windowMs) return false;
+    if (String(item.action || '').trim().toUpperCase() !== cleanAction) return false;
+    if (String(item.workerId || '').trim() !== cleanWorkerId) return false;
+    const itemEmail = String(item.userEmail || '').trim().toLowerCase();
+    if (cleanEmail && itemEmail && itemEmail !== cleanEmail) return false;
+    return true;
+  }) || null;
+};
+
+const recordServerAudit = async (req, payload = {}) => {
+  try {
+    const saved = await dbLogAudit({
+      role: payload.role || req?.user?.role || 'SYSTEM',
+      action: payload.action || 'SYSTEM_ACTION',
+      workerId: payload.workerId ?? 'N/A',
+      workerName: payload.workerName ?? 'System',
+      details: payload.details || '',
+      userId: payload.userId ?? req?.user?.id ?? '',
+      userEmail: payload.userEmail ?? req?.user?.email ?? '',
+      ipAddress: payload.ipAddress || getClientIp(req)
+    });
+    recentServerAuditEvents.unshift(saved);
+    if (recentServerAuditEvents.length > 250) recentServerAuditEvents.pop();
+    return saved;
+  } catch (err) {
+    console.warn('[Audit] Server audit persistence notice:', err?.message || err);
+    return null;
+  }
+};
+
 // ============================================================================
 // AUTHENTICATION ENDPOINTS
 // ============================================================================
@@ -799,6 +852,15 @@ app.post('/api/auth/login', async (req, res) => {
 
   if (matched && passwordMatched) {
     if (matched.status === 'INACTIVE') {
+      await recordServerAudit(req, {
+        role: matched.role,
+        action: 'USER_LOGIN_BLOCKED',
+        workerId: 'N/A',
+        workerName: matched.name,
+        details: `Blocked login attempt for inactive account ${matched.email}.`,
+        userId: matched.id,
+        userEmail: matched.email
+      });
       return res.status(403).json({
         success: false,
         error: 'This account has been deactivated. Please contact the Chief Administrator.'
@@ -821,6 +883,16 @@ app.post('/api/auth/login', async (req, res) => {
       JWT_SECRET,
       { expiresIn: '12h' }
     );
+
+    await recordServerAudit(req, {
+      role: matched.role,
+      action: 'USER_LOGIN',
+      workerId: 'N/A',
+      workerName: matched.name,
+      details: `${matched.name} (${matched.designation || matched.role}) signed in.`,
+      userId: matched.id,
+      userEmail: matched.email
+    });
 
     return res.json({
       success: true,
@@ -850,10 +922,32 @@ app.post('/api/auth/login', async (req, res) => {
     loginAttempts.set(accountKey, acctAttempt);
   }
 
+  await recordServerAudit(req, {
+    role: matched?.role || 'SECURITY',
+    action: 'USER_LOGIN_FAILED',
+    workerId: 'N/A',
+    workerName: cleanUser || 'Unknown',
+    details: `Failed login attempt for identifier "${cleanUser || 'blank'}" (attempt #${attempt.count}).`,
+    userId: matched?.id || '',
+    userEmail: cleanUser
+  });
+
   return res.status(401).json({
     success: false,
     error: 'Invalid credentials. Please verify your username or email and password.'
   });
+});
+
+// Authenticated Logout Audit Endpoint
+app.post('/api/auth/logout', authenticateToken, async (req, res) => {
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_LOGOUT',
+    workerId: 'N/A',
+    workerName: req.user.name || req.user.email,
+    details: `${req.user.name || req.user.email} signed out of ${req.user.role} portal.`
+  });
+  res.json({ success: true });
 });
 
 // Verify Current User Session Token
@@ -881,7 +975,7 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
 });
 
 // Change Password Endpoint (Requires Authentication, verifies current password, Admin reset strictly guarded)
-app.post('/api/auth/change-password', authenticateToken, (req, res) => {
+app.post('/api/auth/change-password', authenticateToken, async (req, res) => {
   syncAccountsWithStore();
   const { username, currentPassword, newPassword, isAdminReset, targetUserId } = req.body || {};
 
@@ -959,6 +1053,13 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
   saveUserStore(store);
 
   console.log(`[Auth] Password updated for user ${matched.name} (${matched.email}) by ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: isAdminReset ? 'ADMIN_PASSWORD_RESET' : 'USER_PASSWORD_CHANGED',
+    workerId: matched.id,
+    workerName: matched.name,
+    details: `Password updated for ${matched.email} by ${req.user.email}.`
+  });
 
   return res.json({
     success: true,
@@ -967,7 +1068,7 @@ app.post('/api/auth/change-password', authenticateToken, (req, res) => {
 });
 
 // Upload / Update Digital Signature for User (Guarded to self or ADMIN)
-app.post('/api/auth/users/:id/signature', authenticateToken, (req, res) => {
+app.post('/api/auth/users/:id/signature', authenticateToken, async (req, res) => {
   syncAccountsWithStore();
   const { id } = req.params;
   const { signature } = req.body || {};
@@ -992,6 +1093,13 @@ app.post('/api/auth/users/:id/signature', authenticateToken, (req, res) => {
   }
 
   console.log(`[Auth] Digital signature updated for user ID ${id} by ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_SIGNATURE_UPDATED',
+    workerId: id,
+    workerName: matched?.name || id,
+    details: `Digital signature updated for ${matched?.email || id} by ${req.user.email}.`
+  });
 
   return res.json({
     success: true,
@@ -1036,12 +1144,19 @@ app.get('/api/auth/user-config', authenticateToken, requireRole(['ADMIN']), (req
   return res.json({ success: true, config: getUserMasterConfig() });
 });
 
-app.put('/api/auth/user-config', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+app.put('/api/auth/user-config', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
   const store = loadUserStore();
   const updatedConfig = mergeUserMasterConfig(req.body || {});
   store.userMasterConfig = updatedConfig;
   saveUserStore(store);
   console.log(`[Auth] User Master configuration updated by Admin ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'ADMIN_USER_CONFIG_UPDATED',
+    workerId: 'N/A',
+    workerName: req.user.name || 'Administrator',
+    details: `Updated User Master Configuration (Default Password Configured: ${updatedConfig.defaultPassword ? 'Yes' : 'No'}, Department Isolation: ${updatedConfig.enforceDepartmentIsolation !== false ? 'Enabled' : 'Disabled'}).`
+  });
   return res.json({ success: true, config: updatedConfig });
 });
 
@@ -1108,6 +1223,13 @@ app.post('/api/auth/users', authenticateToken, async (req, res) => {
   });
 
   console.log(`[Auth] New staff user ${cleanName} (${cleanEmail}) created by Admin ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_ACCOUNT_CREATED',
+    workerId: newUser.id,
+    workerName: newUser.name,
+    details: `Created staff account ${newUser.email} with role ${newUser.role}.`
+  });
 
   return res.json({
     success: true,
@@ -1129,7 +1251,7 @@ app.post('/api/auth/users', authenticateToken, async (req, res) => {
 });
 
 // Admin Update Staff Account Configuration
-app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
+app.put('/api/auth/users/:id', authenticateToken, async (req, res) => {
   syncAccountsWithStore();
   if (req.user.role !== 'ADMIN') {
     return res.status(403).json({ success: false, error: 'Unauthorized: Only Chief Administrators can edit user accounts.' });
@@ -1205,6 +1327,13 @@ app.put('/api/auth/users/:id', authenticateToken, (req, res) => {
   saveUserStore(store);
 
   console.log(`[Auth] User ${matched.name} (${id}) updated by Admin ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_ACCOUNT_UPDATED',
+    workerId: matched.id,
+    workerName: matched.name,
+    details: `Updated staff account ${matched.email} (role: ${matched.role}, status: ${matched.status}, location: ${matched.locationCode}).`
+  });
   return res.json({
     success: true,
     user: {
@@ -1249,6 +1378,14 @@ app.post('/api/auth/users/:id/send-reset-link', authenticateToken, async (req, r
     requestedBy: req.user.name
   });
 
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'PASSWORD_RESET_LINK_SENT',
+    workerId: matched.id,
+    workerName: matched.name,
+    details: `Dispatched password reset link to ${matched.email} (${emailNotification.status}).`
+  });
+
   return res.json({
     success: true,
     emailNotification,
@@ -1279,10 +1416,18 @@ app.post('/api/auth/request-password-reset', resetRateLimiter, async (req, res) 
     const portalUrl = resolvePortalUrl(req);
     const { rawToken } = createPasswordResetToken(matched, 60 * 60 * 1000);
     const resetUrl = `${portalUrl}?resetToken=${rawToken}`;
-    await sendPasswordResetEmail({
+    const emailResult = await sendPasswordResetEmail({
       user: matched,
       portalUrl,
       resetUrl
+    });
+    await recordServerAudit(req, {
+      role: matched.role,
+      userEmail: matched.email,
+      action: 'PASSWORD_RESET_REQUESTED',
+      workerId: matched.id,
+      workerName: matched.name,
+      details: `Self-service password reset requested for ${matched.email} (${emailResult?.status || 'GENERATED'}).`
     });
   }
 
@@ -1308,7 +1453,7 @@ app.get('/api/auth/reset-token/:token', (req, res) => {
 });
 
 // Complete Password Reset Using Email Token
-app.post('/api/auth/reset-password-with-token', resetRateLimiter, (req, res) => {
+app.post('/api/auth/reset-password-with-token', resetRateLimiter, async (req, res) => {
   syncAccountsWithStore();
   const { token, newPassword } = req.body || {};
   if (!newPassword || String(newPassword).trim().length < 8) {
@@ -1348,6 +1493,15 @@ app.post('/api/auth/reset-password-with-token', resetRateLimiter, (req, res) => 
   saveUserStore(store);
 
   console.log(`[Auth] Password reset completed via email token for ${matched.email}`);
+  await recordServerAudit(req, {
+    role: matched.role,
+    action: 'PASSWORD_RESET_COMPLETED',
+    workerId: matched.id,
+    workerName: matched.name,
+    details: `Password reset completed via recovery token for ${matched.email}.`,
+    userId: matched.id,
+    userEmail: matched.email
+  });
   return res.json({
     success: true,
     message: `Password successfully reset for ${matched.email}. You can now sign in.`
@@ -1355,7 +1509,7 @@ app.post('/api/auth/reset-password-with-token', resetRateLimiter, (req, res) => 
 });
 
 // Admin Delete Staff Account
-app.delete('/api/auth/users/:id', authenticateToken, (req, res) => {
+app.delete('/api/auth/users/:id', authenticateToken, async (req, res) => {
   syncAccountsWithStore();
   if (req.user.role !== 'ADMIN') {
     return res.status(403).json({ success: false, error: 'Unauthorized: Only Chief Administrators can delete accounts.' });
@@ -1379,11 +1533,18 @@ app.delete('/api/auth/users/:id', authenticateToken, (req, res) => {
   void dbDeleteUserById(id).catch(() => {});
 
   console.log(`[Auth] User ${id} deleted by Admin ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_ACCOUNT_DELETED',
+    workerId: id,
+    workerName: id,
+    details: `Deleted staff account ID ${id}.`
+  });
   return res.json({ success: true, message: 'User account successfully deleted.' });
 });
 
 // Admin Toggle User Status
-app.post('/api/auth/users/:id/status', authenticateToken, (req, res) => {
+app.post('/api/auth/users/:id/status', authenticateToken, async (req, res) => {
   syncAccountsWithStore();
   if (req.user.role !== 'ADMIN') {
     return res.status(403).json({ success: false, error: 'Unauthorized: Only Chief Administrators can modify account status.' });
@@ -1413,11 +1574,19 @@ app.post('/api/auth/users/:id/status', authenticateToken, (req, res) => {
   }
   saveUserStore(store);
 
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_STATUS_UPDATED',
+    workerId: matched.id,
+    workerName: matched.name,
+    details: `Account ${matched.email} status changed to ${matched.status}.`
+  });
+
   return res.json({ success: true, status: matched.status });
 });
 
 // Admin Toggle Email Receiving Status for a Staff User
-app.post('/api/auth/users/:id/receive-emails', authenticateToken, (req, res) => {
+app.post('/api/auth/users/:id/receive-emails', authenticateToken, async (req, res) => {
   syncAccountsWithStore();
   if (req.user.role !== 'ADMIN') {
     return res.status(403).json({ success: false, error: 'Unauthorized: Only Chief Administrators can modify email notification preferences.' });
@@ -1445,6 +1614,13 @@ app.post('/api/auth/users/:id/receive-emails', authenticateToken, (req, res) => 
   saveUserStore(store);
 
   console.log(`[Auth] Email notifications ${nextVal ? 'ACTIVATED' : 'DEACTIVATED'} for ${matched.email} by Admin ${req.user.name}`);
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'USER_EMAIL_NOTIFY_UPDATED',
+    workerId: matched.id,
+    workerName: matched.name,
+    details: `Email alerts ${nextVal ? 'enabled' : 'disabled'} for ${matched.email}.`
+  });
   return res.json({ success: true, receiveEmails: nextVal });
 });
 
@@ -1536,6 +1712,16 @@ app.post('/api/auth/sso', resetRateLimiter, async (req, res) => {
       JWT_SECRET,
       { expiresIn: '12h' }
     );
+
+    await recordServerAudit(req, {
+      role: matched.role,
+      action: 'SSO_LOGIN',
+      workerId: 'N/A',
+      workerName: matched.name,
+      details: `${matched.name} signed in via Google SSO (${verifiedEmail}).`,
+      userId: matched.id,
+      userEmail: verifiedEmail
+    });
 
     return res.json({
       success: true,
@@ -2395,6 +2581,23 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         recordClientSubmission(newWorker.hr.clientSubmissionId, saved.id);
       }
 
+      const hrAuditAction = isContractorUser
+        ? (_isUpdate ? 'CONTRACTOR_WORKER_UPDATED' : 'CONTRACTOR_WORKER_SUBMITTED')
+        : (_acceptReview
+          ? 'HR_CONTRACTOR_SUBMISSION_ACCEPTED'
+          : (_isUpdate ? 'HR_WORKER_UPDATED' : 'HR_WORKER_REGISTERED'));
+      await recordServerAudit(req, {
+        role: req.user.role,
+        action: hrAuditAction,
+        workerId: saved.id,
+        workerName: saved.hr?.fullName || saved.assignedWorkerId,
+        details: _isUpdate
+          ? (_acceptReview
+            ? `HR accepted contractor submission (${saved.assignedWorkerId || saved.id}) and routed to Medical.`
+            : `Updated HR profile (${saved.assignedWorkerId || saved.id}).`)
+          : `Registered worker (${saved.assignedWorkerId || saved.id}) under ${saved.hr?.contractorName || 'N/A'}.`
+      });
+
       return {
         status: _isUpdate ? 200 : 201,
         saved,
@@ -2446,6 +2649,13 @@ app.patch('/api/workers/:id/photo', authenticateToken, requireRole(['ADMIN', 'HR
       return res.status(400).json({ success: false, error: 'Unsupported or unsafe photograph format/size.' });
     }
     const updated = await dbUpdateWorkerPhoto(id, photo);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'WORKER_PHOTO_UPDATED',
+      workerId: id,
+      workerName: id,
+      details: `Updated worker portrait photograph.`
+    });
     res.json({ success: true, data: updated });
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/photo] Error:', err.message);
@@ -2471,6 +2681,15 @@ app.patch('/api/workers/:id/aadhaar-doc', authenticateToken, requireRole(['ADMIN
       }
     }
     const updated = await dbUpdateWorkerAadhaarDoc(id, aadhaarCardUrl, aadhaarCardName);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: aadhaarCardUrl ? 'WORKER_AADHAAR_DOC_UPDATED' : 'WORKER_AADHAAR_DOC_REMOVED',
+      workerId: id,
+      workerName: existingWorker.hr?.fullName || id,
+      details: aadhaarCardUrl
+        ? `Uploaded Aadhaar/Govt ID document (${aadhaarCardName || 'document'}).`
+        : 'Removed uploaded Aadhaar/Govt ID document.'
+    });
     res.json({ success: true, data: updated });
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/aadhaar-doc] Error:', err.message);
@@ -2813,6 +3032,23 @@ app.patch('/api/workers/:id/medical', authenticateToken, requireRole(['ADMIN', '
     };
 
     const updated = await dbUpdateMedical(id, serverMedical, serverWorker);
+    const fitVal = serverMedical.fitnessStatus || '';
+    const medAuditAction = fitVal === 'UNFIT'
+      ? 'MEDICAL_UNFIT_FLAGGED'
+      : fitVal === 'HOLD'
+        ? 'MEDICAL_ON_HOLD'
+        : fitVal === 'FIT_WITH_PRECAUTIONS'
+          ? 'MEDICAL_FIT_WITH_PRECAUTIONS'
+          : fitVal === 'FIT_WITH_FOLLOW_UP'
+            ? 'MEDICAL_FIT_WITH_FOLLOW_UP'
+            : 'MEDICAL_FIT_APPROVED';
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: medAuditAction,
+      workerId: id,
+      workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
+      details: `Medical screening: ${fitVal || 'RECORDED'}${serverMedical.remarks ? ` | Remarks: ${serverMedical.remarks}` : ''}`
+    });
     syncAccountsWithStore();
     const isFit = serverMedical.fitnessStatus === 'FIT' || serverMedical.fitnessStatus === 'FIT_WITH_PRECAUTIONS' || serverMedical.fitnessStatus === 'FIT_WITH_FOLLOW_UP';
     const isHold = serverMedical.fitnessStatus === 'HOLD';
@@ -2866,6 +3102,13 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
       safety: serverSafety
     };
     const updated = await dbUpdateSafety(id, serverSafety, serverWorker);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'SAFETY_INDUCTION_COMPLETED',
+      workerId: id,
+      workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
+      details: `EHS Safety induction saved (${(serverSafety.topicsCovered || []).length} topics, ${(serverSafety.ppeIssued || []).length} PPE items) by ${serverSafety.safetyOfficerName || req.user.name}.`
+    });
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_3_TO_CWMS',
@@ -2926,6 +3169,13 @@ app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWM
       cwms: serverCwms
     };
     const updated = await dbUpdateCwmsData(id, serverCwms, serverWorker);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'CWMS_DATA_COMPLETED',
+      workerId: id,
+      workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
+      details: `CWMS Data mapped: Site ${serverCwms.cwmsSite}, Dept ${serverCwms.deptCode}, Div ${serverCwms.divisionCode}, Desig ${serverCwms.designationCode}.`
+    });
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_4_CWMS_TO_IT',
@@ -3087,6 +3337,13 @@ app.patch('/api/workers/:id/it', authenticateToken, requireRole(['ADMIN', 'IT'])
       it: serverIt
     };
     const updated = await dbUpdateIT(id, serverIt, serverWorker);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'IT_BIOMETRICS_REGISTERED',
+      workerId: id,
+      workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
+      details: `Face biometric ${serverIt.faceBiometricRegistered ? 'enrolled' : 'updated'}; CWMS registered: ${Boolean(serverIt.cwmsRegistered)}.`
+    });
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_4_TO_CAMP',
@@ -3150,6 +3407,13 @@ app.patch('/api/workers/:id/camp', authenticateToken, requireRole(['ADMIN', 'CAM
       camp: serverCamp
     };
     const updated = await dbUpdateCamp(id, serverCamp, serverWorker);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'CAMP_BED_ALLOCATED_COMPLETED',
+      workerId: id,
+      workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
+      details: `Camp housing allocated: ${serverCamp.campName}, ${serverCamp.blockNumber || ''}, Room ${serverCamp.roomNumber || ''}, Bed ${serverCamp.bedNumber || ''}. Gate Pass ACTIVE.`
+    });
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
       transitionKey: 'STEP_5_COMPLETED',
@@ -3175,6 +3439,13 @@ app.patch('/api/workers/:id/override', authenticateToken, requireRole(['ADMIN'])
       return res.status(400).json({ success: false, error: 'Target stage is required.' });
     }
     const updated = await dbOverrideWorkerStage(id, Number(stage), status);
+    await recordServerAudit(req, {
+      role: 'ADMIN_OVERRIDE',
+      action: 'STAGE_OVERRIDE_APPLIED',
+      workerId: id,
+      workerName: updated?.hr?.fullName || id,
+      details: `Admin force transitioned worker to Stage ${stage}${status ? ` (${status})` : ''}.`
+    });
     res.json({ success: true, data: updated });
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/override] Error:', err.message);
@@ -3186,18 +3457,32 @@ app.patch('/api/workers/:id/override', authenticateToken, requireRole(['ADMIN'])
 // AUDIT LOGGING ENDPOINTS (IMMUTABLE AUDIT TRAIL)
 // ============================================================================
 
-// GET Audit Trail (Restricted to ADMIN and LEADERSHIP)
+// GET Audit Trail (Restricted to ADMIN and LEADERSHIP - returns full Fabric SQL ledger + pending local entries)
 app.get('/api/audit-logs', authenticateToken, requireRole(['ADMIN', 'LEADERSHIP']), async (req, res) => {
   try {
-    const logs = await dbGetAuditLogs();
-    res.json({ success: true, count: logs.length, data: logs });
+    const { limit, offset, role, action, search, fromDate, toDate } = req.query || {};
+    const allLogs = await dbGetAuditLogs({ role, action, search, fromDate, toDate });
+    const parsedLimit = limit !== undefined && String(limit).toUpperCase() !== 'ALL' ? parseInt(String(limit), 10) : NaN;
+    const parsedOffset = parseInt(String(offset || 0), 10) || 0;
+    const logs = Number.isInteger(parsedLimit) && parsedLimit > 0
+      ? allLogs.slice(Math.max(0, parsedOffset), Math.max(0, parsedOffset) + parsedLimit)
+      : allLogs;
+    const meta = getAuditLedgerMeta();
+    res.json({
+      success: true,
+      count: logs.length,
+      total: allLogs.length,
+      pendingSyncCount: meta.pendingSyncCount,
+      source: meta.fabricConnected ? 'FABRIC_SQL' : 'LOCAL_STORE',
+      data: logs
+    });
   } catch (err) {
     console.error('[API GET /api/audit-logs] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to retrieve compliance audit logs.' });
   }
 });
 
-// POST Audit Trail Event (Authenticated - strictly whitelisted schema)
+// POST Audit Trail Event (Authenticated - strictly whitelisted schema + short-window dedup)
 app.post('/api/audit-logs', authenticateToken, async (req, res) => {
   try {
     const raw = req.body && typeof req.body === 'object' ? req.body : {};
@@ -3207,12 +3492,18 @@ app.post('/api/audit-logs', authenticateToken, async (req, res) => {
       action: clip(raw.action || 'USER_ACTION', 80),
       workerId: clip(raw.workerId || 'N/A', 50),
       workerName: clip(raw.workerName || '', 200),
-      details: clip(raw.details || '', 1000),
-      ipAddress: req.ip || '127.0.0.1',
+      details: clip(raw.details || '', 2000),
+      ipAddress: getClientIp(req),
       userId: req.user.id,
       userEmail: req.user.email
     };
+    const dup = isDuplicateRecentAuditLog(recentServerAuditEvents, entry);
+    if (dup) {
+      return res.status(200).json({ success: true, deduplicated: true, data: dup });
+    }
     const logged = await dbLogAudit(entry);
+    recentServerAuditEvents.unshift(logged);
+    if (recentServerAuditEvents.length > 250) recentServerAuditEvents.pop();
     res.status(201).json({ success: true, data: logged });
   } catch (err) {
     console.error('[API POST /api/audit-logs] Error:', err.message);
@@ -3248,6 +3539,13 @@ app.post('/api/contractors', authenticateToken, requireRole(['ADMIN', 'HR']), as
       id: payload.id || `CTR-${Date.now().toString().slice(-6)}`,
       createdAt: payload.createdAt || new Date().toISOString()
     });
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'CONTRACTOR_CREATED',
+      workerId: saved.id,
+      workerName: saved.companyName,
+      details: `Added Contractor ${saved.companyName} (${saved.contractorCode || '—'}, Location: ${saved.locationCode || '15'}).`
+    });
     res.status(201).json({ success: true, data: saved });
   } catch (err) {
     console.error('[API POST /api/contractors] Error:', err.message);
@@ -3268,6 +3566,13 @@ app.put('/api/contractors/:id', authenticateToken, requireRole(['ADMIN', 'HR']),
       id,
       companyName: String(payload.companyName).trim()
     });
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'CONTRACTOR_UPDATED',
+      workerId: saved.id,
+      workerName: saved.companyName,
+      details: `Updated Contractor ${saved.companyName} (${saved.contractorCode || '—'}, Status: ${saved.status}).`
+    });
     res.json({ success: true, data: saved });
   } catch (err) {
     console.error('[API PUT /api/contractors/:id] Error:', err.message);
@@ -3280,6 +3585,13 @@ app.delete('/api/contractors/:id', authenticateToken, requireRole(['ADMIN']), as
   try {
     const { id } = req.params;
     const result = await dbDeleteContractor(id);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'CONTRACTOR_DELETED',
+      workerId: id,
+      workerName: id,
+      details: `Removed Contractor ID ${id}.`
+    });
     res.json({ success: true, data: result });
   } catch (err) {
     console.error('[API DELETE /api/contractors/:id] Error:', err.message);
@@ -3308,6 +3620,13 @@ app.post('/api/locations', authenticateToken, requireRole(['ADMIN', 'HR']), asyn
       return res.status(400).json({ success: false, error: 'Both Location Code and Location Name are required.' });
     }
     const saved = await dbSaveLocation(payload);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'LOCATION_CREATED',
+      workerId: saved.locationCode || saved.id,
+      workerName: saved.locationName,
+      details: `Added Plant Location ${saved.locationCode} — ${saved.locationName}.`
+    });
     res.status(201).json({ success: true, data: saved });
   } catch (err) {
     console.error('[API POST /api/locations] Error:', err.message);
@@ -3323,6 +3642,13 @@ app.put('/api/locations/:id', authenticateToken, requireRole(['ADMIN', 'HR']), a
       return res.status(400).json({ success: false, error: 'Both Location Code and Location Name are required.' });
     }
     const saved = await dbSaveLocation({ ...payload, id });
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'LOCATION_UPDATED',
+      workerId: saved.locationCode || id,
+      workerName: saved.locationName,
+      details: `Updated Plant Location ${saved.locationCode} — ${saved.locationName}.`
+    });
     res.json({ success: true, data: saved });
   } catch (err) {
     console.error('[API PUT /api/locations/:id] Error:', err.message);
@@ -3334,6 +3660,13 @@ app.delete('/api/locations/:id', authenticateToken, requireRole(['ADMIN']), asyn
   try {
     const { id } = req.params;
     const result = await dbDeleteLocation(id);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'LOCATION_DELETED',
+      workerId: id,
+      workerName: id,
+      details: `Removed Plant Location ID ${id}.`
+    });
     res.json({ success: true, data: result });
   } catch (err) {
     console.error('[API DELETE /api/locations/:id] Error:', err.message);
@@ -3362,6 +3695,13 @@ app.put('/api/masters/dropdowns', authenticateToken, requireRole(['ADMIN']), asy
       return res.status(400).json({ success: false, error: 'Invalid dropdown masters payload.' });
     }
     const saved = await dbSaveDropdownMasters(payload);
+    await recordServerAudit(req, {
+      role: req.user.role,
+      action: 'DROPDOWN_MASTERS_UPDATED',
+      workerId: 'MASTERS',
+      workerName: 'Dropdown & Camp Masters',
+      details: `Updated configurable portal dropdown & camp room masters.`
+    });
     res.json({ success: true, data: saved });
   } catch (err) {
     console.error('[API PUT /api/masters/dropdowns] Error:', err.message);

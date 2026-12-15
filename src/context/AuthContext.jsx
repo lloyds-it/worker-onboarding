@@ -5,6 +5,8 @@ import { clearAllSensitiveClientStorage } from '../services/storageService';
 import { 
   apiLogin, 
   apiSSOLogin, 
+  apiLogout,
+  apiLogAudit,
   apiChangePassword, 
   apiUploadUserSignature, 
   apiGetUsers, 
@@ -579,13 +581,15 @@ export const AuthProvider = ({ children }) => {
     setSsoSettings(updated);
     try {
       localStorage.setItem(SSO_SETTINGS_KEY, JSON.stringify(updated));
-      logAuditEvent({
+      const auditPayload = {
         role: currentRole || ROLES.ADMIN,
         action: 'ADMIN_SSO_SETTINGS_UPDATED',
         workerId: 'N/A',
         workerName: currentUser?.name || 'Administrator',
         details: `Updated enterprise Single Sign-On (SSO) configuration & security enforcement policies.`
-      });
+      };
+      logAuditEvent(auditPayload);
+      apiLogAudit(auditPayload);
     } catch (e) {
       console.error('Failed to save SSO settings:', e);
     }
@@ -600,6 +604,7 @@ export const AuthProvider = ({ children }) => {
         workerName: currentUser.name,
         details: `Logged out from ${ROLE_LABELS[currentRole] || 'Administrator'} portal.${currentUser.authMethod === 'SSO' ? ` (Revoked ${currentUser.ssoProvider || 'SSO'} token)` : ''}`
       });
+      void apiLogout();
     }
 
     setIsAuthenticated(false);

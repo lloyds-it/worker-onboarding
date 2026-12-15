@@ -177,3 +177,33 @@ test('HR Step1 supports optional Aadhaar upload and pre-submit information revie
   assert.match(schemaSql, /CREATE TABLE dbo\.WorkerTransferHistory/);
   assert.match(schemaSql, /aadhaarCardUrl/);
 });
+
+test('All portal actions are audited to Fabric SQL and full ledger is viewable without 100-row cap', () => {
+  const fabricSrc = readSrc('server/fabricDb.js');
+  assert.doesNotMatch(fabricSrc, /SELECT TOP 100 \* FROM dbo\.AuditTrailLogs/);
+  assert.match(fabricSrc, /FROM dbo\.AuditTrailLogs ORDER BY timestamp DESC/);
+  assert.match(fabricSrc, /flushPendingAuditLogsToFabric/);
+  assert.match(fabricSrc, /getAuditLedgerMeta/);
+
+  const serverSrc = readSrc('server/server.js');
+  assert.match(serverSrc, /app\.post\('\/api\/auth\/logout'/);
+  assert.match(serverSrc, /recordServerAudit/);
+  assert.match(serverSrc, /pendingSyncCount/);
+
+  const apiSrc = readSrc('src/services/apiService.js');
+  assert.match(apiSrc, /export const apiLogout/);
+  assert.match(apiSrc, /export const apiGetAuditLogsWithMeta/);
+
+  const authSrc = readSrc('src/context/AuthContext.jsx');
+  assert.match(authSrc, /apiLogout\(\)/);
+  assert.match(authSrc, /apiLogAudit\(auditPayload\)/);
+
+  const viewerSrc = readSrc('src/components/admin/AuditLogViewer.jsx');
+  assert.match(viewerSrc, /apiGetAuditLogsWithMeta/);
+  assert.match(viewerSrc, /<DateFilterBar/);
+  assert.match(viewerSrc, /onFromDateChange/);
+  assert.match(viewerSrc, /onToDateChange/);
+  assert.match(viewerSrc, /exportAoaToExcelFile/);
+  assert.match(viewerSrc, /Performed By/);
+  assert.match(viewerSrc, /Fabric SQL Ledger/);
+});
