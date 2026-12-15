@@ -3749,6 +3749,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distPath = path.join(__dirname, '../dist');
 
+app.get('/api/admin/drive-sync/status', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+  res.json({ success: true, ...driveSyncManager.getStatus() });
+});
+
+app.post('/api/admin/drive-sync/backfill', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  const force = Boolean(req.body?.force);
+  const currentStatus = driveSyncManager.getStatus();
+  if (!currentStatus.configured) {
+    return res.status(400).json({
+      success: false,
+      error: 'Google Drive credentials are not configured yet (set OAuth2 or Service Account credentials in server .env).',
+      ...currentStatus
+    });
+  }
+  void driveSyncManager.runBackfill({ force }).catch(err => {
+    console.warn('[Google Drive] Manual backfill error:', err.message);
+  });
+  await recordServerAudit(req, {
+    role: req.user.role,
+    action: 'GOOGLE_DRIVE_PHOTO_BACKFILL_TRIGGERED',
+    workerId: 'ALL',
+    workerName: 'All Workers',
+    details: `Triggered background Google Drive worker photo sync (folder ${currentStatus.folderId}, force=${force}).`
+  });
+  res.json({ success: true, started: true, ...driveSyncManager.getStatus() });
+});
+
 if (fs.existsSync(distPath)) {
   app.use('/workeronboarding', express.static(distPath));
   app.use('/onboarding', express.static(distPath));
@@ -3905,33 +3932,6 @@ export const startServer = () => {
   });
   return httpServer;
 };
-
-app.get('/api/admin/drive-sync/status', authenticateToken, requireRole(['ADMIN']), (req, res) => {
-  res.json({ success: true, ...driveSyncManager.getStatus() });
-});
-
-app.post('/api/admin/drive-sync/backfill', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
-  const force = Boolean(req.body?.force);
-  const currentStatus = driveSyncManager.getStatus();
-  if (!currentStatus.configured) {
-    return res.status(400).json({
-      success: false,
-      error: 'Google Drive credentials are not configured yet (set OAuth2 or Service Account credentials in server .env).',
-      ...currentStatus
-    });
-  }
-  void driveSyncManager.runBackfill({ force }).catch(err => {
-    console.warn('[Google Drive] Manual backfill error:', err.message);
-  });
-  await recordServerAudit(req, {
-    role: req.user.role,
-    action: 'GOOGLE_DRIVE_PHOTO_BACKFILL_TRIGGERED',
-    workerId: 'ALL',
-    workerName: 'All Workers',
-    details: `Triggered background Google Drive worker photo sync (folder ${currentStatus.folderId}, force=${force}).`
-  });
-  res.json({ success: true, started: true, ...driveSyncManager.getStatus() });
-});
 
 let shutdownInProgress = false;
 const handleGracefulShutdown = async (signal) => {

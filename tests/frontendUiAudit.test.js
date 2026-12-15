@@ -234,4 +234,9 @@ test('Employee ID search works globally in Header and across Pipeline, Induction
   assert.match(auditViewerSrc, /id="audit-empid-search"/);
   assert.match(auditViewerSrc, /getWorkerEmployeeIds/);
   assert.match(auditViewerSrc, /getLogEmployeeMeta/);
+
+  const serverSrc = readSrc('server/server.js');
+  const driveIdx = serverSrc.indexOf('/api/admin/drive-sync/status');
+  const catchAllIdx = serverSrc.indexOf("error: 'Endpoint not found'");
+  assert.ok(driveIdx > 0 && catchAllIdx > driveIdx, 'Drive sync status endpoint must be registered before SPA 404 handler');
 });
