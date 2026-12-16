@@ -32,10 +32,12 @@ import {
   startDeviceCodeLogin,
   getAuthStatus,
   dbGetAllWorkers,
+  dbGetWorkersSnapshot,
   dbGetWorkerById,
   dbGetDueMedicalFollowUpWorkers,
   dbGetWorkerPhotos,
   dbGetWorkerAadhaarDoc,
+  dbReserveWorkerHR,
   dbRegisterWorkerHR,
   dbUpdateWorkerPhoto,
   dbUpdateWorkerAadhaarDoc,
@@ -2349,7 +2351,7 @@ export const findIdempotentRegistrationMatch = ({
       reqName === existName &&
       !Number.isNaN(tReq) &&
       !Number.isNaN(tExist) &&
-      Math.abs(tExist - tReq) < 10 * 60 * 1000
+      Math.abs(tExist - tReq) < 24 * 60 * 60 * 1000
     ) {
       return dupGov;
     }
@@ -2427,7 +2429,19 @@ const allocateUniqueWorkerIds = (existingWorkers, requestedWorker, { isUpdate = 
 // POST Register New Worker (Step 1: HR -> Medical Queue, or Contractor -> HR Review Queue)
 app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRACTOR']), async (req, res) => {
   try {
-    const { _isUpdate, _acceptReview, _isOutboxRetry, ...newWorker } = req.body || {};
+    const {
+      _isUpdate,
+      _acceptReview,
+      _isOutboxRetry,
+      _pendingLocalSync,
+      _outboxQueueId,
+      _outboxError,
+      _fabricPendingSync,
+      _fabricSaved,
+      _emailNotification,
+      _cwmsPushResult,
+      ...newWorker
+    } = req.body || {};
     if (!newWorker || !newWorker.id || !newWorker.hr) {
       return res.status(400).json({ success: false, error: 'Invalid worker registration payload: Missing worker ID or HR object.' });
     }
@@ -2446,7 +2460,15 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
     }
 
     const txResult = await withWorkerRegistrationLock(async () => {
-      const existing = await dbGetAllWorkers();
+      if (req.aborted || res.destroyed || res.writableEnded) {
+        return {
+          status: 499,
+          aborted: true,
+          body: { success: false, error: 'Client disconnected before registration lock acquired.' }
+        };
+      }
+
+      const existing = await dbGetWorkersSnapshot();
       const targetIdForMatch = _isUpdate ? newWorker.id : null;
       const existingRecord = _isUpdate ? existing.find(w => w.id === newWorker.id) : null;
 
@@ -2524,14 +2546,22 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         };
       }
 
-      // 2. Portrait Photo & Aadhaar Document (Optional at HR Registration; preserves existing files if present)
-      const effectivePhoto = String(newWorker.hr.photo || existingRecord?.hr?.photo || '').trim();
+      // 2. Portrait Photo & Aadhaar Document (preserve unchanged blobs without re-uploading over WAN on updates)
+      const incomingPhoto = String(newWorker.hr.photo || '').trim();
+      const existingPhoto = String(existingRecord?.hr?.photo || '').trim();
+      const photoChanged = !_isUpdate ? Boolean(incomingPhoto) : Boolean(incomingPhoto && incomingPhoto !== existingPhoto);
+      const effectivePhoto = incomingPhoto || existingPhoto;
       newWorker.hr.photo = effectivePhoto;
+      newWorker.hr.hasPhoto = Boolean(effectivePhoto);
+      newWorker.hasPhoto = newWorker.hr.hasPhoto;
 
       const clearAadhaarDoc = Boolean(newWorker.hr.clearAadhaarDoc);
-      const effectiveAadhaarUrl = clearAadhaarDoc
-        ? ''
-        : String(newWorker.hr.aadhaarCardUrl || existingRecord?.hr?.aadhaarCardUrl || '').trim();
+      const incomingAadhaarUrl = clearAadhaarDoc ? '' : String(newWorker.hr.aadhaarCardUrl || '').trim();
+      const existingAadhaarUrl = String(existingRecord?.hr?.aadhaarCardUrl || '').trim();
+      const aadhaarChanged = clearAadhaarDoc || (!_isUpdate
+        ? Boolean(incomingAadhaarUrl)
+        : Boolean(incomingAadhaarUrl && incomingAadhaarUrl !== existingAadhaarUrl));
+      const effectiveAadhaarUrl = clearAadhaarDoc ? '' : (incomingAadhaarUrl || existingAadhaarUrl);
       const effectiveAadhaarName = clearAadhaarDoc
         ? ''
         : String(newWorker.hr.aadhaarCardName || existingRecord?.hr?.aadhaarCardName || '').trim();
@@ -2560,11 +2590,21 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
           ...(existingRecord?.stageTimestamps || {}),
           submittedAt: newWorker.hr.submittedAt
         };
-      } else if (_acceptReview || (!_isUpdate && Number(newWorker.stage || 2) >= 2)) {
-        newWorker.stage = existingRecord ? existingRecord.stage : 2;
-        newWorker.status = existingRecord ? (existingRecord.status || 'IN_PROGRESS') : 'IN_PROGRESS';
+      } else if (!_isUpdate) {
+        newWorker.stage = 2;
+        newWorker.status = 'IN_PROGRESS';
+        newWorker.stageTimestamps = {
+          ...(newWorker.stageTimestamps || {}),
+          hrAt: newWorker.stageTimestamps?.hrAt || nowIso
+        };
+      } else if (existingRecord) {
+        const promotePendingHrToMedical =
+          existingRecord.stage === 1 &&
+          (_acceptReview || String(existingRecord.hr?.submittedByRole || '').toUpperCase() !== 'CONTRACTOR');
+        newWorker.stage = promotePendingHrToMedical ? 2 : existingRecord.stage;
+        newWorker.status = promotePendingHrToMedical ? 'IN_PROGRESS' : (existingRecord.status || 'IN_PROGRESS');
         if (_acceptReview) {
-          if (existingRecord && Number(existingRecord.stage) > 2) {
+          if (Number(existingRecord.stage) > 2) {
             return {
               status: 409,
               body: { success: false, error: `Candidate is already past HR Review (Stage ${existingRecord.stage}).` }
@@ -2586,17 +2626,14 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
             hrAt: nowIso
           };
         }
-      } else if (!_isUpdate) {
+      } else {
         newWorker.stage = 2;
         newWorker.status = 'IN_PROGRESS';
-      } else if (existingRecord) {
-        newWorker.stage = existingRecord.stage;
-        newWorker.status = existingRecord.status;
       }
 
       const [contractorsForHr, mastersForHr] = await Promise.all([
-        dbGetAllContractors().catch(() => []),
-        dbGetDropdownMasters().catch(() => ({}))
+        dbGetAllContractors({ maxStaleMs: 30000 }).catch(() => []),
+        dbGetDropdownMasters({ maxStaleMs: 30000 }).catch(() => ({}))
       ]);
       const resolvedHrCwms = resolveWorkerCwmsFields(newWorker, contractorsForHr, mastersForHr || {});
       newWorker.hr = {
@@ -2608,66 +2645,117 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         designationCode: resolvedHrCwms.designationCode,
         areaCode: resolvedHrCwms.areaCode
       };
+      newWorker.updatedAt = nowIso;
 
-      const saved = await dbRegisterWorkerHR(newWorker);
+      // Reserve worker in memory + fallback store synchronously BEFORE releasing the lock (~2ms lock hold)
+      dbReserveWorkerHR(newWorker, true);
       if (!_isUpdate && newWorker.hr?.clientSubmissionId) {
-        recordClientSubmission(newWorker.hr.clientSubmissionId, saved.id);
+        recordClientSubmission(newWorker.hr.clientSubmissionId, newWorker.id);
       }
-
-      const hrAuditAction = isContractorUser
-        ? (_isUpdate ? 'CONTRACTOR_WORKER_UPDATED' : 'CONTRACTOR_WORKER_SUBMITTED')
-        : (_acceptReview
-          ? 'HR_CONTRACTOR_SUBMISSION_ACCEPTED'
-          : (_isUpdate ? 'HR_WORKER_UPDATED' : 'HR_WORKER_REGISTERED'));
-      await recordServerAudit(req, {
-        role: req.user.role,
-        action: hrAuditAction,
-        workerId: saved.id,
-        workerName: saved.hr?.fullName || saved.assignedWorkerId,
-        details: _isUpdate
-          ? (_acceptReview
-            ? `HR accepted contractor submission (${saved.assignedWorkerId || saved.id}) and routed to Medical.`
-            : `Updated HR profile (${saved.assignedWorkerId || saved.id}).`)
-          : `Registered worker (${saved.assignedWorkerId || saved.id}) under ${saved.hr?.contractorName || 'N/A'}.`
-      });
 
       return {
         status: _isUpdate ? 200 : 201,
-        saved,
-        body: { success: true, data: saved, emailNotification: null }
+        needsPersist: true,
+        workerToPersist: newWorker,
+        skipUnchangedMedia: Boolean(_isUpdate && !photoChanged && !aadhaarChanged)
       };
     });
 
-    if (txResult?.saved) {
-      let emailNotification = null;
-      syncAccountsWithStore();
-      if (isContractorUser && !_isUpdate) {
-        emailNotification = await dispatchStageNotification({
-          transitionKey: 'CONTRACTOR_TO_HR_REVIEW',
-          nextRoles: ['HR'],
-          worker: txResult.saved,
-          accounts: SYSTEM_ACCOUNTS,
-          actor: req.user,
-          extraDetails: `Submitted by Contractor (${req.user.name}) | Contractor: ${txResult.saved.hr?.contractorName || 'N/A'} | Trade: ${txResult.saved.hr?.trade || 'N/A'}`
-        });
-      } else if ((!_isUpdate || _acceptReview) && txResult.saved.stage === 2) {
-        emailNotification = await dispatchStageNotification({
-          transitionKey: 'STEP_1_TO_MEDICAL',
-          nextRoles: ['MEDICAL'],
-          worker: txResult.saved,
-          accounts: SYSTEM_ACCOUNTS,
-          actor: req.user,
-          extraDetails: `Contractor: ${txResult.saved.hr?.contractorName || 'N/A'} | Trade: ${txResult.saved.hr?.trade || 'N/A'}`
-        });
+    if (!txResult?.needsPersist) {
+      if (!res.writableEnded && !res.destroyed) {
+        res.status(txResult.status || 200).json(txResult.body);
       }
-      txResult.body.emailNotification = emailNotification;
-      driveSyncManager.enqueueWorkerPhotoSync(txResult.saved);
+      return;
     }
 
-    res.status(txResult.status).json(txResult.body);
+    // Persist to Fabric SQL outside the global registration lock with bounded wait so HR never hangs >25s
+    const saved = await dbRegisterWorkerHR(txResult.workerToPersist, {
+      skipUnchangedMedia: txResult.skipUnchangedMedia,
+      fastReturnTimeoutMs: 6000
+    });
+
+    // Omit heavy unchanged Aadhaar data URL from _isUpdate echo to avoid 400KB+ redundant responses
+    const responseData = (txResult.skipUnchangedMedia && _isUpdate && saved?.hr?.aadhaarCardUrl)
+      ? {
+          ...saved,
+          hr: {
+            ...saved.hr,
+            aadhaarCardUrl: '',
+            hasAadhaarDoc: Boolean(saved.hasAadhaarDoc)
+          }
+        }
+      : saved;
+
+    if (!res.writableEnded && !res.destroyed) {
+      res.status(txResult.status).json({
+        success: true,
+        data: responseData,
+        emailNotification: null
+      });
+    }
+
+    const auditActor = { ...req.user };
+    const auditIp = getClientIp(req);
+    setImmediate(() => {
+      void (async () => {
+        try {
+          const hrAuditAction = isContractorUser
+            ? (_isUpdate ? 'CONTRACTOR_WORKER_UPDATED' : 'CONTRACTOR_WORKER_SUBMITTED')
+            : (_acceptReview
+              ? 'HR_CONTRACTOR_SUBMISSION_ACCEPTED'
+              : (_isUpdate ? 'HR_WORKER_UPDATED' : 'HR_WORKER_REGISTERED'));
+          await recordServerAudit({ user: auditActor, ip: auditIp, headers: {} }, {
+            role: auditActor.role,
+            action: hrAuditAction,
+            workerId: saved.id,
+            workerName: saved.hr?.fullName || saved.assignedWorkerId,
+            details: _isUpdate
+              ? (_acceptReview
+                ? `HR accepted contractor submission (${saved.assignedWorkerId || saved.id}) and routed to Medical.`
+                : `Updated HR profile (${saved.assignedWorkerId || saved.id}).`)
+              : `Registered worker (${saved.assignedWorkerId || saved.id}) under ${saved.hr?.contractorName || 'N/A'}.`
+          });
+        } catch (auditErr) {
+          console.warn('[API POST /api/workers] Background audit error:', auditErr.message);
+        }
+
+        try {
+          syncAccountsWithStore();
+          if (isContractorUser && !_isUpdate) {
+            await dispatchStageNotification({
+              transitionKey: 'CONTRACTOR_TO_HR_REVIEW',
+              nextRoles: ['HR'],
+              worker: saved,
+              accounts: SYSTEM_ACCOUNTS,
+              actor: auditActor,
+              extraDetails: `Submitted by Contractor (${auditActor.name}) | Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
+            });
+          } else if ((!_isUpdate || _acceptReview) && saved.stage === 2) {
+            await dispatchStageNotification({
+              transitionKey: 'STEP_1_TO_MEDICAL',
+              nextRoles: ['MEDICAL'],
+              worker: saved,
+              accounts: SYSTEM_ACCOUNTS,
+              actor: auditActor,
+              extraDetails: `Contractor: ${saved.hr?.contractorName || 'N/A'} | Trade: ${saved.hr?.trade || 'N/A'}`
+            });
+          }
+        } catch (emailErr) {
+          console.warn('[API POST /api/workers] Background notification error:', emailErr.message);
+        }
+
+        try {
+          driveSyncManager.enqueueWorkerPhotoSync(saved);
+        } catch (driveErr) {
+          console.warn('[API POST /api/workers] Background Drive enqueue error:', driveErr.message);
+        }
+      })();
+    });
   } catch (err) {
     console.error('[API POST /api/workers] Error:', err.message);
-    res.status(500).json({ success: false, error: 'Database write error during candidate registration.' });
+    if (!res.writableEnded && !res.destroyed) {
+      res.status(500).json({ success: false, error: 'Database write error during candidate registration.' });
+    }
   }
 });
 

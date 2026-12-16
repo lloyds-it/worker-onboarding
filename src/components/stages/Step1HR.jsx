@@ -204,7 +204,7 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
     startSubmit,
     finishSubmit,
     cancelSubmitUi
-  } = useSubmitGuard({ maxLockMs: 28000 });
+  } = useSubmitGuard({ maxLockMs: 38000 });
   const [hasRestoredDraft, setHasRestoredDraft] = useState(false);
   const isDirtyRef = useRef(false);
   const lastInitialJsonRef = useRef(JSON.stringify(initialData || null));

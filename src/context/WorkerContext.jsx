@@ -40,7 +40,9 @@ import {
   removeOutboxItem,
   getCachedWorkersIdb,
   findMatchingServerWorkerForOutboxItem,
-  computeNextOutboxRetryAt
+  computeNextOutboxRetryAt,
+  stripTransientOutboxFields,
+  isOutboxItemRelevantToRole
 } from '../services/outboxService';
 
 const CONTRACTORS_STORAGE_KEY = 'lloyds_contractors_master_v2';
@@ -137,6 +139,7 @@ export const WorkerProvider = ({ children }) => {
   const syncInFlightRef = useRef(false);
   const syncPromiseRef = useRef(null);
   const flushInFlightRef = useRef(false);
+  const initialOutboxFlushedRef = useRef(false);
   const lastFocusSyncAtRef = useRef(0);
   const toastTimersRef = useRef(new Set());
   const removedPhotoIdsRef = useRef(new Set());
@@ -402,7 +405,8 @@ export const WorkerProvider = ({ children }) => {
               }
             }
             setPendingOutbox(stillPendingOutbox);
-            const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, stillPendingOutbox);
+            const roleVisibleOutbox = stillPendingOutbox.filter(item => isOutboxItemRelevantToRole(item, currentRole));
+            const mergedWorkers = mergeWorkersWithOutbox(remoteWorkers, roleVisibleOutbox);
             const finalWorkers = preserveWorkerPhotos(
               (workersRef.current || []).filter(w => !reconciledDropIds.has(w.id)),
               mergedWorkers
@@ -463,29 +467,44 @@ export const WorkerProvider = ({ children }) => {
     const p = runSync();
     syncPromiseRef.current = p;
     await p;
-  }, [isAuthenticated, mergeWorkersWithOutbox]);
+  }, [isAuthenticated, currentRole, mergeWorkersWithOutbox]);
 
   const executeOutboxMutation = async (item) => {
     switch (item.kind) {
-      case 'REGISTER_HR':
-        return await apiRegisterWorker({ ...item.stepPayload, _isOutboxRetry: true });
-      case 'UPDATE_HR':
+      case 'REGISTER_HR': {
+        const cleanPayload = stripTransientOutboxFields(item.stepPayload || item.workerSnapshot || {});
+        const isContractorOrigin =
+          currentRole === ROLES.CONTRACTOR ||
+          (cleanPayload.hr?.submittedByRole === 'CONTRACTOR' && Number(cleanPayload.stage) === 1 && currentRole !== ROLES.HR && currentRole !== ROLES.ADMIN);
+        const normalizedPayload = isContractorOrigin
+          ? cleanPayload
+          : {
+              ...cleanPayload,
+              stage: STAGES.MEDICAL,
+              status: 'IN_PROGRESS',
+              hr: cleanPayload.hr ? { ...cleanPayload.hr, submittedByRole: cleanPayload.hr.submittedByRole === 'CONTRACTOR' ? 'HR' : (cleanPayload.hr.submittedByRole || '') } : cleanPayload.hr
+            };
+        return await apiRegisterWorker({ ...normalizedPayload, _isOutboxRetry: true });
+      }
+      case 'UPDATE_HR': {
+        const cleanSnap = stripTransientOutboxFields(item.workerSnapshot || {});
         return await apiRegisterWorker({
-          ...item.workerSnapshot,
+          ...cleanSnap,
           _isUpdate: true,
           _isOutboxRetry: true,
           _acceptReview: Boolean(item.meta?.isAccepting)
         });
+      }
       case 'MEDICAL':
-        return await apiUpdateMedical(item.workerId, item.stepPayload, item.workerSnapshot);
+        return await apiUpdateMedical(item.workerId, item.stepPayload, stripTransientOutboxFields(item.workerSnapshot));
       case 'SAFETY':
-        return await apiUpdateSafety(item.workerId, item.stepPayload, item.workerSnapshot);
+        return await apiUpdateSafety(item.workerId, item.stepPayload, stripTransientOutboxFields(item.workerSnapshot));
       case 'CWMS':
-        return await apiUpdateCwmsData(item.workerId, item.stepPayload, item.workerSnapshot);
+        return await apiUpdateCwmsData(item.workerId, item.stepPayload, stripTransientOutboxFields(item.workerSnapshot));
       case 'IT':
-        return await apiUpdateIT(item.workerId, item.stepPayload, item.workerSnapshot);
+        return await apiUpdateIT(item.workerId, item.stepPayload, stripTransientOutboxFields(item.workerSnapshot));
       case 'CAMP':
-        return await apiUpdateCamp(item.workerId, item.stepPayload, item.workerSnapshot);
+        return await apiUpdateCamp(item.workerId, item.stepPayload, stripTransientOutboxFields(item.workerSnapshot));
       default:
         throw new Error(`Unsupported outbox action: ${item.kind}`);
     }
@@ -495,14 +514,15 @@ export const WorkerProvider = ({ children }) => {
     if (!isAuthenticated || flushInFlightRef.current) return { synced: 0, remaining: pendingOutbox.length };
     const queue = await getOutboxItems().catch(() => []);
     setPendingOutbox(queue);
-    if (!queue.length) return { synced: 0, remaining: 0 };
+    const roleQueue = queue.filter(item => isOutboxItemRelevantToRole(item, currentRole));
+    if (!roleQueue.length) return { synced: 0, remaining: 0 };
 
     const nowMs = Date.now();
     const dueQueue = manual
-      ? queue
-      : queue.filter(item => !item.nextRetryAt || nowMs >= Number(item.nextRetryAt));
+      ? roleQueue
+      : roleQueue.filter(item => !item.nextRetryAt || nowMs >= Number(item.nextRetryAt));
     if (!dueQueue.length) {
-      return { synced: 0, remaining: queue.length };
+      return { synced: 0, remaining: roleQueue.length };
     }
 
     flushInFlightRef.current = true;
@@ -539,7 +559,6 @@ export const WorkerProvider = ({ children }) => {
             err?.status >= 400 &&
             err?.status < 500 &&
             err?.status !== 401 &&
-            err?.status !== 403 &&
             err?.status !== 408 &&
             err?.status !== 429;
           if (isPermanentClientError) {
@@ -572,25 +591,27 @@ export const WorkerProvider = ({ children }) => {
         }
       }
 
-      const remaining = await getOutboxItems().catch(() => []);
-      setPendingOutbox(remaining);
+      const remainingAll = await getOutboxItems().catch(() => []);
+      setPendingOutbox(remainingAll);
+      const remainingRole = remainingAll.filter(item => isOutboxItemRelevantToRole(item, currentRole));
       if (syncedCount > 0 || shouldRefreshServer) {
         if (syncedCount > 0) {
           showToast(`Synced ${syncedCount} pending offline/timed-out record(s) to server.`, 'success');
         }
         void syncFabricData(true, true).catch(() => { });
-      } else if (manual && remaining.length > 0) {
-        showToast(`Server still unreachable — ${remaining.length} record(s) remain safely queued.`, 'warning');
+      } else if (manual && remainingRole.length > 0) {
+        showToast(`Server still unreachable — ${remainingRole.length} record(s) remain safely queued.`, 'warning');
       }
-      return { synced: syncedCount, remaining: remaining.length };
+      return { synced: syncedCount, remaining: remainingRole.length };
     } finally {
       flushInFlightRef.current = false;
       setIsFlushingOutbox(false);
     }
-  }, [isAuthenticated, pendingOutbox.length, syncFabricData]);
+  }, [isAuthenticated, currentRole, pendingOutbox.length, syncFabricData, preserveWorkerPhotos]);
 
   // Initial load from storage, live backend sync on login, and periodic/focus auto-refresh
   useEffect(() => {
+    initialOutboxFlushedRef.current = false;
     if (!isAuthenticated) {
       // Clear in-memory worker & contractor rosters when logged out
       setWorkers([]);
@@ -608,14 +629,12 @@ export const WorkerProvider = ({ children }) => {
       getCachedWorkersIdb().catch(() => [])
     ]).then(([outbox, idbWorkers]) => {
       setPendingOutbox(outbox);
+      const roleOutbox = outbox.filter(item => isOutboxItemRelevantToRole(item, currentRole));
       const bestCached = Array.isArray(idbWorkers) && idbWorkers.length >= loaded.length ? idbWorkers : loaded;
-      const initialMerged = mergeWorkersWithOutbox(bestCached, outbox);
+      const initialMerged = mergeWorkersWithOutbox(bestCached, roleOutbox);
       if (initialMerged.length > 0) {
         setWorkers(prev => (prev.length > initialMerged.length ? prev : initialMerged));
         setActiveWorker(prev => prev || initialMerged[0]);
-      }
-      if (outbox.length > 0) {
-        void flushPendingOutbox({ manual: false });
       }
     }).catch(() => {
       if (loaded.length > 0) {
@@ -634,9 +653,15 @@ export const WorkerProvider = ({ children }) => {
       setLocations(loadedLocations);
     }
 
-    // 2. Fetch fresh live data from database/Fabric + quick 3.5s warmup follow-up if initial fetch returned empty
+    // 2. Fetch fresh live data from database/Fabric, then immediately reconcile & flush any queued browser outbox items
     let quickRetryTimer = null;
     syncFabricData().then(() => {
+      if (!initialOutboxFlushedRef.current) {
+        initialOutboxFlushedRef.current = true;
+        void flushPendingOutbox({ manual: true }).catch(() => { });
+      } else {
+        void flushPendingOutbox({ manual: false }).catch(() => { });
+      }
       quickRetryTimer = setTimeout(() => {
         setWorkers(curr => {
           if (curr.length === 0) {
@@ -773,14 +798,15 @@ export const WorkerProvider = ({ children }) => {
 
       if (savedWorker && savedWorker.id) {
         setWorkers(prev => {
-          const targetId = localWorkerId || savedWorker.id;
-          const replaced = prev.map(w => (w.id === targetId || w.id === savedWorker.id ? savedWorker : w));
-          const exists = replaced.some(w => w.id === savedWorker.id);
-          const next = exists ? replaced : [savedWorker, ...replaced];
+          const resolvedSaved = preserveWorkerPhotos(prev, [savedWorker])[0] || savedWorker;
+          const targetId = localWorkerId || resolvedSaved.id;
+          const replaced = prev.map(w => (w.id === targetId || w.id === resolvedSaved.id ? resolvedSaved : w));
+          const exists = replaced.some(w => w.id === resolvedSaved.id);
+          const next = exists ? replaced : [resolvedSaved, ...replaced];
           saveWorkers(next);
           return next;
         });
-        setActiveWorker(savedWorker);
+        setActiveWorker(prev => preserveWorkerPhotos(prev ? [prev] : [], [savedWorker])[0] || savedWorker);
       }
 
       setSearchQuery('');
@@ -797,6 +823,8 @@ export const WorkerProvider = ({ children }) => {
       if (isTransient && outboxItem?.workerSnapshot) {
         const queuedRecord = await upsertOutboxItem({
           ...outboxItem,
+          actorRole: outboxItem.actorRole || currentRole || '',
+          actorEmail: outboxItem.actorEmail || currentUser?.email || '',
           auditEntry,
           lastError: err?.message || 'Timed out waiting for server',
           attempts: 1,
@@ -1807,7 +1835,7 @@ export const WorkerProvider = ({ children }) => {
     startFabricAuth,
     checkAuthStatus,
     isSyncing,
-    pendingOutboxCount: pendingOutbox.length,
+    pendingOutboxCount: pendingOutbox.filter(item => isOutboxItemRelevantToRole(item, currentRole)).length,
     isFlushingOutbox,
     retryPendingOutbox: () => flushPendingOutbox({ manual: true }),
     refreshWorkers: syncFabricData,
@@ -1851,7 +1879,7 @@ export const WorkerProvider = ({ children }) => {
     refreshFabricStatus,
     runFabricDiagnostics,
     isSyncing,
-    pendingOutbox.length,
+    pendingOutbox,
     isFlushingOutbox,
     flushPendingOutbox,
     syncFabricData,

@@ -644,3 +644,38 @@ test('CWMS contractor department mapping, Skilled default category, and worker t
   assert.equal(transferRes.updatedWorker.hr.deptCode, '603');
   assert.equal(transferRes.updatedWorker.hr.categoryCode, '601');
 });
+
+test('findIdempotentRegistrationMatch deduplicates multi-hour outbox retries and mergeFallbackWorkerRecord cleans UI sync flags', () => {
+  const existing = [
+    {
+      id: 'WRK-2026-4016',
+      assignedWorkerId: 'JNDL17030474',
+      createdAt: '2026-12-16T12:13:06.248Z',
+      hr: { fullName: 'GAURAV KUMAR', idProofRef: '998877665544' }
+    }
+  ];
+
+  // Offline HR outbox item retried 2 hours later still deduplicates cleanly instead of failing 400
+  const delayedMatch = findIdempotentRegistrationMatch({
+    existing,
+    newWorker: {
+      id: 'WRK-2026-4015',
+      createdAt: '2026-12-16T10:15:00.000Z',
+      hr: { fullName: 'GAURAV KUMAR', idProofRef: '9988 7766 5544' }
+    },
+    isOutboxRetry: true,
+    recentMap: new Map()
+  });
+  assert.equal(delayedMatch?.id, 'WRK-2026-4016');
+
+  const cleaned = mergeFallbackWorkerRecord(null, {
+    id: 'WRK-2026-4016',
+    stage: 2,
+    _pendingLocalSync: true,
+    _outboxQueueId: 'REGISTER_HR:WRK-2026-4016',
+    _outboxError: 'Waiting for server sync'
+  }, false);
+  assert.equal('_pendingLocalSync' in cleaned, false);
+  assert.equal('_outboxQueueId' in cleaned, false);
+  assert.equal('_outboxError' in cleaned, false);
+});

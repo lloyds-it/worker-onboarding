@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { validateHRStep, generateEmployeeId, resolveAutoWorkingLocation } from '../src/services/validationService.js';
 import { buildCwmsEmployeePayload, validateWorkerForCwms, getSiteCredentials } from '../server/cwmsService.js';
 import { filterWorkersByDateRange, filterRecordsByDateRange } from '../src/services/dateFilterUtils.js';
-import { findMatchingServerWorkerForOutboxItem, computeNextOutboxRetryAt } from '../src/services/outboxService.js';
+import {
+  findMatchingServerWorkerForOutboxItem,
+  computeNextOutboxRetryAt,
+  isOutboxItemRelevantToRole,
+  stripTransientOutboxFields
+} from '../src/services/outboxService.js';
 import { buildWorkerQrPayload } from '../src/services/qrService.js';
 import { buildZipBytes, computeCrc32 } from '../src/services/zipExport.js';
 import {
@@ -324,4 +329,72 @@ test('workerSearchUtils matches current, CWMS, system, and historical transfer E
 
   // Empty search does not filter out records
   assert.equal(doesWorkerMatchSearch(unrelatedWorker, ''), true);
+});
+
+test('outboxService reconciles UPDATE_HR progress, scopes retries by role, and strips transient flags', () => {
+  const remoteWorkers = [
+    {
+      id: 'WRK-2026-1953',
+      assignedWorkerId: 'MLM20907030023',
+      stage: 5,
+      updatedAt: '2026-12-16T06:44:01.318Z',
+      hr: { fullName: 'Sunil Mahto', mobileNumber: '8234483420', contractorCode: 'MLM2090', trade: 'HELPER', address: 'Raini' }
+    },
+    {
+      id: 'WRK-2026-4020',
+      assignedWorkerId: 'MLM20907030099',
+      stage: 2,
+      updatedAt: '2026-12-16T12:00:00.000Z',
+      hr: { fullName: 'Old Name', mobileNumber: '9999999999', contractorCode: 'MLM2090', trade: 'MASON', address: 'Old Addr' }
+    }
+  ];
+
+  // UPDATE_HR is cleared once worker has progressed past HR (even if server updatedAt is older) or updatedAt >= snapshot
+  const matchedProgressed = findMatchingServerWorkerForOutboxItem(remoteWorkers, {
+    kind: 'UPDATE_HR',
+    workerId: 'WRK-2026-1953',
+    workerSnapshot: {
+      id: 'WRK-2026-1953',
+      stage: 2,
+      updatedAt: '2026-12-16T13:35:00.000Z',
+      hr: { fullName: 'Sunil Mahto' }
+    }
+  });
+  assert.equal(matchedProgressed?.id, 'WRK-2026-1953');
+
+  // Unsynced newer local edit on a Stage-2 worker stays queued until server reflects the update
+  const pendingNewEdit = findMatchingServerWorkerForOutboxItem(remoteWorkers, {
+    kind: 'UPDATE_HR',
+    workerId: 'WRK-2026-4020',
+    workerSnapshot: {
+      id: 'WRK-2026-4020',
+      assignedWorkerId: 'MLM20907030099',
+      stage: 2,
+      updatedAt: '2026-12-16T12:05:00.000Z',
+      hr: { fullName: 'New Name', mobileNumber: '9999999999', contractorCode: 'MLM2090', trade: 'MASON', address: 'New Addr' }
+    }
+  });
+  assert.equal(pendingNewEdit, null);
+
+  // Role relevance prevents Medical/IT sessions from spamming HR outbox retries (403 storm)
+  const hrQueueItem = {
+    kind: 'REGISTER_HR',
+    workerId: 'WRK-2026-5000',
+    actorRole: 'HR',
+    workerSnapshot: { id: 'WRK-2026-5000', stage: 2, hr: {} }
+  };
+  assert.equal(isOutboxItemRelevantToRole(hrQueueItem, 'HR'), true);
+  assert.equal(isOutboxItemRelevantToRole(hrQueueItem, 'ADMIN'), true);
+  assert.equal(isOutboxItemRelevantToRole(hrQueueItem, 'MEDICAL'), false);
+  assert.equal(isOutboxItemRelevantToRole(hrQueueItem, 'IT'), false);
+
+  const cleaned = stripTransientOutboxFields({
+    id: 'WRK-2026-5000',
+    stage: 2,
+    _pendingLocalSync: true,
+    _outboxQueueId: 'REGISTER_HR:WRK-2026-5000',
+    _outboxError: 'timeout',
+    _fabricPendingSync: true
+  });
+  assert.deepEqual(cleaned, { id: 'WRK-2026-5000', stage: 2 });
 });

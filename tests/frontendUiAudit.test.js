@@ -314,3 +314,24 @@ test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety aut
   assert.match(pushCenterSrc, /const isITRole = currentRole === ROLES\.IT;/);
   assert.match(step4ItSrc, /const isITRole = currentRole === ROLES\.IT;/);
 });
+
+test('HR registration pipeline uses non-blocking chunked persistence, fast lock release, and startup outbox auto-flush', () => {
+  const fabricSrc = readSrc('server/fabricDb.js');
+  assert.match(fabricSrc, /writeLargeJsonArrayChunked/);
+  assert.match(fabricSrc, /export const dbGetWorkersSnapshot/);
+  assert.match(fabricSrc, /fastReturnTimeoutMs = 0/);
+
+  const serverSrc = readSrc('server/server.js');
+  const postIdx = serverSrc.indexOf("app.post('/api/workers'");
+  const reserveIdx = serverSrc.indexOf('dbReserveWorkerHR(', postIdx);
+  const persistIdx = serverSrc.indexOf('dbRegisterWorkerHR(', postIdx);
+  assert.ok(
+    postIdx > 0 && reserveIdx > postIdx && persistIdx > reserveIdx,
+    'POST /api/workers must reserve ID inside fast lock before executing Fabric write outside lock'
+  );
+  assert.match(serverSrc, /fastReturnTimeoutMs:\s*6000/);
+
+  const ctxSrc = readSrc('src/context/WorkerContext.jsx');
+  assert.match(ctxSrc, /initialOutboxFlushedRef\.current = true;\s*\n\s*void flushPendingOutbox\(\{ manual: true \}\)/);
+  assert.match(ctxSrc, /isOutboxItemRelevantToRole/);
+});

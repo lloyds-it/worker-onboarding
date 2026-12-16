@@ -70,19 +70,47 @@ let workersWriteDebounceTimer = null;
 
 const getTmpWritePath = (filePath) => `${filePath}.${process.pid}.tmp`;
 
+const LARGE_JSON_CHUNK_SIZE = 25;
+
+const writeLargeJsonArrayChunked = async (tmpPath, items) => {
+  const fh = await fs.promises.open(tmpPath, 'w', 0o660);
+  try {
+    await fh.write('[');
+    for (let i = 0; i < items.length; i += LARGE_JSON_CHUNK_SIZE) {
+      const end = Math.min(i + LARGE_JSON_CHUNK_SIZE, items.length);
+      let chunkStr = '';
+      for (let j = i; j < end; j += 1) {
+        chunkStr += (j === 0 ? '' : ',') + JSON.stringify(items[j]);
+      }
+      await fh.write(chunkStr);
+      if (end < items.length) {
+        // Yield between small serialization chunks so large media blobs never block the event loop
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    }
+    await fh.write(']');
+  } finally {
+    await fh.close();
+  }
+};
+
 const drainLargeJsonStore = async (filePath, state) => {
   if (state.writing) return;
   state.writing = true;
   try {
     while (state.pending) {
       state.pending = false;
-      const snapshot = state.latestData;
+      const snapshot = Array.isArray(state.latestData) ? [...state.latestData] : state.latestData;
       const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) {
         await fs.promises.mkdir(dir, { recursive: true });
       }
       const tmpPath = getTmpWritePath(filePath);
-      await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o660 });
+      if (Array.isArray(snapshot)) {
+        await writeLargeJsonArrayChunked(tmpPath, snapshot);
+      } else {
+        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot), { encoding: 'utf8', mode: 0o660 });
+      }
       await fs.promises.rename(tmpPath, filePath);
     }
   } catch (e) {
@@ -110,7 +138,7 @@ const saveLargeJsonStoreAsync = (filePath, data) => {
   workersWriteDebounceTimer = setTimeout(() => {
     workersWriteDebounceTimer = null;
     void drainLargeJsonStore(filePath, state);
-  }, 800);
+  }, 2000);
   workersWriteDebounceTimer.unref?.();
 };
 
@@ -294,6 +322,11 @@ const mergeTransferHistories = (primary = [], secondary = []) => {
 export const mergeFallbackWorkerRecord = (existingRecord, updatedWorker, isPendingSync = false) => {
   const cleanRecord = { ...updatedWorker };
   delete cleanRecord._fabricPendingSync;
+  delete cleanRecord._pendingLocalSync;
+  delete cleanRecord._outboxQueueId;
+  delete cleanRecord._outboxError;
+  delete cleanRecord._emailNotification;
+  delete cleanRecord._cwmsPushResult;
 
   let merged;
   if (existingRecord && typeof existingRecord === 'object') {
@@ -1241,6 +1274,12 @@ export const flushPendingSyncToFabric = async () => {
         }
         if (allSucceeded) {
           flushed += 1;
+          const liveRec = (fallbackWorkersCache || []).find(item => item?.id === w.id);
+          if (liveRec && liveRec._fabricPendingSync) {
+            upsertFallbackWorker(w.id, { id: w.id }, false);
+          }
+        } else {
+          console.warn(`[Microsoft Fabric] Pending sync flush incomplete for ${w.id}; will retry.`);
         }
       } catch (err) {
         allSucceeded = false;
@@ -1737,6 +1776,20 @@ export const dbGetDueMedicalFollowUpWorkers = async (todayIsoDate) => {
 };
 
 /**
+ * Fast snapshot of all workers from memory/fallback cache without forcing a WAN Fabric round-trip.
+ * Used by write-path ID/duplicate checks to keep lock hold times under a few milliseconds.
+ */
+export const dbGetWorkersSnapshot = async () => {
+  if (Array.isArray(workersMemoryCache) && workersMemoryCache.length > 0) {
+    return workersMemoryCache;
+  }
+  if (Array.isArray(fallbackWorkersCache) && fallbackWorkersCache.length > 0) {
+    return fallbackWorkersCache;
+  }
+  return await dbGetAllWorkers();
+};
+
+/**
  * Retrieve all workers (Live Fabric with watermark/byte-length photo cache, or Fallback)
  */
 export const dbGetAllWorkers = async () => {
@@ -1966,11 +2019,28 @@ export const dbGetAllWorkers = async () => {
 };
 
 /**
+ * Synchronously reserve an HR worker in the in-memory & local store before async Fabric write.
+ */
+export const dbReserveWorkerHR = (workerRecord, isPendingSync = true) => {
+  upsertFallbackWorker(workerRecord.id, workerRecord, Boolean(isPendingSync));
+  return workerRecord;
+};
+
+/**
  * Register a new worker (Step 1: HR)
  */
-export const dbRegisterWorkerHR = async (newWorker) => {
+export const dbRegisterWorkerHR = async (newWorker, { skipUnchangedMedia = false, fastReturnTimeoutMs = 0 } = {}) => {
   const now = new Date().toISOString();
-  const fabricSaved = await runFabricWriteWithRetry(`Register HR ${newWorker.id}`, async (targetPool) => {
+  const clearAadhaar = Boolean(newWorker.hr?.clearAadhaarDoc);
+  const fabricPhoto = skipUnchangedMedia ? '' : (newWorker.hr?.photo || '');
+  const fabricAadhaarUrl = clearAadhaar ? '' : (skipUnchangedMedia ? '' : (newWorker.hr?.aadhaarCardUrl || ''));
+  const fabricAadhaarName = clearAadhaar ? '' : clipStr(newWorker.hr?.aadhaarCardName, 200);
+
+  if (fastReturnTimeoutMs > 0) {
+    upsertFallbackWorker(newWorker.id, newWorker, true);
+  }
+
+  const executeFabricWrite = () => runFabricWriteWithRetry(`Register HR ${newWorker.id}`, async (targetPool) => {
     const request = new sql.Request(targetPool);
     await request
       .input('id', sql.VarChar(50), clipStr(newWorker.id, 50))
@@ -1999,10 +2069,10 @@ export const dbRegisterWorkerHR = async (newWorker) => {
       .input('emergencyPerson', sql.VarChar(200), clipStr(newWorker.hr.emergencyPerson, 200))
       .input('emergencyRelationship', sql.VarChar(100), clipStr(newWorker.hr.emergencyRelationship, 100))
       .input('emergencyMobile', sql.VarChar(20), clipStr(newWorker.hr.emergencyMobile, 20))
-      .input('photo', sql.VarChar(sql.MAX), newWorker.hr.photo || '')
-      .input('aadhaarCardUrl', sql.VarChar(sql.MAX), newWorker.hr.clearAadhaarDoc ? '' : (newWorker.hr.aadhaarCardUrl || ''))
-      .input('aadhaarCardName', sql.VarChar(200), newWorker.hr.clearAadhaarDoc ? '' : clipStr(newWorker.hr.aadhaarCardName, 200))
-      .input('clearAadhaarDoc', sql.Bit, newWorker.hr.clearAadhaarDoc ? 1 : 0)
+      .input('photo', sql.VarChar(sql.MAX), fabricPhoto)
+      .input('aadhaarCardUrl', sql.VarChar(sql.MAX), fabricAadhaarUrl)
+      .input('aadhaarCardName', sql.VarChar(200), fabricAadhaarName)
+      .input('clearAadhaarDoc', sql.Bit, clearAadhaar ? 1 : 0)
       .input('tokenNumber', sql.VarChar(50), clipStr(newWorker.hr.tokenNumber, 50))
       .input('formLanguage', sql.VarChar(30), clipStr(newWorker.hr.formLanguage || 'EN_HI', 30))
       .input('declarationAccepted', sql.Bit, newWorker.hr.declarationAccepted === false ? 0 : 1)
@@ -2032,7 +2102,10 @@ export const dbRegisterWorkerHR = async (newWorker) => {
         ELSE
         BEGIN
           UPDATE dbo.WorkersMaster 
-          SET assignedWorkerId = @assignedWorkerId, stage = @stage, status = @status, fullName = @fullName, contractorName = @contractorName, trade = @trade, mobileNumber = @mobileNumber, updatedAt = @updatedAt
+          SET assignedWorkerId = @assignedWorkerId,
+              stage = CASE WHEN @stage <= 2 AND stage > @stage THEN stage ELSE @stage END,
+              status = CASE WHEN @stage <= 2 AND stage > @stage THEN status ELSE @status END,
+              fullName = @fullName, contractorName = @contractorName, trade = @trade, mobileNumber = @mobileNumber, updatedAt = @updatedAt
           WHERE id = @id;
         END;
 
@@ -2050,6 +2123,49 @@ export const dbRegisterWorkerHR = async (newWorker) => {
       `);
     console.log(`[Microsoft Fabric] Live Insert: Worker ${newWorker.id} saved in Fabric SQL database.`);
   });
+
+  if (fastReturnTimeoutMs > 0) {
+    let timedOut = false;
+    const writePromise = executeFabricWrite()
+      .then((ok) => {
+        const liveLocal = (fallbackWorkersCache || []).find(w => w?.id === newWorker.id);
+        if (ok) {
+          // Preserve any newer local stage progression (e.g., Medical) when slow Fabric HR write finishes
+          const safePatch = (liveLocal && Number(liveLocal.stage || 0) > Number(newWorker.stage || 0))
+            ? { id: newWorker.id }
+            : newWorker;
+          upsertFallbackWorker(newWorker.id, safePatch, false);
+        } else {
+          schedulePendingSyncFlush(5000);
+        }
+        return ok;
+      })
+      .catch(() => {
+        schedulePendingSyncFlush(5000);
+        return false;
+      });
+
+    let timerId = null;
+    const raceWinner = await Promise.race([
+      writePromise.then((ok) => ({ settled: true, ok })),
+      new Promise((resolve) => {
+        timerId = setTimeout(() => {
+          timedOut = true;
+          resolve({ settled: false, ok: false });
+        }, fastReturnTimeoutMs);
+        timerId.unref?.();
+      })
+    ]);
+    if (timerId) clearTimeout(timerId);
+
+    const latestRec = (fallbackWorkersCache || []).find(w => w?.id === newWorker.id) || newWorker;
+    if (!timedOut && raceWinner.settled) {
+      return attachFabricSavedFlag(latestRec, Boolean(raceWinner.ok));
+    }
+    return attachFabricSavedFlag({ ...latestRec, _fabricPendingSync: true }, false);
+  }
+
+  const fabricSaved = await executeFabricWrite();
 
   // Keep fallback cache synced and preserve _fabricPendingSync if Fabric write failed
   upsertFallbackWorker(newWorker.id, newWorker, !fabricSaved);
@@ -2899,10 +3015,20 @@ export const dbGetAuditLogs = async (options = {}) => {
 // CONTRACTOR MASTER REGISTER PERSISTENCE
 // ============================================================================
 
+let contractorsVerifiedAt = 0;
+
 /**
  * Fetch all contractors from dbo.ContractorsMaster (or local JSON store)
  */
-export const dbGetAllContractors = async () => {
+export const dbGetAllContractors = async ({ maxStaleMs = 0 } = {}) => {
+  if (
+    maxStaleMs > 0 &&
+    Array.isArray(fallbackContractorsCache) &&
+    fallbackContractorsCache.length > 0 &&
+    (Date.now() - contractorsVerifiedAt) < maxStaleMs
+  ) {
+    return fallbackContractorsCache;
+  }
   await connectToFabricFast(fallbackContractorsCache.length > 0 ? 1500 : 3000);
   if (pool && pool.connected) {
     try {
@@ -2910,6 +3036,7 @@ export const dbGetAllContractors = async () => {
       const rows = Array.isArray(result.recordset) ? result.recordset : [];
       if (rows.length > 0 || fallbackContractorsCache.length === 0) {
         fallbackContractorsCache = rows;
+        contractorsVerifiedAt = Date.now();
         saveJsonStore(CONTRACTORS_STORE_PATH, rows);
         return rows;
       }
@@ -3034,6 +3161,7 @@ export const dbSaveContractor = async (contractor) => {
     fallbackContractorsCache = [normalized, ...fallbackContractorsCache];
   }
   saveJsonStore(CONTRACTORS_STORE_PATH, fallbackContractorsCache);
+  contractorsVerifiedAt = Date.now();
   return fallbackContractorsCache.find(c => c.id === normalized.id) || normalized;
 };
 
@@ -3055,6 +3183,7 @@ export const dbDeleteContractor = async (id) => {
   }
 
   fallbackContractorsCache = fallbackContractorsCache.filter(c => c.id !== id);
+  contractorsVerifiedAt = Date.now();
   saveJsonStore(CONTRACTORS_STORE_PATH, fallbackContractorsCache);
   return { deleted: true, id };
 };
@@ -3157,7 +3286,16 @@ export const dbDeleteLocation = async (id) => {
 // CONFIGURABLE STAGE DROPDOWN MASTERS PERSISTENCE
 // ============================================================================
 
-export const dbGetDropdownMasters = async () => {
+let dropdownMastersVerifiedAt = 0;
+
+export const dbGetDropdownMasters = async ({ maxStaleMs = 0 } = {}) => {
+  if (
+    maxStaleMs > 0 &&
+    fallbackDropdownMastersCache &&
+    (Date.now() - dropdownMastersVerifiedAt) < maxStaleMs
+  ) {
+    return fallbackDropdownMastersCache;
+  }
   await connectToFabricFast(fallbackDropdownMastersCache ? 1500 : 3000);
   if (pool && pool.connected) {
     try {
@@ -3170,6 +3308,7 @@ export const dbGetDropdownMasters = async () => {
         const parsed = JSON.parse(rawJson);
         if (parsed && typeof parsed === 'object') {
           fallbackDropdownMastersCache = parsed;
+          dropdownMastersVerifiedAt = Date.now();
           saveJsonStore(DROPDOWN_MASTERS_STORE_PATH, parsed);
           return parsed;
         }
@@ -3211,6 +3350,7 @@ export const dbSaveDropdownMasters = async (config) => {
   });
 
   fallbackDropdownMastersCache = payload;
+  dropdownMastersVerifiedAt = Date.now();
   saveJsonStore(DROPDOWN_MASTERS_STORE_PATH, payload);
   return payload;
 };

@@ -175,33 +175,140 @@ export const removeOutboxItem = async (queueId) => {
 
 const normGovId = (val) => String(val || '').replace(/[\s-]+/g, '').trim().toUpperCase();
 const normName = (val) => String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const normText = (val) => String(val || '').trim().toUpperCase();
+
+const toTimeMs = (iso) => {
+  if (!iso) return 0;
+  const ms = new Date(iso).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+};
+
+export const stripTransientOutboxFields = (worker) => {
+  if (!worker || typeof worker !== 'object') return worker;
+  const {
+    _pendingLocalSync,
+    _outboxQueueId,
+    _outboxError,
+    _fabricPendingSync,
+    _fabricSaved,
+    _emailNotification,
+    _cwmsPushResult,
+    ...clean
+  } = worker;
+  return clean;
+};
+
+const EXPECTED_STAGE_BY_KIND = {
+  REGISTER_HR: 2,
+  UPDATE_HR: 2,
+  MEDICAL: 3,
+  SAFETY: 5,
+  CWMS: 5,
+  IT: 6,
+  CAMP: 7
+};
+
+export const isOutboxItemRelevantToRole = (item, currentRole) => {
+  const role = String(currentRole || '').trim().toUpperCase();
+  if (!role || !item) return false;
+  if (role === 'ADMIN') return true;
+  if (item.actorRole) {
+    return String(item.actorRole).trim().toUpperCase() === role;
+  }
+  switch (item.kind) {
+    case 'REGISTER_HR':
+      if (item.workerSnapshot?.hr?.submittedByRole === 'CONTRACTOR' && Number(item.workerSnapshot?.stage) === 1) {
+        return role === 'CONTRACTOR';
+      }
+      return role === 'HR';
+    case 'UPDATE_HR':
+      if (item.meta?.isAccepting) return role === 'HR';
+      if (Number(item.workerSnapshot?.stage) === 1 && item.workerSnapshot?.hr?.submittedByRole === 'CONTRACTOR') {
+        return role === 'HR' || role === 'CONTRACTOR';
+      }
+      return role === 'HR';
+    case 'MEDICAL':
+      return role === 'MEDICAL';
+    case 'SAFETY':
+      return role === 'SAFETY';
+    case 'CWMS':
+    case 'IT':
+      return role === 'IT';
+    case 'CAMP':
+      return role === 'CAMP';
+    default:
+      return false;
+  }
+};
 
 /**
  * Finds the matching authoritative server worker record when a client outbox item
- * already landed on the server before the client timed out.
+ * already landed on the server before the client timed out (or the worker progressed).
  */
 export const findMatchingServerWorkerForOutboxItem = (remoteWorkers = [], item = null) => {
   if (!Array.isArray(remoteWorkers) || remoteWorkers.length === 0 || !item) return null;
-  if (item.kind !== 'REGISTER_HR') return null;
 
-  const snap = item.stepPayload || item.workerSnapshot;
-  const subId = String(snap?.hr?.clientSubmissionId || item.workerSnapshot?.hr?.clientSubmissionId || '').trim();
-  const targetGov = normGovId(snap?.hr?.idProofRef || item.workerSnapshot?.hr?.idProofRef);
-  const targetName = normName(snap?.hr?.fullName || item.workerSnapshot?.hr?.fullName);
+  const snap = item.workerSnapshot || item.stepPayload || {};
+  const payloadSnap = item.stepPayload || snap || {};
+  const subId = String(payloadSnap?.hr?.clientSubmissionId || snap?.hr?.clientSubmissionId || '').trim();
+  const targetGov = normGovId(payloadSnap?.hr?.idProofRef || snap?.hr?.idProofRef);
+  const targetName = normName(payloadSnap?.hr?.fullName || snap?.hr?.fullName);
 
-  for (const w of remoteWorkers) {
-    if (!w || w._pendingLocalSync) continue;
-    if (subId && w.hr?.clientSubmissionId && w.hr.clientSubmissionId === subId) {
-      return w;
-    }
-    if (w.id && w.id === item.workerId) {
-      if (!targetGov || normGovId(w.hr?.idProofRef) === targetGov) {
+  if (item.kind === 'REGISTER_HR') {
+    for (const w of remoteWorkers) {
+      if (!w || w._pendingLocalSync) continue;
+      if (subId && w.hr?.clientSubmissionId && w.hr.clientSubmissionId === subId) {
+        return w;
+      }
+      if (w.id && w.id === item.workerId) {
+        if (!targetGov || normGovId(w.hr?.idProofRef) === targetGov) {
+          return w;
+        }
+      }
+      if (targetGov && normGovId(w.hr?.idProofRef) === targetGov && (!targetName || normName(w.hr?.fullName) === targetName)) {
         return w;
       }
     }
-    if (targetGov && normGovId(w.hr?.idProofRef) === targetGov && (!targetName || normName(w.hr?.fullName) === targetName)) {
-      return w;
+    return null;
+  }
+
+  const matched = remoteWorkers.find(
+    w => w && !w._pendingLocalSync && (
+      (item.workerId && w.id === item.workerId) ||
+      (!item.workerId && targetGov && normGovId(w.hr?.idProofRef) === targetGov)
+    )
+  );
+  if (!matched) return null;
+
+  const remoteUpdatedMs = toTimeMs(matched.updatedAt);
+  const snapUpdatedMs = toTimeMs(snap.updatedAt || item.createdAt);
+  if (remoteUpdatedMs > 0 && snapUpdatedMs > 0 && remoteUpdatedMs >= snapUpdatedMs) {
+    return matched;
+  }
+
+  if (item.kind === 'UPDATE_HR') {
+    const snapStage = Number(snap.stage || 2);
+    if (Number(matched.stage || 0) > snapStage) {
+      return matched;
     }
+    const rHr = matched.hr || {};
+    const sHr = snap.hr || {};
+    if (
+      normText(rHr.fullName) === normText(sHr.fullName) &&
+      normText(rHr.mobileNumber) === normText(sHr.mobileNumber) &&
+      normText(rHr.contractorCode) === normText(sHr.contractorCode) &&
+      normText(rHr.address) === normText(sHr.address) &&
+      normText(rHr.trade) === normText(sHr.trade) &&
+      normText(matched.assignedWorkerId) === normText(snap.assignedWorkerId || matched.assignedWorkerId)
+    ) {
+      return matched;
+    }
+    return null;
+  }
+
+  const expectedStage = EXPECTED_STAGE_BY_KIND[item.kind];
+  if (expectedStage && Number(matched.stage || 0) >= expectedStage && Number(matched.stage || 0) > Number(snap.stage || 0)) {
+    return matched;
   }
   return null;
 };

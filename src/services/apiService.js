@@ -504,7 +504,7 @@ const attachEmailNotification = (data, emailNotification) => {
   return data;
 };
 
-const WRITE_TIMEOUT_MS = 25000;
+const WRITE_TIMEOUT_MS = 35000;
 
 const fetchWithTimeout = async (url, options = {}, timeoutMs = WRITE_TIMEOUT_MS) => {
   const controller = new AbortController();
