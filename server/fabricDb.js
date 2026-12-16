@@ -3644,7 +3644,7 @@ const upsertCwmsPushLogWithPool = async (targetPool, logEntry) => {
 
 export const dbLogCwmsPushResult = async (entry) => {
   const now = entry?.timestamp || new Date().toISOString();
-  const id = entry?.id || `CWMSLOG-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const id = entry?.id || `CWMSLOG-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   const rawResponse = parseRawResponseSafe(entry?.rawResponseJson, entry?.rawResponse || null);
   const rawResponseJson = entry?.rawResponseJson || (rawResponse ? JSON.stringify(rawResponse) : '');
   const normalized = {
@@ -3672,8 +3672,8 @@ export const dbLogCwmsPushResult = async (entry) => {
   };
 
   fallbackCwmsPushLogs.unshift(normalized);
-  if (fallbackCwmsPushLogs.length > 2000) {
-    fallbackCwmsPushLogs = fallbackCwmsPushLogs.slice(0, 2000);
+  if (fallbackCwmsPushLogs.length > 10000) {
+    fallbackCwmsPushLogs = fallbackCwmsPushLogs.slice(0, 10000);
   }
   saveJsonStore(CWMS_PUSH_LOGS_STORE_PATH, fallbackCwmsPushLogs);
 
@@ -3690,7 +3690,7 @@ export const dbLogCwmsPushResult = async (entry) => {
 };
 
 export const dbGetCwmsPushLogs = async ({ workerId = '', siteCode = '', status = '', batchId = '', search = '', limit = 500 } = {}) => {
-  const safeLimit = Math.min(2000, Math.max(1, Number(limit) || 500));
+  const safeLimit = Math.min(5000, Math.max(1, Number(limit) || 500));
   const byId = new Map();
   for (const item of fallbackCwmsPushLogs) {
     if (item?.id) {

@@ -3523,6 +3523,128 @@ const cwmsBlockMigrationState = {
   sampleFailures: []
 };
 
+export const startCwmsBlockMigrationJob = async ({
+  actor = { name: 'System Stage-4 Migration', email: '', role: 'SYSTEM' },
+  ipAddress = '127.0.0.1',
+  limit = 0
+} = {}) => {
+  if (cwmsBlockMigrationState.running) {
+    return { started: false, alreadyRunning: true, state: cwmsBlockMigrationState };
+  }
+  const allWorkers = await dbGetAllWorkers();
+  let targets = allWorkers.filter(w => Number(w.stage) === 4);
+  if (limit > 0) {
+    targets = targets.slice(0, limit);
+  }
+  if (targets.length === 0) {
+    cwmsBlockMigrationState.running = false;
+    cwmsBlockMigrationState.total = 0;
+    cwmsBlockMigrationState.processed = 0;
+    cwmsBlockMigrationState.synced = 0;
+    cwmsBlockMigrationState.failed = 0;
+    console.log('[Migration] No Stage-4 CWMS-block workers found; nothing to migrate.');
+    return { started: false, empty: true, state: cwmsBlockMigrationState };
+  }
+
+  const batchId = `CWMS_BLOCK_MIG_${Date.now()}`;
+  Object.assign(cwmsBlockMigrationState, {
+    running: true,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    batchId,
+    total: targets.length,
+    processed: 0,
+    synced: 0,
+    failed: 0,
+    skipped: 0,
+    currentWorkerId: '',
+    lastError: '',
+    sampleFailures: []
+  });
+
+  console.log(`[Migration] Starting ${batchId} for ${targets.length} Stage-4 CWMS-block workers (Contractor Dept + Skilled Category -> Live CWMS Push -> IT Stage 5)...`);
+
+  void (async () => {
+    try {
+      const [contractorsCache, mastersCache] = await Promise.all([
+        dbGetAllContractors().catch(() => []),
+        dbGetDropdownMasters().catch(() => ({}))
+      ]);
+      const queue = [...targets];
+      const concurrency = 2;
+
+      const runWorker = async () => {
+        while (queue.length > 0) {
+          const target = queue.shift();
+          if (!target) break;
+          cwmsBlockMigrationState.currentWorkerId = target.assignedWorkerId || target.id;
+          try {
+            const outcome = await executeAndPersistCwmsPush({
+              worker: target,
+              actor,
+              batchId,
+              ipAddress,
+              forceTargetStage: 5,
+              forceContractorDeptAndSkilled: true,
+              contractorsCache,
+              mastersCache
+            });
+            if (outcome.pushResult?.success) {
+              cwmsBlockMigrationState.synced += 1;
+            } else {
+              cwmsBlockMigrationState.failed += 1;
+              if (cwmsBlockMigrationState.sampleFailures.length < 50) {
+                cwmsBlockMigrationState.sampleFailures.push({
+                  workerId: target.id,
+                  assignedWorkerId: target.assignedWorkerId || '',
+                  error: outcome.resultMsg || 'CWMS push failed'
+                });
+              }
+            }
+          } catch (wErr) {
+            cwmsBlockMigrationState.failed += 1;
+            cwmsBlockMigrationState.lastError = wErr.message || String(wErr);
+            if (cwmsBlockMigrationState.sampleFailures.length < 50) {
+              cwmsBlockMigrationState.sampleFailures.push({
+                workerId: target.id,
+                assignedWorkerId: target.assignedWorkerId || '',
+                error: wErr.message || String(wErr)
+              });
+            }
+          } finally {
+            cwmsBlockMigrationState.processed += 1;
+            if (
+              cwmsBlockMigrationState.processed % 100 === 0 ||
+              cwmsBlockMigrationState.processed === cwmsBlockMigrationState.total
+            ) {
+              console.log(
+                `[Migration] Progress ${batchId}: ${cwmsBlockMigrationState.processed}/${cwmsBlockMigrationState.total} (synced=${cwmsBlockMigrationState.synced}, failed=${cwmsBlockMigrationState.failed})`
+              );
+            }
+            await new Promise(r => setTimeout(r, 25));
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+      const postWorkers = await dbGetAllWorkers().catch(() => []);
+      const remainingStage4 = postWorkers.filter(w => Number(w.stage) === 4).length;
+      console.log(
+        `[Migration] COMPLETE ${batchId}: total=${cwmsBlockMigrationState.total}, synced=${cwmsBlockMigrationState.synced}, failed=${cwmsBlockMigrationState.failed}, remainingStage4=${remainingStage4}`
+      );
+    } catch (outerErr) {
+      cwmsBlockMigrationState.lastError = outerErr.message || String(outerErr);
+      console.error('[Migration] Fatal batch error:', outerErr);
+    } finally {
+      cwmsBlockMigrationState.currentWorkerId = '';
+      cwmsBlockMigrationState.finishedAt = new Date().toISOString();
+      cwmsBlockMigrationState.running = false;
+    }
+  })();
+
+  return { started: true, state: cwmsBlockMigrationState };
+};
+
 app.get('/api/admin/migrate-cwms-block/status', authenticateToken, requireRole(['ADMIN']), (req, res) => {
   res.json({ success: true, data: cwmsBlockMigrationState });
 });
@@ -3534,125 +3656,34 @@ app.post('/api/admin/migrate-cwms-block', authenticateToken, requireRole(['ADMIN
     }
     const dryRun = Boolean(req.body?.dryRun);
     const limit = Number(req.body?.limit || 0) || 0;
-    const allWorkers = await dbGetAllWorkers();
-    let targets = allWorkers.filter(w => Number(w.stage) === 4);
-    if (limit > 0) {
-      targets = targets.slice(0, limit);
-    }
-
     if (dryRun) {
+      const allWorkers = await dbGetAllWorkers();
+      const stage4Count = allWorkers.filter(w => Number(w.stage) === 4).length;
       return res.json({
         success: true,
         dryRun: true,
-        stage4Count: allWorkers.filter(w => Number(w.stage) === 4).length,
-        targetCount: targets.length
+        stage4Count,
+        targetCount: limit > 0 ? Math.min(limit, stage4Count) : stage4Count
       });
     }
 
-    if (targets.length === 0) {
-      cwmsBlockMigrationState.running = false;
-      cwmsBlockMigrationState.total = 0;
-      cwmsBlockMigrationState.processed = 0;
-      cwmsBlockMigrationState.synced = 0;
-      cwmsBlockMigrationState.failed = 0;
+    const result = await startCwmsBlockMigrationJob({
+      actor: req.user,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+      limit
+    });
+    if (result.empty) {
       return res.json({
         success: true,
         message: 'No Stage-4 CWMS-block workers remaining.',
-        data: cwmsBlockMigrationState
+        data: result.state
       });
     }
-
-    const batchId = `CWMS_BLOCK_MIG_${Date.now()}`;
-    Object.assign(cwmsBlockMigrationState, {
-      running: true,
-      startedAt: new Date().toISOString(),
-      finishedAt: null,
-      batchId,
-      total: targets.length,
-      processed: 0,
-      synced: 0,
-      failed: 0,
-      skipped: 0,
-      currentWorkerId: '',
-      lastError: '',
-      sampleFailures: []
-    });
-
-    const actorSnapshot = { ...req.user };
-    const ipSnapshot = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
-
-    void (async () => {
-      try {
-        const [contractorsCache, mastersCache] = await Promise.all([
-          dbGetAllContractors().catch(() => []),
-          dbGetDropdownMasters().catch(() => ({}))
-        ]);
-        const queue = [...targets];
-        const concurrency = 2;
-
-        const runWorker = async () => {
-          while (queue.length > 0) {
-            const target = queue.shift();
-            if (!target) break;
-            cwmsBlockMigrationState.currentWorkerId = target.assignedWorkerId || target.id;
-            try {
-              const liveWorker = (await dbGetWorkerById(target.id)) || target;
-              const outcome = await executeAndPersistCwmsPush({
-                worker: liveWorker,
-                actor: actorSnapshot,
-                batchId,
-                ipAddress: ipSnapshot,
-                forceTargetStage: 5,
-                forceContractorDeptAndSkilled: true,
-                contractorsCache,
-                mastersCache
-              });
-              if (outcome.pushResult?.success) {
-                cwmsBlockMigrationState.synced += 1;
-              } else {
-                cwmsBlockMigrationState.failed += 1;
-                if (cwmsBlockMigrationState.sampleFailures.length < 50) {
-                  cwmsBlockMigrationState.sampleFailures.push({
-                    workerId: target.id,
-                    assignedWorkerId: target.assignedWorkerId || '',
-                    error: outcome.resultMsg || 'CWMS push failed'
-                  });
-                }
-              }
-            } catch (wErr) {
-              cwmsBlockMigrationState.failed += 1;
-              cwmsBlockMigrationState.lastError = wErr.message || String(wErr);
-              if (cwmsBlockMigrationState.sampleFailures.length < 50) {
-                cwmsBlockMigrationState.sampleFailures.push({
-                  workerId: target.id,
-                  assignedWorkerId: target.assignedWorkerId || '',
-                  error: wErr.message || String(wErr)
-                });
-              }
-            } finally {
-              cwmsBlockMigrationState.processed += 1;
-              await new Promise(r => setTimeout(r, 25));
-            }
-          }
-        };
-
-        await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
-        console.log(`[Migration] ${batchId} finished: total=${cwmsBlockMigrationState.total}, synced=${cwmsBlockMigrationState.synced}, failed=${cwmsBlockMigrationState.failed}`);
-      } catch (outerErr) {
-        cwmsBlockMigrationState.lastError = outerErr.message || String(outerErr);
-        console.error('[Migration] Fatal batch error:', outerErr);
-      } finally {
-        cwmsBlockMigrationState.currentWorkerId = '';
-        cwmsBlockMigrationState.finishedAt = new Date().toISOString();
-        cwmsBlockMigrationState.running = false;
-      }
-    })();
-
     return res.status(202).json({
       success: true,
       started: true,
-      message: `Started background migration & live CWMS push for ${targets.length} Stage-4 workers.`,
-      data: cwmsBlockMigrationState
+      message: `Started background migration & live CWMS push for ${result.state.total} Stage-4 workers.`,
+      data: result.state
     });
   } catch (err) {
     console.error('[API POST /api/admin/migrate-cwms-block] Error:', err.message);
@@ -4427,6 +4458,11 @@ export const startServer = () => {
           const syncRes = await syncAllLocalStoresToFabric({ force: false });
           console.log('[Server] Initial Fabric master/users/logs sync completed:', JSON.stringify(syncRes));
           schedulePendingSyncFlush(0);
+          activeTimeouts.push(setTimeout(() => {
+            void startCwmsBlockMigrationJob({
+              actor: { name: 'System Stage-4 Migration', email: '', role: 'SYSTEM' }
+            }).catch(err => console.warn('[Migration] Auto startup hook notice:', err.message));
+          }, 5000));
         }
       })
       .catch(err => {
