@@ -382,6 +382,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
           {/* Always-Visible CWMS API Result Viewing Block + Saved Call Log */}
           {(() => {
             const latestSavedLog = cwmsHistory[0] || null;
+            const isQueuedBg = !cwmsFeedback && !latestSavedLog && worker?.it?.cwmsSyncStatus === 'QUEUED';
             const hasResult = Boolean(cwmsFeedback || latestSavedLog || worker?.it?.cwmsLastMessage || worker?.it?.cwmsSyncedAt);
             const isErr = cwmsFeedback
               ? cwmsFeedback.type === 'error'
@@ -393,8 +394,8 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
               ? `HTTP / API Status ${cwmsFeedback.status}`
               : latestSavedLog?.apiStatus
                 ? `${latestSavedLog.status} (${latestSavedLog.apiStatus})`
-                : (hasResult ? (isErr ? 'FAILED' : 'SYNCED') : 'AWAITING PUSH');
-            const syncedEmpCode = cwmsFeedback?.empCode || (!isErr && hasResult ? worker?.assignedWorkerId : '');
+                : (isQueuedBg ? 'QUEUED IN BACKGROUND' : (hasResult ? (isErr ? 'FAILED' : 'SYNCED') : 'AWAITING PUSH'));
+            const syncedEmpCode = cwmsFeedback?.empCode || (!isErr && !isQueuedBg && hasResult ? worker?.assignedWorkerId : '');
             const syncedAtDisplay = cwmsFeedback?.timestamp
               || (latestSavedLog?.timestamp ? new Date(latestSavedLog.timestamp).toLocaleString('en-IN') : '')
               || (worker?.it?.cwmsSyncedAt ? new Date(worker.it.cwmsSyncedAt).toLocaleString('en-IN') : '');
@@ -408,16 +409,16 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
                     marginTop: '0.75rem',
                     padding: '0.75rem 0.9rem',
                     borderRadius: 'var(--radius-sm)',
-                    border: `1px solid ${!hasResult ? 'var(--border-medium)' : (isErr ? 'var(--danger-border)' : 'var(--success-border)')}`,
-                    backgroundColor: !hasResult ? 'var(--bg-surface-subtle)' : (isErr ? 'var(--danger-bg)' : 'var(--success-bg)'),
-                    color: !hasResult ? 'var(--text-secondary)' : (isErr ? 'var(--danger-text)' : 'var(--success-text)'),
+                    border: `1px solid ${(!hasResult || isQueuedBg) ? 'var(--border-medium)' : (isErr ? 'var(--danger-border)' : 'var(--success-border)')}`,
+                    backgroundColor: (!hasResult || isQueuedBg) ? 'var(--bg-surface-subtle)' : (isErr ? 'var(--danger-bg)' : 'var(--success-bg)'),
+                    color: (!hasResult || isQueuedBg) ? 'var(--text-secondary)' : (isErr ? 'var(--danger-text)' : 'var(--success-text)'),
                     fontSize: '0.78rem',
                     lineHeight: 1.45
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', fontWeight: 800, marginBottom: '0.25rem' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                      {!hasResult ? (
+                      {(!hasResult || isQueuedBg) ? (
                         <UploadCloud size={14} />
                       ) : isErr ? (
                         <AlertCircle size={14} />

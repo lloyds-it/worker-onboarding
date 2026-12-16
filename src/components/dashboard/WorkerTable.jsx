@@ -1223,6 +1223,8 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                             <span className="badge badge-success">CWMS SYNCED</span>
                           ) : worker.it?.cwmsSyncStatus === 'FAILED' ? (
                             <span className="badge badge-danger">PUSH FAILED</span>
+                          ) : worker.it?.cwmsSyncStatus === 'QUEUED' ? (
+                            <span className="badge badge-warning">PUSHING CWMS...</span>
                           ) : (
                             <span className="badge badge-info">PENDING SYNC</span>
                           )}

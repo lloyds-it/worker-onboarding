@@ -3291,7 +3291,7 @@ export const executeAndPersistCwmsPush = async ({
   };
 };
 
-// PATCH Step 3: Safety (Restricted to ADMIN and SAFETY) — transitions directly to IT Stage & auto-pushes CWMS
+// PATCH Step 3: Safety (Restricted to ADMIN and SAFETY) — saves Safety immediately and runs CWMS push + IT email in background
 app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'SAFETY']), async (req, res) => {
   try {
     const { id } = req.params;
@@ -3323,55 +3323,94 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
       safety: serverSafety
     };
     const updated = await dbUpdateSafety(id, serverSafety, serverWorker);
-    await recordServerAudit(req, {
-      role: req.user.role,
-      action: 'SAFETY_INDUCTION_COMPLETED',
-      workerId: id,
-      workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
-      details: `EHS Safety induction saved (${(serverSafety.topicsCovered || []).length} topics, ${(serverSafety.ppeIssued || []).length} PPE items) by ${serverSafety.safetyOfficerName || req.user.name}. Auto-triggering CWMS API push & routing to IT.`
-    });
 
-    let cwmsOutcome = null;
-    try {
-      cwmsOutcome = await executeAndPersistCwmsPush({
-        worker: updated,
-        actor: req.user,
-        batchId: 'SAFETY_AUTO',
-        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
-      });
-    } catch (cwmsErr) {
-      console.error(`[API PATCH /api/workers/${id}/safety] Auto CWMS push exception:`, cwmsErr.message);
-      cwmsOutcome = {
-        pushResult: { success: false, status: 500, error: cwmsErr.message || 'CWMS auto-push exception.' },
-        apiStatus: 500,
-        statusLabel: 'FAILED',
-        resultMsg: cwmsErr.message || 'CWMS auto-push exception.',
-        logEntry: null,
-        updatedWorker: updated
-      };
-    }
-
-    const finalWorker = cwmsOutcome?.updatedWorker || updated;
     syncAccountsWithStore();
-    const emailNotification = await dispatchStageNotification({
-      transitionKey: 'STEP_3_TO_IT',
-      nextRoles: ['IT'],
-      worker: finalWorker,
-      accounts: SYSTEM_ACCOUNTS,
-      actor: req.user,
-      extraDetails: `Topics: ${(serverSafety.topicsCovered || []).length} | PPE Items: ${(serverSafety.ppeIssued || []).length} | Officer: ${serverSafety.safetyOfficerName || 'EHS Lead'} | CWMS Auto-Push: ${cwmsOutcome?.statusLabel || 'FAILED'} (${cwmsOutcome?.resultMsg || ''})`
-    });
+    const coverage = getStageRecipientCoverage(SYSTEM_ACCOUNTS);
+    const itRecipients = normalizeEmailList(coverage?.IT?.recipients || []);
+    const immediateWorker = (updated?.it?.cwmsSyncStatus === 'SYNCED')
+      ? updated
+      : {
+          ...updated,
+          it: {
+            ...(updated.it || {}),
+            assignedWorkerId: updated.assignedWorkerId,
+            cwmsRegistered: Boolean(updated.it?.cwmsRegistered),
+            cwmsSyncStatus: 'QUEUED',
+            cwmsLastMessage: 'CWMS API push queued in background after Safety submission.'
+          }
+        };
+
+    const actorSnapshot = { ...req.user };
+    const ipSnapshot = getClientIp(req);
+
+    // Return immediately so Safety operator does not wait on external CWMS API or SMTP latency
     res.json({
       success: true,
-      data: finalWorker,
+      data: immediateWorker,
       cwmsPushResult: {
-        success: Boolean(cwmsOutcome?.pushResult?.success),
-        status: cwmsOutcome?.statusLabel || 'FAILED',
-        apiStatus: cwmsOutcome?.apiStatus || 500,
-        message: cwmsOutcome?.resultMsg || ''
+        success: true,
+        queued: true,
+        status: 'QUEUED',
+        message: 'Safety saved. CWMS API push triggered in background.'
       },
-      cwmsLogEntry: cwmsOutcome?.logEntry || null,
-      emailNotification
+      cwmsLogEntry: null,
+      emailNotification: {
+        status: itRecipients.length > 0 ? 'DISPATCHING_ASYNC' : 'NO_ACTIVE_RECIPIENTS',
+        nextRoles: ['IT'],
+        recipients: itRecipients,
+        message: itRecipients.length > 0 ? 'IT notification & CWMS push running in background.' : ''
+      }
+    });
+
+    setImmediate(() => {
+      void (async () => {
+        let cwmsOutcome = null;
+        try {
+          await recordServerAudit({ user: actorSnapshot, ip: ipSnapshot, headers: {} }, {
+            role: actorSnapshot.role,
+            action: 'SAFETY_INDUCTION_COMPLETED',
+            workerId: id,
+            workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
+            details: `EHS Safety induction saved (${(serverSafety.topicsCovered || []).length} topics, ${(serverSafety.ppeIssued || []).length} PPE items) by ${serverSafety.safetyOfficerName || actorSnapshot.name}. Background CWMS API push triggered & routed to IT.`,
+            ipAddress: ipSnapshot
+          });
+        } catch (auditErr) {
+          console.warn(`[API PATCH /api/workers/${id}/safety] Background audit error:`, auditErr.message);
+        }
+
+        try {
+          cwmsOutcome = await executeAndPersistCwmsPush({
+            worker: updated,
+            actor: actorSnapshot,
+            batchId: 'SAFETY_AUTO',
+            ipAddress: ipSnapshot
+          });
+        } catch (cwmsErr) {
+          console.error(`[API PATCH /api/workers/${id}/safety] Background CWMS push exception:`, cwmsErr.message);
+          cwmsOutcome = {
+            pushResult: { success: false, status: 500, error: cwmsErr.message || 'CWMS auto-push exception.' },
+            apiStatus: 500,
+            statusLabel: 'FAILED',
+            resultMsg: cwmsErr.message || 'CWMS auto-push exception.',
+            logEntry: null,
+            updatedWorker: updated
+          };
+        }
+
+        try {
+          syncAccountsWithStore();
+          await notifyNextStageUsers({
+            transitionKey: 'STEP_3_TO_IT',
+            nextRoles: ['IT'],
+            worker: cwmsOutcome?.updatedWorker || updated,
+            accounts: SYSTEM_ACCOUNTS,
+            actor: actorSnapshot,
+            extraDetails: `Topics: ${(serverSafety.topicsCovered || []).length} | PPE Items: ${(serverSafety.ppeIssued || []).length} | Officer: ${serverSafety.safetyOfficerName || 'EHS Lead'} | CWMS Auto-Push: ${cwmsOutcome?.statusLabel || 'FAILED'} (${cwmsOutcome?.resultMsg || ''})`
+          });
+        } catch (emailErr) {
+          console.warn(`[API PATCH /api/workers/${id}/safety] Background IT email error:`, emailErr.message);
+        }
+      })();
     });
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/safety] Error:', err.message);

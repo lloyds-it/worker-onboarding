@@ -1193,7 +1193,7 @@ export const WorkerProvider = ({ children }) => {
       details: `EHS briefing completed (${safetyData.topicsCovered.length} topics) & PPE issued (${safetyData.ppeIssued.length} items). Auto-pushed to CWMS API & routed to IT Stage.`
     };
     if (updatedTarget) {
-      return await persistStageMutation(
+      const result = await persistStageMutation(
         apiUpdateSafety(workerId, updatedTarget.safety, updatedTarget),
         'Safety',
         workerId,
@@ -1201,6 +1201,12 @@ export const WorkerProvider = ({ children }) => {
           auditEntry,
           successToast: (savedWorker) => {
             const cwmsRes = savedWorker?._cwmsPushResult;
+            if (cwmsRes?.queued || cwmsRes?.status === 'QUEUED') {
+              return {
+                message: 'Safety briefing logged & routed to IT Stage (CWMS API push running in background).',
+                type: 'success'
+              };
+            }
             if (cwmsRes?.success) {
               return { message: 'Safety briefing logged, CWMS Master synced & worker routed to IT Stage.', type: 'success' };
             }
@@ -1221,6 +1227,12 @@ export const WorkerProvider = ({ children }) => {
           }
         }
       );
+      if (result?.ok && result?.data?._cwmsPushResult?.queued) {
+        setTimeout(() => {
+          void syncFabricData(true, true).catch(() => { });
+        }, 4000);
+      }
+      return result;
     }
     return { ok: true };
   };

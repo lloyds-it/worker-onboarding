@@ -285,4 +285,11 @@ test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety aut
   const serverSrc = readSrc('server/server.js');
   assert.match(serverSrc, /export const executeAndPersistCwmsPush/);
   assert.match(serverSrc, /batchId:\s*'SAFETY_AUTO'/);
+  const safetyRouteIdx = serverSrc.indexOf("app.patch('/api/workers/:id/safety'");
+  const safetyResIdx = serverSrc.indexOf('queued: true', safetyRouteIdx);
+  const safetyBgIdx = serverSrc.indexOf("batchId: 'SAFETY_AUTO'", safetyRouteIdx);
+  assert.ok(
+    safetyRouteIdx > 0 && safetyResIdx > safetyRouteIdx && safetyBgIdx > safetyResIdx,
+    'PATCH /api/workers/:id/safety must respond immediately and execute CWMS API push in background'
+  );
 });
