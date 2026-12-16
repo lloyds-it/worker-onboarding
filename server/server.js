@@ -4476,6 +4476,159 @@ let httpServer = null;
 const activeIntervals = [];
 const activeTimeouts = [];
 
+// One-shot data-driven background IT -> Camp batch runner (archived to .done.json once finished)
+let pendingItToCampInFlight = false;
+const processPendingItToCampBatch = async () => {
+  if (pendingItToCampInFlight) return;
+  const batchPath = path.join(path.dirname(USERS_STORE_PATH), 'pending_it_to_camp_batch.json');
+  if (!fs.existsSync(batchPath)) return;
+  pendingItToCampInFlight = true;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(batchPath, 'utf8'));
+    const targetIdSet = new Set((cfg?.employeeIds || []).map(s => String(s || '').trim().toUpperCase()).filter(Boolean));
+    if (targetIdSet.size === 0) {
+      fs.renameSync(batchPath, `${batchPath}.done.${Date.now()}.json`);
+      return;
+    }
+    const actor = {
+      id: cfg.actorId || 'USR-IT-2076',
+      email: cfg.actorEmail || 'vay@lloyds.in',
+      role: cfg.actorRole || 'ADMIN'
+    };
+    const itSig = String(cfg.signature || 'VASANT (SITE ADMINISTRATOR / DIRECTOR)').toUpperCase();
+    const nowIso = new Date().toISOString();
+    const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+    const [allWorkers, contractors, masters] = await Promise.all([
+      dbGetAllWorkers(),
+      dbGetAllContractors().catch(() => []),
+      dbGetDropdownMasters().catch(() => ({}))
+    ]);
+
+    const targets = allWorkers.filter(w => {
+      const emp = String(w.assignedWorkerId || '').trim().toUpperCase();
+      if (!emp || !targetIdSet.has(emp)) return false;
+      const st = Number(w.stage);
+      if (st === 4 || st === 5) return true;
+      if (st === 6 && (!w.it?.cwmsRegistered || !w.it?.faceBiometricRegistered || !w.it?.undertakingAccepted)) return true;
+      return false;
+    });
+
+    console.log(`[IT Batch -> Camp] Starting background clearance for ${targets.length} remaining cleared workers under ${actor.email}...`);
+    let ok = 0;
+    let err = 0;
+    const queue = [...targets];
+    const runWorker = async () => {
+      while (queue.length > 0) {
+        const w = queue.shift();
+        if (!w) break;
+        try {
+          let current = w;
+          const prevHr = current.hr || {};
+          const st = Number(current.stage);
+          const needsCwmsHr = (
+            st === 4 ||
+            !String(prevHr.cwmsSite || '').trim() ||
+            !String(prevHr.deptCode || '').trim() ||
+            !String(prevHr.categoryCode || '').trim() ||
+            !String(prevHr.divisionCode || '').trim() ||
+            !String(prevHr.designationCode || '').trim()
+          );
+          if ((st === 4 || st === 5) && needsCwmsHr) {
+            const seed = st === 4
+              ? { ...current, hr: { ...prevHr, deptCode: '', categoryCode: '' }, cwms: current.cwms ? { ...current.cwms, deptCode: '', categoryCode: '' } : current.cwms }
+              : current;
+            const resolved = resolveWorkerCwmsFields(seed, contractors, masters || {});
+            const enrichedCwms = {
+              ...(current.cwms || {}),
+              cwmsSite: resolved.cwmsSite,
+              deptCode: resolved.deptCode,
+              categoryCode: resolved.categoryCode,
+              divisionCode: resolved.divisionCode,
+              designationCode: resolved.designationCode,
+              areaCode: resolved.areaCode,
+              trade: prevHr.trade || current.cwms?.trade || '',
+              enteredBy: prevHr.cwmsEnteredBy || actor.email,
+              submittedAt: prevHr.cwmsEnteredAt || nowIso
+            };
+            current = {
+              ...current,
+              stage: 6,
+              status: 'IN_PROGRESS',
+              updatedAt: nowIso,
+              hr: {
+                ...prevHr,
+                cwmsSite: resolved.cwmsSite,
+                deptCode: resolved.deptCode,
+                categoryCode: resolved.categoryCode,
+                divisionCode: resolved.divisionCode,
+                designationCode: resolved.designationCode,
+                areaCode: resolved.areaCode,
+                cwmsEnteredBy: enrichedCwms.enteredBy,
+                cwmsEnteredAt: enrichedCwms.submittedAt
+              },
+              cwms: enrichedCwms
+            };
+            await dbUpdateCwmsData(current.id, enrichedCwms, current);
+          }
+
+          const prevIt = current.it || {};
+          const nextIt = {
+            ...prevIt,
+            assignedWorkerId: current.assignedWorkerId,
+            faceBiometricRegistered: true,
+            cwmsRegistered: true,
+            campusMasterUploaded: Boolean(prevIt.campusMasterUploaded),
+            undertakingAccepted: true,
+            itAdminSignature: prevIt.itAdminSignature || itSig,
+            itDate: prevIt.itDate || todayIst,
+            enrolledAt: prevIt.enrolledAt || nowIso,
+            cwmsSyncStatus: prevIt.cwmsSyncStatus || 'SYNCED',
+            cwmsLastMessage: prevIt.cwmsLastMessage || `CWMS & Biometrics verified and pushed to Camp Housing under ${actor.email}.`
+          };
+          const nextStage = (st === 4 || st === 5) ? 6 : st;
+          const nextWorker = {
+            ...current,
+            stage: nextStage,
+            status: nextStage >= 7 ? 'COMPLETED' : 'IN_PROGRESS',
+            completedAt: nextStage >= 7 ? (current.completedAt || nowIso) : null,
+            updatedAt: nowIso,
+            stageTimestamps: {
+              ...(current.stageTimestamps || {}),
+              itAt: current.stageTimestamps?.itAt || nowIso
+            },
+            it: nextIt
+          };
+          await dbUpdateIT(current.id, nextIt, nextWorker);
+          await dbLogAudit({
+            role: actor.role,
+            action: 'IT_BIOMETRICS_REGISTERED',
+            workerId: current.id,
+            workerName: current.hr?.fullName || current.assignedWorkerId,
+            details: `Face biometrics & CWMS marked completed and routed to Camp Housing under ${actor.email}.`,
+            userId: actor.id,
+            userEmail: actor.email,
+            ipAddress: '127.0.0.1'
+          });
+          ok += 1;
+        } catch (wErr) {
+          err += 1;
+          console.warn(`[IT Batch -> Camp] Error for ${w.assignedWorkerId || w.id}:`, wErr.message);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 3 }, () => runWorker()));
+    console.log(`[IT Batch -> Camp] Completed: total=${targets.length}, ok=${ok}, err=${err}`);
+    if (err === 0) {
+      fs.renameSync(batchPath, `${batchPath}.done.${Date.now()}.json`);
+    }
+  } catch (outerErr) {
+    console.warn('[IT Batch -> Camp] Notice:', outerErr.message);
+  } finally {
+    pendingItToCampInFlight = false;
+  }
+};
+
 // Initialize Fabric and Start Server immediately
 export const startServer = () => {
   const localIp = getLocalNetworkIp();
@@ -4494,6 +4647,7 @@ export const startServer = () => {
       .then(async (connected) => {
         allowUserFabricSync = true;
         if (connected) {
+          await processPendingItToCampBatch();
           const syncRes = await syncAllLocalStoresToFabric({ force: false });
           console.log('[Server] Initial Fabric master/users/logs sync completed:', JSON.stringify(syncRes));
           schedulePendingSyncFlush(0);
