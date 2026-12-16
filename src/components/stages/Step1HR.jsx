@@ -994,65 +994,6 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
           {errors.cwmsSite && <span className="error-text">{errors.cwmsSite}</span>}
         </div>
 
-        {/* CWMS Department (Auto-mapped from Contractor Master) */}
-        <div className="form-group">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
-            <label htmlFor="hr-cwms-dept" style={{ marginBottom: 0 }}>Department (CWMS)</label>
-            {formData.contractorDepartment && (
-              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
-                Contractor: {formData.contractorDepartment}
-              </span>
-            )}
-          </div>
-          <SearchableSelect
-            id="hr-cwms-dept"
-            className={`form-select ${errors.deptCode ? 'error' : ''}`}
-            value={formData.deptCode || ''}
-            onChange={(e) => handleChange('deptCode', e.target.value)}
-            disabled={isReadOnly}
-            searchPlaceholder="Search CWMS department..."
-          >
-            <option value="">-- Select Department --</option>
-            {(() => {
-              const site = String(formData.cwmsSite || '').trim();
-              const siteDepts = site ? cwmsDeptOptions.filter(d => !d.site || String(d.site) === site) : cwmsDeptOptions;
-              const list = formData.deptCode && !siteDepts.some(d => String(d.value) === String(formData.deptCode))
-                ? [...siteDepts, { site, value: formData.deptCode, label: formData.deptCode }]
-                : siteDepts;
-              return list.map(d => (
-                <option key={`${d.site || 'ALL'}-${d.value}`} value={d.value}>{d.value} — {d.label}</option>
-              ));
-            })()}
-          </SearchableSelect>
-          {errors.deptCode && <span className="error-text">{errors.deptCode}</span>}
-        </div>
-
-        {/* CWMS Category (Default: Skilled) */}
-        <div className="form-group">
-          <label htmlFor="hr-cwms-category">Category (Default: Skilled)</label>
-          <SearchableSelect
-            id="hr-cwms-category"
-            className={`form-select ${errors.categoryCode ? 'error' : ''}`}
-            value={formData.categoryCode || ''}
-            onChange={(e) => handleChange('categoryCode', e.target.value)}
-            disabled={isReadOnly}
-            searchPlaceholder="Search category..."
-          >
-            <option value="">-- Select Category --</option>
-            {(() => {
-              const site = String(formData.cwmsSite || '').trim();
-              const siteCats = site ? cwmsCategoryOptions.filter(c => !c.site || String(c.site) === site) : cwmsCategoryOptions;
-              const list = formData.categoryCode && !siteCats.some(c => String(c.value) === String(formData.categoryCode))
-                ? [...siteCats, { site, value: formData.categoryCode, label: formData.categoryCode }]
-                : siteCats;
-              return list.map(c => (
-                <option key={`${c.site || 'ALL'}-${c.value}`} value={c.value}>{c.value} — {c.label}</option>
-              ));
-            })()}
-          </SearchableSelect>
-          {errors.categoryCode && <span className="error-text">{errors.categoryCode}</span>}
-        </div>
-
         {/* Division */}
         <div className="form-group">
           <label htmlFor="hr-cwms-division">Division</label>
@@ -1165,6 +1106,65 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
             <option value="HI">Hindi Only (हिन्दी)</option>
             <option value="MR">Marathi Only (मराठी)</option>
           </SearchableSelect>
+        </div>
+
+        {/* CWMS Department (Auto-mapped from Contractor Master) */}
+        <div className="form-group">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+            <label htmlFor="hr-cwms-dept" style={{ marginBottom: 0 }}>Department (CWMS)</label>
+            {formData.contractorDepartment && (
+              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
+                Contractor: {formData.contractorDepartment}
+              </span>
+            )}
+          </div>
+          <SearchableSelect
+            id="hr-cwms-dept"
+            className={`form-select ${errors.deptCode ? 'error' : ''}`}
+            value={formData.deptCode || ''}
+            onChange={(e) => handleChange('deptCode', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search CWMS department..."
+          >
+            <option value="">-- Select Department --</option>
+            {(() => {
+              const site = String(formData.cwmsSite || '').trim();
+              const siteDepts = site ? cwmsDeptOptions.filter(d => !d.site || String(d.site) === site) : cwmsDeptOptions;
+              const list = formData.deptCode && !siteDepts.some(d => String(d.value) === String(formData.deptCode))
+                ? [...siteDepts, { site, value: formData.deptCode, label: formData.deptCode }]
+                : siteDepts;
+              return list.map(d => (
+                <option key={`${d.site || 'ALL'}-${d.value}`} value={d.value}>{d.value} — {d.label}</option>
+              ));
+            })()}
+          </SearchableSelect>
+          {errors.deptCode && <span className="error-text">{errors.deptCode}</span>}
+        </div>
+
+        {/* CWMS Category (Default: Skilled) */}
+        <div className="form-group">
+          <label htmlFor="hr-cwms-category">Category (Default: Skilled)</label>
+          <SearchableSelect
+            id="hr-cwms-category"
+            className={`form-select ${errors.categoryCode ? 'error' : ''}`}
+            value={formData.categoryCode || ''}
+            onChange={(e) => handleChange('categoryCode', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search category..."
+          >
+            <option value="">-- Select Category --</option>
+            {(() => {
+              const site = String(formData.cwmsSite || '').trim();
+              const siteCats = site ? cwmsCategoryOptions.filter(c => !c.site || String(c.site) === site) : cwmsCategoryOptions;
+              const list = formData.categoryCode && !siteCats.some(c => String(c.value) === String(formData.categoryCode))
+                ? [...siteCats, { site, value: formData.categoryCode, label: formData.categoryCode }]
+                : siteCats;
+              return list.map(c => (
+                <option key={`${c.site || 'ALL'}-${c.value}`} value={c.value}>{c.value} — {c.label}</option>
+              ));
+            })()}
+          </SearchableSelect>
+          {errors.categoryCode && <span className="error-text">{errors.categoryCode}</span>}
         </div>
       </div>
 

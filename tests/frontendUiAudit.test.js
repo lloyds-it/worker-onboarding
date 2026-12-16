@@ -253,6 +253,11 @@ test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety aut
   assert.match(step1Src, /id="hr-cwms-category"/);
   assert.match(step1Src, /resolveCwmsDeptFromContractor/);
   assert.match(step1Src, /resolveCwmsCategorySkilled/);
+  assert.ok(
+    step1Src.indexOf('id="worker-form-language"') < step1Src.indexOf('id="hr-cwms-dept"') &&
+    step1Src.indexOf('id="hr-cwms-dept"') < step1Src.indexOf('id="hr-cwms-category"'),
+    'Department and Category must appear after Worker Form Language in HR Step 1'
+  );
 
   const summarySrc = readSrc('src/components/stages/SubmittedHrSummary.jsx');
   assert.match(summarySrc, /CWMS Department/);
