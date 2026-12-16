@@ -401,3 +401,183 @@ export const TRADE_TO_CWMS_DESIGNATION = {
   'Unskilled Helper': '135',
   'Supervisor / Site Engineer': '446'
 };
+
+export const resolveCwmsSiteFromLocation = (locationCode = '', locationName = '', workingLocation = '') => {
+  const code = String(locationCode || '').trim().toUpperCase();
+  const text = `${locationName || ''} ${workingLocation || ''}`.trim().toUpperCase();
+  if (code === '703' || code === '703-' || text.includes('MALLAMPAHADI') || text.includes('PRECAST') || text.includes('2050')) {
+    return '2050';
+  }
+  if (code === '2207' || code === '601' || text.includes('ALDANDI') || text.includes('2207')) {
+    return '2207';
+  }
+  return '5500';
+};
+
+export const resolveCwmsCategorySkilled = (siteCode = '5500', categories = CWMS_CATEGORIES) => {
+  const cleanSite = String(siteCode || '').trim() || '5500';
+  const list = Array.isArray(categories) && categories.length > 0 ? categories : CWMS_CATEGORIES;
+  const siteCats = list.filter(c => !c.site || String(c.site).trim() === cleanSite);
+  const pool = siteCats.length > 0 ? siteCats : list;
+  const skilled = pool.find(c => String(c.label || '').trim().toLowerCase() === 'skilled');
+  return String(skilled?.value || pool[0]?.value || (cleanSite === '2050' ? '901' : (cleanSite === '2207' ? '701' : '601')));
+};
+
+export const resolveCwmsDeptFromContractor = (contractorDepartment = '', siteCode = '5500', depts = CWMS_DEPTS) => {
+  const cleanSite = String(siteCode || '').trim() || '5500';
+  const list = Array.isArray(depts) && depts.length > 0 ? depts : CWMS_DEPTS;
+  const siteDepts = list.filter(d => !d.site || String(d.site).trim() === cleanSite);
+  const pool = siteDepts.length > 0 ? siteDepts : list;
+
+  const rawDept = String(contractorDepartment || '').trim().toLowerCase();
+  if (rawDept) {
+    // 1. Exact case-insensitive label match
+    const exact = pool.find(d => String(d.label || '').trim().toLowerCase() === rawDept);
+    if (exact) return String(exact.value);
+    // 2. Partial match (skipping 'other' which falls back to site default civil/general code matching live CWMS pushes)
+    if (rawDept !== 'other') {
+      const partial = pool.find(d => String(d.label || '').trim().toLowerCase().includes(rawDept));
+      if (partial) return String(partial.value);
+    }
+  }
+  // Default site base dept (901 for 2050, 601 for 5500, 701 for 2207) verified across live synced pushes
+  const civil = pool.find(d => String(d.label || '').trim().toLowerCase() === 'civil');
+  return String(civil?.value || pool[0]?.value || (cleanSite === '2050' ? '901' : (cleanSite === '2207' ? '701' : '601')));
+};
+
+export const resolveCwmsDivisionFromHr = ({ divisionCode = '', locationCode = '', locationName = '', workingLocation = '' } = {}, divisions = CWMS_DIVISIONS) => {
+  const explicit = String(divisionCode || '').trim();
+  if (explicit) return explicit;
+  const loc = String(locationCode || '').trim().toUpperCase();
+  const text = `${locationName || ''} ${workingLocation || ''}`.trim().toUpperCase();
+  const mapByLoc = {
+    '601': '601',
+    '602': '602',
+    '603': '603',
+    '604': '604',
+    '605': '605',
+    '606': '606',
+    '607': '607',
+    '703': '608',
+    '703-': '609',
+    '15': '101'
+  };
+  if (mapByLoc[loc]) return mapByLoc[loc];
+  const divList = Array.isArray(divisions) && divisions.length > 0 ? divisions : CWMS_DIVISIONS;
+  if (text) {
+    const matched = divList.find(d => text.includes(String(d.label || '').trim().toUpperCase()));
+    if (matched) return String(matched.value);
+  }
+  return loc === '703' ? '608' : '101';
+};
+
+export const resolveCwmsDesignationFromTrade = (rawTrade = '', existingDesignationCode = '', designations = CWMS_DESIGNATIONS) => {
+  const explicit = String(existingDesignationCode || '').trim();
+  if (explicit) return explicit;
+  const tradeStr = String(rawTrade || '').trim();
+  if (tradeStr && TRADE_TO_CWMS_DESIGNATION[tradeStr]) {
+    return TRADE_TO_CWMS_DESIGNATION[tradeStr];
+  }
+  const list = Array.isArray(designations) && designations.length > 0 ? designations : CWMS_DESIGNATIONS;
+  const upper = tradeStr.toUpperCase();
+  if (upper) {
+    const exact = list.find(d => String(d.label || '').trim().toUpperCase() === upper);
+    if (exact) return String(exact.value);
+    const partial = list.find(d => {
+      const lbl = String(d.label || '').trim().toUpperCase();
+      return lbl && (upper.includes(lbl) || lbl.includes(upper));
+    });
+    if (partial) return String(partial.value);
+    if (upper.includes('MASON') || upper.includes('MESON')) return '139';
+    if (upper.includes('HELPER') || upper.includes('HELPAR')) return '135';
+    if (upper.includes('KHALASI')) return '136';
+    if (upper.includes('SUPERVISOR')) return '446';
+    if (upper.includes('ENGINEER')) return '127';
+    if (upper.includes('FOREMAN') || upper.includes('FORMAN')) return '1050';
+    if (upper.includes('DRIVER')) return '123';
+    if (upper.includes('FITTER')) return '129';
+    if (upper.includes('WELDER')) return '162';
+    if (upper.includes('ELECTRIC')) return '126';
+    if (upper.includes('CARPENTER')) return '113';
+    if (upper.includes('BARBENDER') || upper.includes('BAR BENDER')) return '104';
+    if (upper.includes('HOUSEKEEP')) return '167';
+    if (upper.includes('SAFETY')) return '190';
+    if (upper.includes('SURVEY')) return '419';
+    if (upper.includes('CRANE')) return '173';
+    if (upper.includes('RIGGER')) return '147';
+    if (upper.includes('OPERATOR')) return '142';
+    if (upper.includes('LABOUR') || upper === 'OTHER') return '138';
+  }
+  return '138';
+};
+
+/**
+ * Resolves full HR CWMS mapping (Site, Contractor-based Department, Skilled default Category, Division, Designation).
+ */
+export const resolveWorkerCwmsFields = (worker = {}, contractors = [], masters = {}) => {
+  const hr = worker?.hr || {};
+  const cwms = worker?.cwms || {};
+  const ctrCode = String(hr.contractorCode || '').trim().toUpperCase();
+  const ctrName = String(hr.contractorName || '').trim().toUpperCase();
+  const matchedCtr = (Array.isArray(contractors) ? contractors : []).find(c =>
+    (ctrCode && String(c?.contractorCode || '').trim().toUpperCase() === ctrCode) ||
+    (ctrName && String(c?.companyName || '').trim().toUpperCase() === ctrName)
+  );
+
+  const cwmsSite = String(
+    hr.cwmsSite ||
+    cwms.cwmsSite ||
+    resolveCwmsSiteFromLocation(hr.locationCode || matchedCtr?.locationCode, hr.locationName || matchedCtr?.locationName, hr.workingLocation)
+  ).trim();
+
+  const categoryList = Array.isArray(masters?.cwmsCategories) && masters.cwmsCategories.length > 0
+    ? masters.cwmsCategories
+    : CWMS_CATEGORIES;
+  const deptList = Array.isArray(masters?.cwmsDepts) && masters.cwmsDepts.length > 0
+    ? masters.cwmsDepts
+    : CWMS_DEPTS;
+  const divList = Array.isArray(masters?.cwmsDivisions) && masters.cwmsDivisions.length > 0
+    ? masters.cwmsDivisions
+    : CWMS_DIVISIONS;
+  const desigList = Array.isArray(masters?.cwmsDesignations) && masters.cwmsDesignations.length > 0
+    ? masters.cwmsDesignations
+    : CWMS_DESIGNATIONS;
+
+  const contractorDepartment = String(matchedCtr?.department || hr.contractorDepartment || '').trim();
+  const deptCode = String(
+    hr.deptCode ||
+    cwms.deptCode ||
+    resolveCwmsDeptFromContractor(contractorDepartment, cwmsSite, deptList)
+  ).trim();
+
+  const categoryCode = String(
+    hr.categoryCode ||
+    cwms.categoryCode ||
+    resolveCwmsCategorySkilled(cwmsSite, categoryList)
+  ).trim();
+
+  const divisionCode = resolveCwmsDivisionFromHr({
+    divisionCode: hr.divisionCode || cwms.divisionCode || '',
+    locationCode: hr.locationCode || matchedCtr?.locationCode || '',
+    locationName: hr.locationName || matchedCtr?.locationName || '',
+    workingLocation: hr.workingLocation || ''
+  }, divList);
+
+  const designationCode = resolveCwmsDesignationFromTrade(
+    hr.trade || cwms.trade || '',
+    hr.designationCode || cwms.designationCode || '',
+    desigList
+  );
+
+  const areaCode = String(hr.areaCode || cwms.areaCode || '601').trim() || '601';
+
+  return {
+    cwmsSite,
+    deptCode,
+    categoryCode,
+    divisionCode,
+    designationCode,
+    areaCode,
+    contractorDepartment
+  };
+};

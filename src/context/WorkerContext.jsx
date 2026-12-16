@@ -762,8 +762,9 @@ export const WorkerProvider = ({ children }) => {
       if (auditEntry) {
         logAuditEvent(auditEntry);
       }
-      if (successToast?.message) {
-        showToast(successToast.message, successToast.type || 'success');
+      const resolvedToast = typeof successToast === 'function' ? successToast(savedWorker) : successToast;
+      if (resolvedToast?.message) {
+        showToast(resolvedToast.message, resolvedToast.type || 'success');
       }
       handleEmailFeedback(savedWorker?._emailNotification);
 
@@ -1164,7 +1165,7 @@ export const WorkerProvider = ({ children }) => {
       const prevTimestamps = w.stageTimestamps || { hrAt: w.createdAt };
       return {
         ...w,
-        stage: w.stage > STAGES.SAFETY && w.stage <= STAGES.COMPLETED ? w.stage : STAGES.CWMS,
+        stage: w.stage > STAGES.SAFETY && w.stage <= STAGES.COMPLETED ? w.stage : STAGES.IT,
         updatedAt: now,
         stageTimestamps: {
           ...prevTimestamps,
@@ -1189,7 +1190,7 @@ export const WorkerProvider = ({ children }) => {
       action: 'SAFETY_INDUCTION_COMPLETED',
       workerId,
       workerName: updatedTarget?.hr?.fullName,
-      details: `EHS briefing completed (${safetyData.topicsCovered.length} topics) & PPE issued (${safetyData.ppeIssued.length} items). Routed to CWMS Data Stage.`
+      details: `EHS briefing completed (${safetyData.topicsCovered.length} topics) & PPE issued (${safetyData.ppeIssued.length} items). Auto-pushed to CWMS API & routed to IT Stage.`
     };
     if (updatedTarget) {
       return await persistStageMutation(
@@ -1198,7 +1199,19 @@ export const WorkerProvider = ({ children }) => {
         workerId,
         {
           auditEntry,
-          successToast: { message: 'Safety briefing & PPE issuance logged. Worker routed to CWMS Data Stage.', type: 'success' },
+          successToast: (savedWorker) => {
+            const cwmsRes = savedWorker?._cwmsPushResult;
+            if (cwmsRes?.success) {
+              return { message: 'Safety briefing logged, CWMS Master synced & worker routed to IT Stage.', type: 'success' };
+            }
+            if (cwmsRes && cwmsRes.success === false) {
+              return {
+                message: `Safety briefing logged & routed to IT Stage (CWMS auto-push failed: ${cwmsRes.message || 'Use Re-Push in IT'}).`,
+                type: 'warning'
+              };
+            }
+            return { message: 'Safety briefing & PPE issuance logged. Worker routed to IT Stage.', type: 'success' };
+          },
           outboxItem: {
             queueId: `SAFETY:${workerId}`,
             kind: 'SAFETY',
@@ -1284,7 +1297,7 @@ export const WorkerProvider = ({ children }) => {
     return { ok: true };
   };
 
-  // Step 5: IT Biometrics & Undertaking
+  // Step 4: IT Biometrics & Undertaking
   const updateWorkerIT = async (workerId, itData) => {
     if (currentRole !== ROLES.IT && currentRole !== ROLES.ADMIN) {
       showToast('Unauthorized: Only IT Specialists can record biometric registrations.', 'danger');
@@ -1349,14 +1362,14 @@ export const WorkerProvider = ({ children }) => {
     return { ok: true };
   };
 
-  // Step 4 (IT Only): Push Employee Master to CWMS AtTrackPlusAPI
+  // Step 4 (IT / Admin): Push Employee Master to CWMS AtTrackPlusAPI
   const pushWorkerToCwms = async (workerId, options = {}) => {
     const { batchId = 'SINGLE', silentToast = false, skipBackgroundSync = false } = options || {};
-    if (currentRole !== ROLES.IT) {
+    if (currentRole !== ROLES.IT && currentRole !== ROLES.ADMIN) {
       if (!silentToast) {
-        showToast('Access Restricted: Only IT login is authorized to push Employee Master to CWMS.', 'danger');
+        showToast('Access Restricted: Only IT or System Admin login is authorized to push Employee Master to CWMS.', 'danger');
       }
-      return { ok: false, error: 'Unauthorized: IT login required.' };
+      return { ok: false, error: 'Unauthorized: IT or Admin login required.' };
     }
 
     try {

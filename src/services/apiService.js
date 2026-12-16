@@ -537,7 +537,11 @@ const parseWriteResponse = async (res, fallbackMessage) => {
     }
     throw err;
   }
-  return attachEmailNotification(json.data, json.emailNotification);
+  const parsed = attachEmailNotification(json.data, json.emailNotification);
+  if (parsed && typeof parsed === 'object' && json.cwmsPushResult) {
+    return { ...parsed, _cwmsPushResult: json.cwmsPushResult };
+  }
+  return parsed;
 };
 
 /**

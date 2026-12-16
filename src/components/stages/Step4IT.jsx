@@ -9,7 +9,7 @@ import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser, currentRole } = useAuth();
   const { updateWorkerPhoto, pushWorkerToCwms, fetchCwmsLogs } = useWorkers();
-  const isITRole = currentRole === ROLES.IT;
+  const canPushCwms = currentRole === ROLES.IT || currentRole === ROLES.ADMIN;
   const loggedInIT = currentUser?.name
     ? `${currentUser.name}${currentUser.designation ? ` (${currentUser.designation})` : ''}`
     : '';
@@ -83,7 +83,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   }, [loggedInIT, initialData]);
 
   const handlePushCwms = async () => {
-    if (!worker?.id || isPushingCwms || !isITRole) return;
+    if (!worker?.id || isPushingCwms || !canPushCwms) return;
     setIsPushingCwms(true);
     setCwmsFeedback(null);
     try {
@@ -152,7 +152,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
       <div className="form-section-header">
         <h3>
           <Fingerprint size={20} color="var(--info-solid)" />
-          <span>Step 5: IT Enrollment &amp; Digital Master Registration</span>
+          <span>Step 4: IT Enrollment &amp; Digital Master Registration</span>
         </h3>
         {isReadOnly && (
           <span className="badge badge-info">Completed by IT Specialist</span>
@@ -354,7 +354,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
               </div>
             </div>
 
-            {isITRole ? (
+            {canPushCwms ? (
               <button
                 id="btn-push-cwms-step4"
                 type="button"
@@ -367,12 +367,14 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
                 <span>
                   {isPushingCwms
                     ? 'Pushing to CWMS API...'
-                    : (worker?.it?.cwmsSyncStatus === 'SYNCED' ? 'Re-Push to CWMS API' : 'Push to CWMS API')}
+                    : ((worker?.it?.cwmsSyncStatus === 'SYNCED' || worker?.it?.cwmsSyncStatus === 'FAILED')
+                      ? 'Re-Push to CWMS API'
+                      : 'Push to CWMS API')}
                 </span>
               </button>
             ) : (
               <span className="badge badge-info" style={{ fontSize: '0.72rem' }}>
-                IT Login Required to Push Live
+                IT / Admin Login Required to Push Live
               </span>
             )}
           </div>

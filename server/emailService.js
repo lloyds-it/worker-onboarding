@@ -294,28 +294,28 @@ const STAGE_EMAIL_META = {
   },
   STEP_3_TO_CWMS: {
     completedLabel: 'Step 3: EHS Safety Induction & PPE',
-    nextLabel: 'Step 4: CWMS Data Entry',
-    actionSummary: 'Candidate has completed EHS Safety induction and PPE issuance. Please enter CWMS site, category, department, division, and designation details.'
+    nextLabel: 'Step 4: IT Biometrics & CWMS Push',
+    actionSummary: 'Candidate has completed EHS Safety induction and PPE issuance. CWMS Employee Master API sync has been triggered and routed to IT Stage.'
   },
   STEP_3_TO_IT: {
     completedLabel: 'Step 3: EHS Safety Induction & PPE',
-    nextLabel: 'Step 5: IT Biometrics & CWMS Push',
-    actionSummary: 'Candidate has completed EHS Safety induction and PPE issuance.'
+    nextLabel: 'Step 4: IT Biometrics & CWMS Push',
+    actionSummary: 'Candidate has completed EHS Safety induction and PPE issuance. CWMS Employee Master API auto-push was triggered and logs are saved in IT Stage.'
   },
   STEP_4_CWMS_TO_IT: {
-    completedLabel: 'Step 4: CWMS Data Entry',
-    nextLabel: 'Step 5: IT Biometrics & CWMS Push',
-    actionSummary: 'CWMS master mapping data has been entered. Please enroll face biometrics and push Employee Master to CWMS.'
+    completedLabel: 'Step 3: EHS Safety Induction & PPE',
+    nextLabel: 'Step 4: IT Biometrics & CWMS Push',
+    actionSummary: 'CWMS master mapping data has been updated. Please enroll face biometrics and verify CWMS sync status in IT Stage.'
   },
   STEP_4_TO_CAMP: {
-    completedLabel: 'Step 5: IT Biometrics & CWMS Push',
-    nextLabel: 'Step 6: Camp Housing & Gate Pass Activation',
+    completedLabel: 'Step 4: IT Biometrics & CWMS Push',
+    nextLabel: 'Step 5: Camp Housing & Gate Pass Activation',
     actionSummary: 'Candidate has completed IT biometric enrollment and is ready for Gondwana camp housing allocation.'
   },
   STEP_5_COMPLETED: {
-    completedLabel: 'Step 6: Camp Housing & Gate Pass Activation',
+    completedLabel: 'Step 5: Camp Housing & Gate Pass Activation',
     nextLabel: 'Onboarding Completed (Gate Pass Active)',
-    actionSummary: 'All 6 onboarding stages are complete. Worker living quarters are allocated and Gate Pass is ACTIVE.'
+    actionSummary: 'All 5 onboarding stages are complete. Worker living quarters are allocated and Gate Pass is ACTIVE.'
   }
 };
 

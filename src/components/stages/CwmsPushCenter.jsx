@@ -63,7 +63,7 @@ export const CwmsPushCenter = () => {
     showToast
   } = useWorkers();
 
-  const isITRole = currentRole === ROLES.IT;
+  const isITRole = currentRole === ROLES.IT || currentRole === ROLES.ADMIN;
 
   const [activeTab, setActiveTab] = useState('QUEUE'); // 'QUEUE' | 'LOGS'
   const [searchQuery, setSearchQuery] = useState('');
@@ -470,7 +470,7 @@ export const CwmsPushCenter = () => {
             fontWeight: 600
           }}
         >
-          Read-Only View: Live CWMS API pushes require an IT Operations login. You can still inspect saved CWMS API push logs below.
+          Read-Only View: Live CWMS API pushes require an IT Operations or System Admin login. You can still inspect saved CWMS API push logs below.
         </div>
       )}
 
@@ -905,7 +905,7 @@ export const CwmsPushCenter = () => {
                               onClick={() => handleSinglePush(w)}
                             >
                               {isCurrentlyPushing ? <RefreshCw size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={12} />}
-                              <span>{syncState === 'SYNCED' ? 'Re-Push' : 'Push'}</span>
+                              <span>{(syncState === 'SYNCED' || syncState === 'FAILED') ? 'Re-Push' : 'Push'}</span>
                             </button>
                             <button
                               type="button"

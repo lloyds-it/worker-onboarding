@@ -7,7 +7,6 @@ import { ModalDialog } from '../common/ModalDialog';
 import { Step1HR } from '../stages/Step1HR';
 import { Step2Medical } from '../stages/Step2Medical';
 import { Step3Safety } from '../stages/Step3Safety';
-import { Step4CWMS } from '../stages/Step4CWMS';
 import { Step4IT } from '../stages/Step4IT';
 import { Step5Camp } from '../stages/Step5Camp';
 
@@ -18,7 +17,6 @@ export const StageProcessModal = ({ worker: workerProp, onClose }) => {
     ensureWorkerPhotos,
     updateWorkerMedical,
     updateWorkerSafety,
-    updateWorkerCWMS,
     updateWorkerIT,
     updateWorkerCamp
   } = useWorkers();
@@ -33,10 +31,12 @@ export const StageProcessModal = ({ worker: workerProp, onClose }) => {
     ensureWorkerPhotos([worker.id]);
   }, [worker?.id, ensureWorkerPhotos]);
 
-  // Active viewing stage tab (defaults to worker's active stage, or stage 2 if flagged)
+  // Active viewing stage tab (defaults to worker's active stage, or stage 2 if flagged, mapping legacy CWMS 4 -> IT 5)
   const initialTab = worker?.stage === STAGES.FLAGGED
     ? STAGES.MEDICAL
-    : (worker?.stage === STAGES.COMPLETED ? STAGES.CAMP : (worker?.stage ?? STAGES.HR));
+    : (worker?.stage === STAGES.COMPLETED
+      ? STAGES.CAMP
+      : (worker?.stage === STAGES.CWMS ? STAGES.IT : (worker?.stage ?? STAGES.HR)));
   const [activeStageTab, setActiveStageTab] = useState(initialTab);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -114,9 +114,8 @@ export const StageProcessModal = ({ worker: workerProp, onClose }) => {
           { id: STAGES.HR, label: '1. HR Profile' },
           { id: STAGES.MEDICAL, label: '2. Medical Exam' },
           { id: STAGES.SAFETY, label: '3. EHS Safety' },
-          { id: STAGES.CWMS, label: '4. CWMS Data' },
-          { id: STAGES.IT, label: '5. IT Biometrics' },
-          { id: STAGES.CAMP, label: '6. Camp Housing' }
+          { id: STAGES.IT, label: '4. IT Biometrics' },
+          { id: STAGES.CAMP, label: '5. Camp Housing' }
         ].map(tab => {
           const isTabActive = activeStageTab === tab.id;
           const isTabDone = worker.stage > tab.id || worker.stage === STAGES.COMPLETED;
@@ -245,15 +244,6 @@ export const StageProcessModal = ({ worker: workerProp, onClose }) => {
           <Step3Safety
             initialData={worker.safety}
             onSave={(data) => handleStageSave(updateWorkerSafety, data)}
-            isReadOnly={!isAuthorizedToEdit || isSaving}
-          />
-        )}
-
-        {activeStageTab === STAGES.CWMS && (
-          <Step4CWMS
-            initialData={worker.cwms}
-            worker={worker}
-            onSave={(data) => handleStageSave(updateWorkerCWMS, data)}
             isReadOnly={!isAuthorizedToEdit || isSaving}
           />
         )}

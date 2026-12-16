@@ -13,8 +13,7 @@ import {
   ShieldCheck,
   Fingerprint,
   Home,
-  KeyRound,
-  Building2
+  KeyRound
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
@@ -164,58 +163,13 @@ export const StageKPICards = () => {
       ];
     }
 
-    if (currentRole === ROLES.CWMS) {
-      return [
-        {
-          title: 'Pending CWMS Data Entry',
-          value: stats.pipeline.cwmsCount,
-          subPrimary: `${stats.pipeline.cwmsCount} in Step 4 queue`,
-          subSecondary: '• Cleared EHS Safety',
-          primaryColor: 'var(--warning-solid)',
-          icon: <Clock size={22} />,
-          iconBg: 'var(--warning-bg)',
-          iconColor: 'var(--warning-solid)'
-        },
-        {
-          title: 'CWMS Data Completed',
-          value: stats.cwms?.cwmsDataEntered || 0,
-          subPrimary: `${stats.cwms?.cwmsDataRatePct || '0.0'}% mapped`,
-          subSecondary: '• Routed to IT Biometrics',
-          primaryColor: 'var(--success-solid)',
-          icon: <Building2 size={22} />,
-          iconBg: 'var(--success-bg)',
-          iconColor: 'var(--success-solid)'
-        },
-        {
-          title: 'CWMS API Synced',
-          value: stats.it.cwmsSynced,
-          subPrimary: `${stats.it.cwmsRatePct}% pushed by IT`,
-          subSecondary: '• Employee Master live',
-          primaryColor: 'var(--info-solid)',
-          icon: <CheckCircle2 size={22} />,
-          iconBg: 'var(--info-bg)',
-          iconColor: 'var(--info-solid)'
-        },
-        {
-          title: 'Avg CWMS Data Time',
-          value: stats.timing.stages.cwms?.label || '—',
-          subPrimary: `${stats.timing.stages.cwms?.count || 0} timed`,
-          subSecondary: '• Safety to CWMS entry',
-          primaryColor: 'var(--purple-solid)',
-          icon: <Clock size={22} />,
-          iconBg: 'var(--purple-bg)',
-          iconColor: 'var(--purple-solid)'
-        }
-      ];
-    }
-
-    if (currentRole === ROLES.IT) {
+    if (currentRole === ROLES.IT || currentRole === ROLES.CWMS) {
       return [
         {
           title: 'Pending IT Enrollment',
           value: stats.pipeline.itCount,
-          subPrimary: `${stats.pipeline.itCount} in Step 5 queue`,
-          subSecondary: '• Cleared CWMS Data',
+          subPrimary: `${stats.pipeline.itCount} in Step 4 queue`,
+          subSecondary: '• Cleared EHS Safety',
           primaryColor: 'var(--warning-solid)',
           icon: <Clock size={22} />,
           iconBg: 'var(--warning-bg)',
@@ -245,7 +199,7 @@ export const StageKPICards = () => {
           title: 'Avg IT Submission Time',
           value: stats.timing.stages.it.label,
           subPrimary: `${stats.timing.stages.it.count} timed`,
-          subSecondary: '• CWMS to IT sync',
+          subSecondary: '• Safety & CWMS Auto-Sync to IT',
           primaryColor: 'var(--purple-solid)',
           icon: <Clock size={22} />,
           iconBg: 'var(--purple-bg)',

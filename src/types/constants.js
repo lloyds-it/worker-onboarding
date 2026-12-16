@@ -53,7 +53,7 @@ export const STAGE_META = {
   [STAGES.HR]: { label: 'HR Registration', dept: ROLES.HR, color: 'info' },
   [STAGES.MEDICAL]: { label: 'Medical Fitness', dept: ROLES.MEDICAL, color: 'warning' },
   [STAGES.SAFETY]: { label: 'EHS Safety Briefing', dept: ROLES.SAFETY, color: 'purple' },
-  [STAGES.CWMS]: { label: 'CWMS Data', dept: ROLES.CWMS, color: 'info' },
+  [STAGES.CWMS]: { label: 'IT Biometric Master (Migrated)', dept: ROLES.IT, color: 'info' },
   [STAGES.IT]: { label: 'IT Biometric Master', dept: ROLES.IT, color: 'info' },
   [STAGES.CAMP]: { label: 'Camp Accommodation', dept: ROLES.CAMP, color: 'warning' },
   [STAGES.COMPLETED]: { label: 'Onboarded & Active', dept: 'SYSTEM', color: 'success' },

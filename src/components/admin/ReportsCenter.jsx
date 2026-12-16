@@ -62,18 +62,13 @@ const STAGE_REPORT_META = {
     subtitle: 'Safety briefing topics covered, PPE items dispatched, notes, and certifying Safety Officer records.',
     tableTitle: 'EHS Induction & PPE Dispatch Register'
   },
-  CWMS: {
-    title: 'CWMS Data Mapping Report (Step 4)',
-    subtitle: 'Site, category, department, division, designation codes, and operator audit records entered in Step 4 CWMS Data stage.',
-    tableTitle: 'CWMS Data Mapping Register'
-  },
   IT: {
-    title: 'IT Biometrics & System Sync Report (Step 5)',
+    title: 'IT Biometrics & System Sync Report (Step 4)',
     subtitle: 'Face biometric enrollment, CWMS & Campus Master sync, worker undertaking, and IT Admin verification records.',
     tableTitle: 'IT Biometric & CWMS Enrollment Register'
   },
   CAMP: {
-    title: 'Camp Housing & Gate Pass Report (Step 6)',
+    title: 'Camp Housing & Gate Pass Report (Step 5)',
     subtitle: 'Facility, block, room, bed allocations, contractor supervisor details, and Gate Pass activation records.',
     tableTitle: 'Camp Accommodation & Gate Pass Register'
   }
@@ -83,8 +78,7 @@ const getRoleDefaultReportStage = (role) => {
   if (role === ROLES.HR) return 'HR';
   if (role === ROLES.MEDICAL) return 'MEDICAL';
   if (role === ROLES.SAFETY) return 'SAFETY';
-  if (role === ROLES.CWMS) return 'CWMS';
-  if (role === ROLES.IT) return 'IT';
+  if (role === ROLES.IT || role === ROLES.CWMS) return 'IT';
   if (role === ROLES.CAMP) return 'CAMP';
   return 'ALL';
 };
@@ -111,7 +105,6 @@ export const ReportsCenter = () => {
   const { workers = [], contractors = [], locations = [], dropdownMasters = {} } = useWorkers();
   const isAdmin = currentRole === ROLES.ADMIN || currentRole === ROLES.LEADERSHIP;
   const isHR = currentRole === ROLES.HR;
-  const isCWMS = currentRole === ROLES.CWMS;
 
   const [reportStage, setReportStage] = useState(() => getRoleDefaultReportStage(currentRole));
   useEffect(() => {
@@ -145,7 +138,7 @@ export const ReportsCenter = () => {
     ? reportStage
     : (isHR && reportStage === 'EMPLOYEE_MASTER'
       ? 'EMPLOYEE_MASTER'
-      : (isCWMS && (reportStage === 'CWMS' || reportStage === 'EMPLOYEE_MASTER') ? reportStage : getRoleDefaultReportStage(currentRole)));
+      : getRoleDefaultReportStage(currentRole));
   const isSafetySheetView = activeStage === 'SAFETY' && safetyViewMode === 'SHEET';
   const meta = STAGE_REPORT_META[activeStage] || STAGE_REPORT_META.ALL;
 
@@ -367,8 +360,8 @@ export const ReportsCenter = () => {
         </div>
       </div>
 
-      {/* Report Switcher (Admin/Leadership: All Reports; HR & CWMS: Stage + Employee Master CWMS API) */}
-      {(isAdmin || isHR || isCWMS) && (
+      {/* Report Switcher (Admin/Leadership: All Reports; HR: HR Stage + Employee Master CWMS API) */}
+      {(isAdmin || isHR) && (
         <div className="no-print" style={{
           display: 'flex',
           gap: '0.5rem',
@@ -385,12 +378,8 @@ export const ReportsCenter = () => {
             { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' },
             { id: 'MEDICAL', label: 'Medical Stage Report' },
             { id: 'SAFETY', label: 'EHS Safety Report' },
-            { id: 'CWMS', label: 'CWMS Data Report' },
-            { id: 'IT', label: 'IT Biometrics Report' },
+            { id: 'IT', label: 'IT Biometrics & CWMS Report' },
             { id: 'CAMP', label: 'Camp Housing Report' }
-          ] : isCWMS ? [
-            { id: 'CWMS', label: 'CWMS Data Report' },
-            { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' }
           ] : [
             { id: 'HR', label: 'HR Stage Report' },
             { id: 'EMPLOYEE_MASTER', label: 'Employee Master (CWMS API)' }
@@ -580,9 +569,8 @@ export const ReportsCenter = () => {
                   <option value={String(STAGES.HR)}>At HR / Contractor Intake (Step 1)</option>
                   <option value={String(STAGES.MEDICAL)}>At Medical (Step 2)</option>
                   <option value={String(STAGES.SAFETY)}>At EHS Safety (Step 3)</option>
-                  <option value={String(STAGES.CWMS)}>At CWMS Data (Step 4)</option>
-                  <option value={String(STAGES.IT)}>At IT Biometrics (Step 5)</option>
-                  <option value={String(STAGES.CAMP)}>At Camp Housing (Step 6)</option>
+                  <option value={String(STAGES.IT)}>At IT Biometrics (Step 4)</option>
+                  <option value={String(STAGES.CAMP)}>At Camp Housing (Step 5)</option>
                   <option value={String(STAGES.COMPLETED)}>Completed</option>
                   <option value={String(STAGES.FLAGGED)}>Flagged / Unfit</option>
                 </SearchableSelect>
@@ -674,8 +662,8 @@ export const ReportsCenter = () => {
             </>
           )}
 
-          {/* CWMS Data & Employee Master (CWMS API) Specific Filters */}
-          {(activeStage === 'EMPLOYEE_MASTER' || activeStage === 'CWMS') && (
+          {/* Employee Master (CWMS API) Specific Filters */}
+          {activeStage === 'EMPLOYEE_MASTER' && (
             <>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', minWidth: '185px' }}>
                 <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>CWMS SITE</label>

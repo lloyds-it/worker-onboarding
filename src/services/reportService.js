@@ -320,14 +320,13 @@ export const getDepartmentStats = (workers) => {
   const totalCampCapacity = Object.values(campOccupancy).reduce((sum, c) => sum + c.capacity, 0);
   const campUtilizationPct = totalCampCapacity ? ((totalCampOccupied / totalCampCapacity) * 100).toFixed(1) : '0.0';
 
-  // Bottleneck identification across active stages 1..6
+  // Bottleneck identification across active stages (legacy CWMS stage 4 counts fold into IT Step 4)
   const activeStageBacklog = [
     { stage: STAGES.HR, label: 'Step 1: HR Intake', count: hrCount },
     { stage: STAGES.MEDICAL, label: 'Step 2: Medical Exam', count: medicalCount },
     { stage: STAGES.SAFETY, label: 'Step 3: EHS Safety', count: safetyCount },
-    { stage: STAGES.CWMS, label: 'Step 4: CWMS Data', count: cwmsCount },
-    { stage: STAGES.IT, label: 'Step 5: IT Biometrics', count: itCount },
-    { stage: STAGES.CAMP, label: 'Step 6: Camp Housing', count: campCount }
+    { stage: STAGES.IT, label: 'Step 4: IT Biometrics & CWMS', count: itCount + cwmsCount },
+    { stage: STAGES.CAMP, label: 'Step 5: Camp Housing', count: campCount }
   ];
   const inProgressTotal = hrCount + medicalCount + safetyCount + cwmsCount + itCount + campCount;
   const topBottleneck = activeStageBacklog.reduce((max, cur) => (cur.count > max.count ? cur : max), activeStageBacklog[0]);

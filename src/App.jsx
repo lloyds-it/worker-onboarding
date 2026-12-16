@@ -160,7 +160,7 @@ const ROLE_STAGE_DEFAULTS = {
   [ROLES.HR]: { stage: 'ALL', dept: 'hr' },
   [ROLES.MEDICAL]: { stage: STAGES.MEDICAL, dept: 'medical' },
   [ROLES.SAFETY]: { stage: STAGES.SAFETY, dept: 'safety' },
-  [ROLES.CWMS]: { stage: STAGES.CWMS, dept: 'cwms' },
+  [ROLES.CWMS]: { stage: STAGES.IT, dept: 'it' },
   [ROLES.IT]: { stage: STAGES.IT, dept: 'it' },
   [ROLES.CAMP]: { stage: STAGES.CAMP, dept: 'camp' }
 };
@@ -186,7 +186,7 @@ const canRoleAccessView = (role, view) => {
     stageAllowed.add('worker_transfer');
     stageAllowed.add('hr_photos');
   }
-  if (role === ROLES.IT) {
+  if (role === ROLES.IT || role === ROLES.CWMS) {
     stageAllowed.add('cwms_push');
   }
   return stageAllowed.has(view);
@@ -389,9 +389,8 @@ const AppContent = () => {
     if (currentRole === ROLES.HR) return 'HR Candidate Registration & Intake (Step 1)';
     if (currentRole === ROLES.MEDICAL) return 'Medical Screening & Fitness Verification Queue (Step 2)';
     if (currentRole === ROLES.SAFETY) return 'EHS Safety Briefing & PPE Kit Issuance (Step 3)';
-    if (currentRole === ROLES.CWMS) return 'CWMS Data Mapping Queue (Step 4)';
-    if (currentRole === ROLES.IT) return 'IT Biometrics & CWMS Push (Step 5)';
-    if (currentRole === ROLES.CAMP) return 'Camp Housing & Gate Pass Activation (Step 6)';
+    if (currentRole === ROLES.IT || currentRole === ROLES.CWMS) return 'IT Biometrics & CWMS Push (Step 4)';
+    if (currentRole === ROLES.CAMP) return 'Camp Housing & Gate Pass Activation (Step 5)';
     return 'Worker Onboarding Pipeline';
   };
 
@@ -476,7 +475,7 @@ const AppContent = () => {
                         {getPageTitle()}
                       </h1>
                       <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                        Workflow: HR Profile → Medical Exam → EHS Safety → CWMS Data → IT Biometrics → Camp Housing.
+                        Workflow: HR Profile → Medical Exam → EHS Safety → IT Biometrics & CWMS Push → Camp Housing.
                       </p>
                     </div>
                     {(currentRole === ROLES.HR || currentRole === ROLES.ADMIN) && (
@@ -536,7 +535,7 @@ const AppContent = () => {
                     </h1>
                     <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
                       {currentRole === ROLES.ADMIN
-                        ? 'Granular drilldown metrics across HR, Medical, Safety, CWMS Data, IT Biometrics, and Camp Living Quarters.'
+                        ? 'Granular drilldown metrics across HR, Medical, Safety, IT Biometrics & CWMS Push, and Camp Living Quarters.'
                         : 'Operational metrics and logs scoped strictly to your department.'}
                     </p>
                   </div>

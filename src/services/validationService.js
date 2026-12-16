@@ -372,28 +372,7 @@ export const getWorkerMissingDetails = (worker) => {
   // Step 4: CWMS Data Entry
   const cwmsMissing = [];
   if (!worker.hr?.cwmsSite) cwmsMissing.push('CWMS Site Code');
-  if (!worker.hr?.categoryCode) cwmsMissing.push('Category Code');
-  if (!worker.hr?.deptCode) cwmsMissing.push('Department Code');
-  if (!worker.hr?.divisionCode) cwmsMissing.push('Division Code');
-  if (!worker.hr?.designationCode) cwmsMissing.push('Designation Code');
-
-  if (cwmsMissing.length > 0) {
-    missingSteps.push({
-      step: 4,
-      title: 'Step 4: CWMS Data Entry',
-      dept: 'CWMS Data Operations',
-      items: cwmsMissing
-    });
-  } else {
-    completedSteps.push({
-      step: 4,
-      title: 'Step 4: CWMS Data Entry',
-      dept: 'CWMS Data Operations',
-      completedBy: worker.hr?.cwmsEnteredBy || worker.cwms?.enteredBy || 'CWMS Data Team'
-    });
-  }
-
-  // Step 5: IT Biometrics
+  // Step 4: IT Biometrics & CWMS Push
   const itMissing = [];
   if (!worker.assignedWorkerId && !worker.it?.workerIdGenerated && !worker.it?.faceBiometricRegistered) {
     itMissing.push('IT biometric registration and ID issuance');
@@ -401,21 +380,21 @@ export const getWorkerMissingDetails = (worker) => {
 
   if (itMissing.length > 0) {
     missingSteps.push({
-      step: 5,
-      title: 'Step 5: IT Biometric Master Enrollment',
+      step: 4,
+      title: 'Step 4: IT Biometric Master Enrollment & CWMS Sync',
       dept: 'Information Technology',
       items: itMissing
     });
   } else {
     completedSteps.push({
-      step: 5,
-      title: 'Step 5: IT Biometric Master Enrollment',
+      step: 4,
+      title: 'Step 4: IT Biometric Master Enrollment & CWMS Sync',
       dept: 'Information Technology',
       completedBy: worker.it?.itAdminSignature || worker.it?.itOfficer || 'IT Specialist'
     });
   }
 
-  // Step 6: Camp Housing
+  // Step 5: Camp Housing
   const campMissing = [];
   if (!worker.camp?.campName?.trim() && !worker.camp?.roomNumber?.trim()) {
     campMissing.push('Camp accommodation allocation');
@@ -423,15 +402,15 @@ export const getWorkerMissingDetails = (worker) => {
 
   if (campMissing.length > 0) {
     missingSteps.push({
-      step: 6,
-      title: 'Step 6: Camp Living Quarters & Gate Pass Activation',
+      step: 5,
+      title: 'Step 5: Camp Living Quarters & Gate Pass Activation',
       dept: 'Camp Administration',
       items: campMissing
     });
   } else {
     completedSteps.push({
-      step: 6,
-      title: 'Step 6: Camp Living Quarters & Gate Pass Activation',
+      step: 5,
+      title: 'Step 5: Camp Living Quarters & Gate Pass Activation',
       dept: 'Camp Administration',
       completedBy: worker.camp?.allocatedBy || worker.camp?.contractorSupervisor || 'Camp Supervisor'
     });

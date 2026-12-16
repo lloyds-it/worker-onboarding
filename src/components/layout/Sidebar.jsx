@@ -120,8 +120,7 @@ export const Sidebar = ({
   const isHR = currentRole === ROLES.HR;
   const isMedical = currentRole === ROLES.MEDICAL;
   const isSafety = currentRole === ROLES.SAFETY;
-  const isCWMS = currentRole === ROLES.CWMS;
-  const isIT = currentRole === ROLES.IT;
+  const isIT = currentRole === ROLES.IT || currentRole === ROLES.CWMS;
   const isCamp = currentRole === ROLES.CAMP;
 
   const navProps = (id, view, icon, label, extra = {}) => ({
@@ -330,25 +329,10 @@ export const Sidebar = ({
           </>
         )}
 
-        {/* ================= CWMS DATA SPECIFIC NAVIGATION ================= */}
-        {isCWMS && (
-          <>
-            <div className="nav-section-title">CWMS Data Entry (Step 4)</div>
-            <SidebarNavItem
-              {...navProps('nav-pipeline', 'pipeline', Building2, 'CWMS Data Queue', {
-                tooltip: `CWMS Data Queue (${workers.filter(w => w.stage === STAGES.CWMS).length})`,
-                counter: workers.filter(w => w.stage === STAGES.CWMS).length
-              })}
-            />
-            <SidebarNavItem {...navProps('nav-dept-dashboards', 'dept_dashboards', Activity, 'CWMS Master Overview')} />
-            <SidebarNavItem {...navProps('nav-reports', 'reports', FileText, 'CWMS Reports & Excel')} />
-          </>
-        )}
-
         {/* ================= IT SPECIFIC NAVIGATION ================= */}
         {isIT && (
           <>
-            <div className="nav-section-title">IT Biometrics (Step 5)</div>
+            <div className="nav-section-title">IT Biometrics &amp; CWMS (Step 4)</div>
             <SidebarNavItem
               {...navProps('nav-pipeline', 'pipeline', Fingerprint, 'IT Enrollment Queue', {
                 tooltip: `IT Enrollment Queue (${workers.filter(w => w.stage === STAGES.IT).length})`,
@@ -369,7 +353,7 @@ export const Sidebar = ({
         {/* ================= CAMP SPECIFIC NAVIGATION ================= */}
         {isCamp && (
           <>
-            <div className="nav-section-title">Camp Housing (Step 6)</div>
+            <div className="nav-section-title">Camp Housing (Step 5)</div>
             <SidebarNavItem
               {...navProps('nav-pipeline', 'pipeline', Home, 'Accommodation Queue', {
                 tooltip: `Accommodation Queue (${workers.filter(w => w.stage === STAGES.CAMP).length})`,

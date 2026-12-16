@@ -1,7 +1,16 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { User, Briefcase, Phone, AlertCircle, CheckCircle2, MapPin, Wrench, RefreshCw, BadgeCheck, ArrowLeft } from 'lucide-react';
 import { ID_TYPES } from '../../types/constants';
-import { CWMS_SITES, CWMS_DIVISIONS, CWMS_DESIGNATIONS } from '../../types/cwmsMasters';
+import {
+  CWMS_SITES,
+  CWMS_CATEGORIES,
+  CWMS_DEPTS,
+  CWMS_DIVISIONS,
+  CWMS_DESIGNATIONS,
+  resolveCwmsSiteFromLocation,
+  resolveCwmsCategorySkilled,
+  resolveCwmsDeptFromContractor
+} from '../../types/cwmsMasters';
 import { validateHRStep, normalizeGovId, calculateAge, generateEmployeeId, resolveAutoWorkingLocation, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { useWorkers } from '../../context/WorkerContext';
 import { WorkerPhotoUpload } from '../common/WorkerPhotoUpload';
@@ -36,6 +45,18 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       ? [...base, { value: initialData.cwmsSite, label: initialData.cwmsSite }]
       : base;
   }, [dropdownMasters, initialData]);
+
+  const cwmsCategoryOptions = useMemo(() => (
+    Array.isArray(dropdownMasters?.cwmsCategories) && dropdownMasters.cwmsCategories.length > 0
+      ? dropdownMasters.cwmsCategories
+      : CWMS_CATEGORIES
+  ), [dropdownMasters]);
+
+  const cwmsDeptOptions = useMemo(() => (
+    Array.isArray(dropdownMasters?.cwmsDepts) && dropdownMasters.cwmsDepts.length > 0
+      ? dropdownMasters.cwmsDepts
+      : CWMS_DEPTS
+  ), [dropdownMasters]);
 
   const cwmsDivisionOptions = useMemo(() => {
     const base = Array.isArray(dropdownMasters?.cwmsDivisions) && dropdownMasters.cwmsDivisions.length > 0
@@ -109,10 +130,14 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
   });
 
   const buildInitialForm = (data) => {
-    const code = data?.contractorCode || initialContractor?.contractorCode || '';
-    const loc = data?.locationCode || initialContractor?.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE;
-    const locName = data?.locationName || resolveLocationName(loc, initialContractor?.locationName || '');
+    const matchedCtr = (data?.contractorName && availableContractors.find(c => c.companyName === data.contractorName)) || initialContractor;
+    const code = data?.contractorCode || matchedCtr?.contractorCode || '';
+    const loc = data?.locationCode || matchedCtr?.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE;
+    const locName = data?.locationName || resolveLocationName(loc, matchedCtr?.locationName || '');
     const mob = data?.mobileNumber || '';
+    const resolvedSite = data?.cwmsSite || resolveCwmsSiteFromLocation(loc, locName, '');
+    const defaultCategory = data?.categoryCode || resolveCwmsCategorySkilled(resolvedSite, cwmsCategoryOptions);
+    const defaultDept = data?.deptCode || resolveCwmsDeptFromContractor(matchedCtr?.department || '', resolvedSite, cwmsDeptOptions);
     const autoWorkLoc = resolveAutoWorkingLocation({
       divisionCode: data?.divisionCode || '',
       cwmsSite: data?.cwmsSite || '',
@@ -131,11 +156,12 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       mobileNumber: mob,
       idProofType: data?.idProofType || idTypeOptions[0] || ID_TYPES[0],
       idProofRef: data?.idProofRef || '',
-      contractorName: data?.contractorName || initialContractor?.companyName || '',
+      contractorName: data?.contractorName || matchedCtr?.companyName || '',
       contractorCode: code,
+      contractorDepartment: data?.contractorDepartment || matchedCtr?.department || '',
       locationCode: loc,
       locationName: locName,
-      contractorLicense: data?.contractorLicense || initialContractor?.licenseNo || '',
+      contractorLicense: data?.contractorLicense || matchedCtr?.licenseNo || '',
       trade: data?.trade || '',
       photo: data?.photo || '',
       aadhaarCardUrl: data?.aadhaarCardUrl || '',
@@ -150,9 +176,9 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       emergencyRelationship: data?.emergencyRelationship || '',
       emergencyMobile: data?.emergencyMobile || mob,
       formLanguage: data?.formLanguage || 'EN_HI',
-      cwmsSite: data?.cwmsSite || '',
-      categoryCode: data?.categoryCode || '',
-      deptCode: data?.deptCode || '',
+      cwmsSite: resolvedSite,
+      categoryCode: defaultCategory,
+      deptCode: defaultDept,
       divisionCode: data?.divisionCode || '',
       designationCode: data?.designationCode || '',
       areaCode: data?.areaCode || '601',
@@ -248,17 +274,21 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       const nextName = matched.companyName || '';
       const nextCode = matched.contractorCode || '';
       const nextLicense = matched.licenseNo || '';
+      const nextCtrDept = matched.department || '';
       const nextLocation = prev.contractorName === nextName && prev.locationCode
         ? prev.locationCode
         : (matched.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE);
       const nextLocationName = resolveLocationName(nextLocation, matched.locationName || '');
+      const nextSite = prev.cwmsSite || resolveCwmsSiteFromLocation(nextLocation, nextLocationName, '');
+      const nextCategory = prev.categoryCode || resolveCwmsCategorySkilled(nextSite, cwmsCategoryOptions);
+      const nextDept = prev.deptCode || resolveCwmsDeptFromContractor(nextCtrDept, nextSite, cwmsDeptOptions);
       const nextEmployeeId = !isIdManuallyEdited
         ? generateEmployeeId(workers, nextCode, nextLocation)
         : prev.assignedWorkerId;
       const nextWorkingLocation = !prev.workingLocationCustom
         ? resolveAutoWorkingLocation({
             divisionCode: prev.divisionCode,
-            cwmsSite: prev.cwmsSite,
+            cwmsSite: '',
             locationName: nextLocationName,
             cwmsDivisions: cwmsDivisionOptions,
             cwmsSites: cwmsSiteOptions
@@ -268,9 +298,13 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       if (
         prev.contractorName === nextName &&
         prev.contractorCode === nextCode &&
+        prev.contractorDepartment === nextCtrDept &&
         prev.contractorLicense === nextLicense &&
         prev.locationCode === nextLocation &&
         prev.locationName === nextLocationName &&
+        prev.cwmsSite === nextSite &&
+        prev.categoryCode === nextCategory &&
+        prev.deptCode === nextDept &&
         prev.workingLocation === nextWorkingLocation &&
         prev.assignedWorkerId === nextEmployeeId
       ) {
@@ -281,9 +315,13 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
         ...prev,
         contractorName: nextName,
         contractorCode: nextCode,
+        contractorDepartment: nextCtrDept,
         contractorLicense: nextLicense,
         locationCode: nextLocation,
         locationName: nextLocationName,
+        cwmsSite: nextSite,
+        categoryCode: nextCategory,
+        deptCode: nextDept,
         workingLocation: nextWorkingLocation,
         assignedWorkerId: nextEmployeeId
       };
@@ -344,13 +382,18 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       if (field === 'contractorName') {
         const match = availableContractors.find(c => c.companyName === value);
         next.contractorCode = match ? (match.contractorCode || '') : '';
+        next.contractorDepartment = match ? (match.department || '') : '';
         next.contractorLicense = match ? (match.licenseNo || '') : '';
         next.locationCode = match ? (match.locationCode || availableLocations[0]?.locationCode || DEFAULT_LOCATION_CODE) : DEFAULT_LOCATION_CODE;
         next.locationName = resolveLocationName(next.locationCode, match?.locationName || '');
+        const resolvedSite = resolveCwmsSiteFromLocation(next.locationCode, next.locationName, '');
+        next.cwmsSite = resolvedSite;
+        next.deptCode = resolveCwmsDeptFromContractor(next.contractorDepartment, resolvedSite, cwmsDeptOptions);
+        next.categoryCode = resolveCwmsCategorySkilled(resolvedSite, cwmsCategoryOptions);
         if (!prev.workingLocationCustom) {
           next.workingLocation = resolveAutoWorkingLocation({
             divisionCode: next.divisionCode,
-            cwmsSite: next.cwmsSite,
+            cwmsSite: '',
             locationName: next.locationName,
             cwmsDivisions: cwmsDivisionOptions,
             cwmsSites: cwmsSiteOptions
@@ -362,10 +405,14 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
       }
       if (field === 'locationCode') {
         next.locationName = resolveLocationName(normalizedValue, '');
+        const resolvedSite = resolveCwmsSiteFromLocation(normalizedValue, next.locationName, '');
+        next.cwmsSite = resolvedSite;
+        next.deptCode = resolveCwmsDeptFromContractor(next.contractorDepartment, resolvedSite, cwmsDeptOptions);
+        next.categoryCode = resolveCwmsCategorySkilled(resolvedSite, cwmsCategoryOptions);
         if (!prev.workingLocationCustom) {
           next.workingLocation = resolveAutoWorkingLocation({
             divisionCode: next.divisionCode,
-            cwmsSite: next.cwmsSite,
+            cwmsSite: '',
             locationName: next.locationName,
             cwmsDivisions: cwmsDivisionOptions,
             cwmsSites: cwmsSiteOptions
@@ -374,6 +421,15 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
         if (!initialData && !isIdManuallyEdited) {
           next.assignedWorkerId = generateEmployeeId(workers, next.contractorCode, normalizedValue);
         }
+      }
+      if (field === 'cwmsSite') {
+        const prevCatLabel = cwmsCategoryOptions.find(c => String(c.value) === String(prev.categoryCode))?.label;
+        const siteCats = cwmsCategoryOptions.filter(c => !c.site || String(c.site) === String(value));
+        const matchedCat = prevCatLabel
+          ? siteCats.find(c => String(c.label || '').toLowerCase() === String(prevCatLabel).toLowerCase())
+          : null;
+        next.categoryCode = matchedCat ? String(matchedCat.value) : resolveCwmsCategorySkilled(value, cwmsCategoryOptions);
+        next.deptCode = resolveCwmsDeptFromContractor(next.contractorDepartment, value, cwmsDeptOptions);
       }
       if ((field === 'divisionCode' || field === 'cwmsSite') && !prev.workingLocationCustom) {
         next.workingLocation = resolveAutoWorkingLocation({
@@ -936,6 +992,65 @@ export const Step1HR = ({ initialData, onSave, isReadOnly, submitLabel = null, o
             ))}
           </SearchableSelect>
           {errors.cwmsSite && <span className="error-text">{errors.cwmsSite}</span>}
+        </div>
+
+        {/* CWMS Department (Auto-mapped from Contractor Master) */}
+        <div className="form-group">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+            <label htmlFor="hr-cwms-dept" style={{ marginBottom: 0 }}>Department (CWMS)</label>
+            {formData.contractorDepartment && (
+              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
+                Contractor: {formData.contractorDepartment}
+              </span>
+            )}
+          </div>
+          <SearchableSelect
+            id="hr-cwms-dept"
+            className={`form-select ${errors.deptCode ? 'error' : ''}`}
+            value={formData.deptCode || ''}
+            onChange={(e) => handleChange('deptCode', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search CWMS department..."
+          >
+            <option value="">-- Select Department --</option>
+            {(() => {
+              const site = String(formData.cwmsSite || '').trim();
+              const siteDepts = site ? cwmsDeptOptions.filter(d => !d.site || String(d.site) === site) : cwmsDeptOptions;
+              const list = formData.deptCode && !siteDepts.some(d => String(d.value) === String(formData.deptCode))
+                ? [...siteDepts, { site, value: formData.deptCode, label: formData.deptCode }]
+                : siteDepts;
+              return list.map(d => (
+                <option key={`${d.site || 'ALL'}-${d.value}`} value={d.value}>{d.value} — {d.label}</option>
+              ));
+            })()}
+          </SearchableSelect>
+          {errors.deptCode && <span className="error-text">{errors.deptCode}</span>}
+        </div>
+
+        {/* CWMS Category (Default: Skilled) */}
+        <div className="form-group">
+          <label htmlFor="hr-cwms-category">Category (Default: Skilled)</label>
+          <SearchableSelect
+            id="hr-cwms-category"
+            className={`form-select ${errors.categoryCode ? 'error' : ''}`}
+            value={formData.categoryCode || ''}
+            onChange={(e) => handleChange('categoryCode', e.target.value)}
+            disabled={isReadOnly}
+            searchPlaceholder="Search category..."
+          >
+            <option value="">-- Select Category --</option>
+            {(() => {
+              const site = String(formData.cwmsSite || '').trim();
+              const siteCats = site ? cwmsCategoryOptions.filter(c => !c.site || String(c.site) === site) : cwmsCategoryOptions;
+              const list = formData.categoryCode && !siteCats.some(c => String(c.value) === String(formData.categoryCode))
+                ? [...siteCats, { site, value: formData.categoryCode, label: formData.categoryCode }]
+                : siteCats;
+              return list.map(c => (
+                <option key={`${c.site || 'ALL'}-${c.value}`} value={c.value}>{c.value} — {c.label}</option>
+              ));
+            })()}
+          </SearchableSelect>
+          {errors.categoryCode && <span className="error-text">{errors.categoryCode}</span>}
         </div>
 
         {/* Division */}

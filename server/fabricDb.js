@@ -2164,6 +2164,8 @@ export const dbTransferWorker = async (updatedWorker, transferEntry) => {
       .input('workingLocation', sql.VarChar(250), clipStr(updatedWorker.hr?.workingLocation, 250))
       .input('divisionCode', sql.VarChar(30), clipStr(updatedWorker.hr?.divisionCode, 30))
       .input('cwmsSite', sql.VarChar(20), clipStr(updatedWorker.hr?.cwmsSite, 20))
+      .input('deptCode', sql.VarChar(30), clipStr(updatedWorker.hr?.deptCode, 30))
+      .input('categoryCode', sql.VarChar(30), clipStr(updatedWorker.hr?.categoryCode, 30))
       .input('updatedAt', sql.VarChar(50), clipStr(now, 50))
       .query(`
         UPDATE dbo.WorkersMaster
@@ -2178,7 +2180,9 @@ export const dbTransferWorker = async (updatedWorker, transferEntry) => {
             locationName = @locationName,
             workingLocation = @workingLocation,
             divisionCode = @divisionCode,
-            cwmsSite = @cwmsSite
+            cwmsSite = @cwmsSite,
+            deptCode = COALESCE(NULLIF(@deptCode, ''), deptCode),
+            categoryCode = COALESCE(NULLIF(@categoryCode, ''), categoryCode)
         WHERE workerId = @workerId;
 
         UPDATE dbo.WorkerITBiometrics

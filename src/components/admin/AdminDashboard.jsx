@@ -12,7 +12,6 @@ import {
   HardHat,
   Stethoscope,
   Fingerprint,
-  Building2,
   UserCog,
   CreditCard,
   Briefcase,
@@ -231,9 +230,8 @@ export const AdminDashboard = ({
     { label: '1. HR Intake', count: stats.pipeline.hrCount, color: '#0284C7' },
     { label: '2. Medical', count: stats.pipeline.medicalCount, color: '#EA580C' },
     { label: '3. EHS Safety', count: stats.pipeline.safetyCount, color: '#8B5CF6' },
-    { label: '4. CWMS Data', count: stats.pipeline.cwmsCount || 0, color: '#0EA5E9' },
-    { label: '5. IT Biometric', count: stats.pipeline.itCount, color: '#2563EB' },
-    { label: '6. Camp Alloc', count: stats.pipeline.campCount, color: '#D97706' },
+    { label: '4. IT Biometric', count: stats.pipeline.itCount, color: '#2563EB' },
+    { label: '5. Camp Alloc', count: stats.pipeline.campCount, color: '#D97706' },
     { label: 'Completed', count: stats.pipeline.completedCount, color: '#10B981' },
     { label: 'Unfit Halted', count: stats.pipeline.flaggedCount, color: '#EF4444' }
   ];
@@ -288,7 +286,7 @@ export const AdminDashboard = ({
           <p style={{ color: '#CBD5E1', fontSize: '0.875rem', maxWidth: '680px', marginTop: '0.25rem' }}>
             {isLeadershipView
               ? 'Live executive KPIs across HR intake, medical clearance, EHS safety compliance, IT biometrics, contractor throughput, and camp utilization.'
-              : 'Unified real-time visibility across HR, Medical, EHS Safety, CWMS Data, IT Biometrics, and Gondwana Camp Accommodation.'}
+              : 'Unified real-time visibility across HR, Medical, EHS Safety, IT Biometrics & CWMS Push, and Gondwana Camp Accommodation.'}
           </p>
         </div>
 
@@ -848,9 +846,8 @@ export const AdminDashboard = ({
               { label: 'Step 1: HR Review', stat: stats.timing.stages.hr, color: 'var(--info-text)', bg: 'var(--info-bg)', border: 'var(--info-border)' },
               { label: 'Step 2: Medical Exam', stat: stats.timing.stages.medical, color: 'var(--warning-text)', bg: 'var(--warning-bg)', border: 'var(--warning-border)' },
               { label: 'Step 3: EHS Safety', stat: stats.timing.stages.safety, color: 'var(--purple-text)', bg: 'var(--purple-bg)', border: 'var(--purple-border)' },
-              { label: 'Step 4: CWMS Data', stat: stats.timing.stages.cwms, color: 'var(--info-text)', bg: 'var(--info-bg)', border: 'var(--info-border)' },
-              { label: 'Step 5: IT Biometrics', stat: stats.timing.stages.it, color: 'var(--info-text)', bg: 'var(--bg-surface-subtle)', border: 'var(--border-medium)' },
-              { label: 'Step 6: Camp Allocation', stat: stats.timing.stages.camp, color: 'var(--success-text)', bg: 'var(--success-bg)', border: 'var(--success-border)' }
+              { label: 'Step 4: IT Biometrics', stat: stats.timing.stages.it, color: 'var(--info-text)', bg: 'var(--bg-surface-subtle)', border: 'var(--border-medium)' },
+              { label: 'Step 5: Camp Allocation', stat: stats.timing.stages.camp, color: 'var(--success-text)', bg: 'var(--success-bg)', border: 'var(--success-border)' }
             ].map(item => (
               <div
                 key={item.label}
@@ -1205,39 +1202,6 @@ export const AdminDashboard = ({
             <span style={{ color: 'var(--text-muted)' }}>Briefings Certified:</span>
             <span style={{ fontWeight: 700, color: 'var(--purple-solid)' }}>
               {stats.safety.safetyBriefed} Inducted ({stats.safety.totalPpeDispatched} PPE)
-            </span>
-          </div>
-        </div>
-
-        {/* CWMS Data Hub (Step 4) */}
-        <div
-          onClick={() => (!isLeadershipView && onNavigateToDept ? onNavigateToDept('cwms') : null)}
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            border: '1px solid var(--border-light)',
-            borderRadius: 'var(--radius-lg)',
-            padding: '1.25rem',
-            cursor: isLeadershipView ? 'default' : 'pointer',
-            transition: 'all var(--transition-fast)',
-            boxShadow: 'var(--shadow-xs)'
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: 'var(--info-bg)', color: 'var(--info-solid)' }}>
-                <Building2 size={18} />
-              </div>
-              <h4 style={{ fontWeight: 700, fontSize: '0.95rem' }}>CWMS Data Mapping</h4>
-            </div>
-            {!isLeadershipView && <ArrowUpRight size={18} color="var(--text-muted)" />}
-          </div>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-            Site code, category, department, division, and designation assignment for CWMS sync.
-          </p>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', borderTop: '1px solid var(--border-light)', paddingTop: '0.5rem' }}>
-            <span style={{ color: 'var(--text-muted)' }}>CWMS Mapped / Queue:</span>
-            <span style={{ fontWeight: 700, color: 'var(--info-solid)' }}>
-              {stats.cwms?.cwmsDataEntered || 0} Mapped • {stats.pipeline.cwmsCount || 0} Queue
             </span>
           </div>
         </div>

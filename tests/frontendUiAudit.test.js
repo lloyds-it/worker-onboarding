@@ -124,7 +124,6 @@ test('Registration submission, BFCache guard, and non-blocking Fabric flush regr
     'src/components/stages/Step1HR.jsx',
     'src/components/stages/Step2Medical.jsx',
     'src/components/stages/Step3Safety.jsx',
-    'src/components/stages/Step4CWMS.jsx',
     'src/components/stages/Step4IT.jsx',
     'src/components/stages/Step5Camp.jsx'
   ]) {
@@ -246,4 +245,39 @@ test('Employee ID search works globally in Header and across Pipeline, Induction
   const adminSrc = readSrc('src/components/admin/AdminDashboard.jsx');
   assert.match(adminSrc, /id="admin-google-drive-sync-card"/);
   assert.match(adminSrc, /apiGetDriveOAuthUrl/);
+});
+
+test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety auto-push -> IT Re-Push & Logs', () => {
+  const step1Src = readSrc('src/components/stages/Step1HR.jsx');
+  assert.match(step1Src, /id="hr-cwms-dept"/);
+  assert.match(step1Src, /id="hr-cwms-category"/);
+  assert.match(step1Src, /resolveCwmsDeptFromContractor/);
+  assert.match(step1Src, /resolveCwmsCategorySkilled/);
+
+  const summarySrc = readSrc('src/components/stages/SubmittedHrSummary.jsx');
+  assert.match(summarySrc, /CWMS Department/);
+  assert.match(summarySrc, /CWMS Category/);
+
+  const modalSrc = readSrc('src/components/dashboard/StageProcessModal.jsx');
+  assert.doesNotMatch(modalSrc, /Step4CWMS/);
+  assert.doesNotMatch(modalSrc, /4\. CWMS Data/);
+
+  const dedicatedSrc = readSrc('src/components/stages/DedicatedStageProcessPage.jsx');
+  assert.doesNotMatch(dedicatedSrc, /Step4CWMS/);
+  assert.doesNotMatch(dedicatedSrc, /Step 4: CWMS Data/);
+
+  const pipelineSrc = readSrc('src/components/dashboard/PipelineOverview.jsx');
+  assert.doesNotMatch(pipelineSrc, /4\. CWMS Data/);
+  assert.match(pipelineSrc, /5-Stage Sequential Pipeline Tracker/);
+
+  const overrideSrc = readSrc('src/components/admin/AdminOverrideModal.jsx');
+  assert.doesNotMatch(overrideSrc, /Step 4: CWMS Data Entry/);
+
+  const step4ItSrc = readSrc('src/components/stages/Step4IT.jsx');
+  assert.match(step4ItSrc, /cwmsSyncStatus === 'FAILED'/);
+  assert.match(step4ItSrc, /Re-Push to CWMS API/);
+
+  const serverSrc = readSrc('server/server.js');
+  assert.match(serverSrc, /export const executeAndPersistCwmsPush/);
+  assert.match(serverSrc, /batchId:\s*'SAFETY_AUTO'/);
 });

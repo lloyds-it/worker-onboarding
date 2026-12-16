@@ -47,9 +47,8 @@ const STAGE_COVERAGE_META = [
   { role: 'HR', label: 'Step 1: HR Review (Contractor Submissions)' },
   { role: 'MEDICAL', label: 'Step 2: Medical Screening' },
   { role: 'SAFETY', label: 'Step 3: EHS Safety & PPE' },
-  { role: 'CWMS', label: 'Step 4: CWMS Data Mapping' },
-  { role: 'IT', label: 'Step 5: IT Biometrics & CWMS Push' },
-  { role: 'CAMP', label: 'Step 6: Camp Allocation' },
+  { role: 'IT', label: 'Step 4: IT Biometrics & CWMS Push' },
+  { role: 'CAMP', label: 'Step 5: Camp Allocation' },
   { role: 'ADMIN', label: 'Admin Alerts (Completion / Unfit)' }
 ];
 

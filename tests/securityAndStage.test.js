@@ -33,6 +33,12 @@ const {
   exchangeAuthorizationCodeForTokens,
   createDriveSyncManager
 } = await import('../server/googleDriveService.js');
+const {
+  resolveCwmsSiteFromLocation,
+  resolveCwmsCategorySkilled,
+  resolveCwmsDeptFromContractor,
+  resolveWorkerCwmsFields
+} = await import('../src/types/cwmsMasters.js');
 
 test('isWorkerVisibleToUser enforces strict contractor agency scoping', () => {
   const ownWorker = { id: 'WRK-1', hr: { submittedByRole: 'CONTRACTOR', submittedByEmail: 'AgencyA@lloyds.in' } };
@@ -56,6 +62,17 @@ test('computeStageTransition enforces prerequisite stage ordering unless ADMIN',
   const medOk = computeStageTransition('MEDICAL', stage2Worker, { fitnessStatus: 'FIT' }, 'MEDICAL');
   assert.equal(medOk.stage, 3);
   assert.equal(medOk.status, 'IN_PROGRESS');
+
+  // Happy path: Safety skips Stage 4 (CWMS consolidated) and advances Stage 3 -> 5 (IT) directly
+  const stage3Worker = { id: 'WRK-10S', stage: 3, status: 'IN_PROGRESS' };
+  const safetyOk = computeStageTransition('SAFETY', stage3Worker, { briefingDone: true }, 'SAFETY');
+  assert.equal(safetyOk.stage, 5);
+  assert.equal(safetyOk.status, 'IN_PROGRESS');
+
+  // Happy path: IT accepts Stage 4 (legacy migrated) and Stage 5 -> 6
+  const stage4Worker = { id: 'WRK-10C', stage: 4, status: 'IN_PROGRESS' };
+  const itFrom4 = computeStageTransition('IT', stage4Worker, { faceBiometricRegistered: true }, 'IT');
+  assert.equal(itFrom4.stage, 6);
 
   // Happy path: Camp advances Stage 6 -> 7 COMPLETED
   const campOk = computeStageTransition('CAMP', stage6Worker, { campName: 'GONDWANA CAMP 3' }, 'CAMP');
@@ -564,4 +581,66 @@ test('googleDriveService extracts folder ID, names photos by Employee ID, and ru
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('CWMS contractor department mapping, Skilled default category, and worker transfer sync work across sites', () => {
+  // Location -> Site mapping
+  assert.equal(resolveCwmsSiteFromLocation('703', 'MALLAMPAHADI', ''), '2050');
+  assert.equal(resolveCwmsSiteFromLocation('2207', 'ALDANDI', ''), '2207');
+  assert.equal(resolveCwmsSiteFromLocation('15', 'HEDRI', ''), '5500');
+
+  // Skilled default Category per site
+  assert.equal(resolveCwmsCategorySkilled('5500'), '601');
+  assert.equal(resolveCwmsCategorySkilled('2050'), '901');
+  assert.equal(resolveCwmsCategorySkilled('2207'), '701');
+
+  // Contractor department mapping across all contractor departments
+  assert.equal(resolveCwmsDeptFromContractor('Civil', '5500'), '601');
+  assert.equal(resolveCwmsDeptFromContractor('Electrical', '5500'), '602');
+  assert.equal(resolveCwmsDeptFromContractor('Mechanical', '5500'), '603');
+  assert.equal(resolveCwmsDeptFromContractor('Other', '5500'), '601');
+  assert.equal(resolveCwmsDeptFromContractor('Electrical', '2050'), '902');
+  assert.equal(resolveCwmsDeptFromContractor('Mechanical', '2050'), '903');
+  assert.equal(resolveCwmsDeptFromContractor('Other', '2050'), '901');
+
+  // Full worker field enrichment preserves explicit values when valid and fills contractor dept + Skilled category
+  const contractors = [
+    { contractorCode: 'EL01', companyName: 'Spark Electricals', department: 'Electrical', locationCode: '703' },
+    { contractorCode: 'MC02', companyName: 'Heavy Mech Works', department: 'Mechanical', locationCode: '15' }
+  ];
+  const resolved = resolveWorkerCwmsFields({
+    id: 'WRK-CWMS-1',
+    hr: { contractorCode: 'EL01', contractorName: 'Spark Electricals', locationCode: '703', trade: 'Electrician' }
+  }, contractors);
+  assert.equal(resolved.cwmsSite, '2050');
+  assert.equal(resolved.deptCode, '902');
+  assert.equal(resolved.categoryCode, '901');
+  assert.equal(resolved.designationCode, '126');
+
+  // Worker transfer recalculates contractor-mapped department
+  const transferRes = buildWorkerTransferState({
+    worker: {
+      id: 'WRK-TRF-CWMS',
+      assignedWorkerId: 'EL017030001',
+      stage: 5,
+      status: 'IN_PROGRESS',
+      hr: {
+        fullName: 'RAJU KUMAR',
+        contractorCode: 'EL01',
+        contractorName: 'Spark Electricals',
+        locationCode: '703',
+        cwmsSite: '2050',
+        deptCode: '902',
+        categoryCode: '901'
+      }
+    },
+    targetContractor: contractors[1],
+    locations: [{ locationCode: '15', locationName: 'Hedri Project' }],
+    overrides: { cwmsSite: '5500', locationCode: '15' },
+    allWorkers: [],
+    actor: { name: 'HR Admin', email: 'hr@lloyds.in', role: 'HR' }
+  });
+  assert.ok(!transferRes.error);
+  assert.equal(transferRes.updatedWorker.hr.deptCode, '603');
+  assert.equal(transferRes.updatedWorker.hr.categoryCode, '601');
 });

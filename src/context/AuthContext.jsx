@@ -1076,8 +1076,7 @@ export const AuthProvider = ({ children }) => {
     if ((currentRole === ROLES.HR || currentRole === ROLES.CONTRACTOR) && stageNum === 1) return true;
     if (currentRole === ROLES.MEDICAL && stageNum === 2) return true;
     if (currentRole === ROLES.SAFETY && stageNum === 3) return true;
-    if (currentRole === ROLES.CWMS && stageNum === 4) return true;
-    if (currentRole === ROLES.IT && stageNum === 5) return true;
+    if ((currentRole === ROLES.IT || currentRole === ROLES.CWMS) && stageNum === 5) return true;
     if (currentRole === ROLES.CAMP && stageNum === 6) return true;
     return false;
   };

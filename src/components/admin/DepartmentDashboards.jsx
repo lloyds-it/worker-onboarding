@@ -3,7 +3,6 @@ import {
   Users,
   Stethoscope,
   HardHat,
-  Building2,
   Fingerprint,
   Home,
   Activity,
@@ -28,7 +27,7 @@ const ROLE_TAB_MAP = {
   [ROLES.HR]: 'hr',
   [ROLES.MEDICAL]: 'medical',
   [ROLES.SAFETY]: 'safety',
-  [ROLES.CWMS]: 'cwms',
+  [ROLES.CWMS]: 'it',
   [ROLES.IT]: 'it',
   [ROLES.CAMP]: 'camp'
 };
@@ -162,14 +161,6 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
           >
             <HardHat size={16} />
             <span>EHS Safety Induction</span>
-          </button>
-
-          <button
-            className={`btn ${effectiveTab === 'cwms' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setActiveTab('cwms')}
-          >
-            <Building2 size={16} />
-            <span>CWMS Data</span>
           </button>
 
           <button
@@ -495,83 +486,6 @@ export const DepartmentDashboards = ({ initialTab = 'hr' }) => {
                   );
                 })}
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3.5: CWMS DATA DASHBOARD */}
-      {effectiveTab === 'cwms' && (
-        <div>
-          <div className="dashboard-grid">
-            <div className="stat-card">
-              <div className="stat-info">
-                <h3>Pending CWMS Data Entry</h3>
-                <div className="stat-value">{stats.pipeline.cwmsCount || 0}</div>
-                <div className="stat-sub">Awaiting CWMS Site/Dept/Desig</div>
-              </div>
-              <div className="stat-icon" style={{ backgroundColor: 'var(--warning-bg)', color: 'var(--warning-solid)' }}>
-                <Building2 size={22} />
-              </div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-info">
-                <h3>CWMS Data Mapped</h3>
-                <div className="stat-value">{stats.cwms?.cwmsDataEntered || 0}</div>
-                <div className="stat-sub">{stats.cwms?.cwmsDataRatePct || '0.0'}% complete</div>
-              </div>
-              <div className="stat-icon" style={{ backgroundColor: 'var(--success-bg)', color: 'var(--success-solid)' }}>
-                <CheckCircle2 size={22} />
-              </div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-info">
-                <h3>CWMS API Synced (IT)</h3>
-                <div className="stat-value">{stats.it.cwmsSynced}</div>
-                <div className="stat-sub">{stats.it.cwmsRatePct}% pushed live</div>
-              </div>
-              <div className="stat-icon" style={{ backgroundColor: 'var(--info-bg)', color: 'var(--info-solid)' }}>
-                <Activity size={22} />
-              </div>
-            </div>
-          </div>
-          <div className="table-card">
-            <div style={{ padding: '1.25rem', borderBottom: '1px solid var(--border-light)' }}>
-              <h4 style={{ fontWeight: 700, fontSize: '0.95rem' }}>CWMS Data Mapping Register</h4>
-            </div>
-            <div className="data-table-wrapper">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Worker ID</th>
-                    <th>Worker Name</th>
-                    <th>CWMS Site</th>
-                    <th>Department</th>
-                    <th>Category</th>
-                    <th>Division</th>
-                    <th>Designation</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dateFilteredWorkers.filter(w => w.hr?.cwmsSite || w.cwms).length === 0 ? (
-                    <tr>
-                      <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No CWMS data mapping entries found for the selected criteria.
-                      </td>
-                    </tr>
-                  ) : dateFilteredWorkers.filter(w => w.hr?.cwmsSite || w.cwms).slice(0, rowRenderLimit).map(w => (
-                    <tr key={w.id}>
-                      <td style={{ fontFamily: 'var(--font-family-mono)', fontWeight: 700 }}>{w.assignedWorkerId || w.id}</td>
-                      <td style={{ fontWeight: 700 }}>{w.hr?.fullName}</td>
-                      <td>{w.hr?.cwmsSite || '—'}</td>
-                      <td>{w.hr?.deptCode || '—'}</td>
-                      <td>{w.hr?.categoryCode || '—'}</td>
-                      <td>{w.hr?.divisionCode || '—'}</td>
-                      <td>{w.hr?.designationCode || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           </div>
         </div>

@@ -18,7 +18,13 @@ import {
 } from 'lucide-react';
 import { useWorkers } from '../../context/WorkerContext';
 import { STAGES, STAGE_META } from '../../types/constants';
-import { CWMS_DIVISIONS, CWMS_SITES } from '../../types/cwmsMasters';
+import {
+  CWMS_DIVISIONS,
+  CWMS_SITES,
+  resolveCwmsCategorySkilled,
+  resolveCwmsDeptFromContractor,
+  resolveCwmsSiteFromLocation
+} from '../../types/cwmsMasters';
 import { generateEmployeeId, formatTimestamp, DEFAULT_LOCATION_CODE } from '../../services/validationService';
 import { filterRecordsByDateRange } from '../../services/dateFilterUtils';
 import { searchAndRankWorkers, buildWorkerSearchKeywords } from '../../services/workerSearchUtils';
@@ -167,6 +173,10 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
     return generateEmployeeId(exclusionList, selectedTargetContractor.contractorCode || '', resolvedLocationCode);
   }, [selectedWorker, workers, selectedTargetContractor, resolvedLocationCode]);
 
+  const previewCwmsSite = targetCwmsSite || selectedWorker?.hr?.cwmsSite || resolveCwmsSiteFromLocation(resolvedLocationCode);
+  const previewDeptCode = resolveCwmsDeptFromContractor(selectedTargetContractor?.department || '', previewCwmsSite);
+  const previewCategoryCode = resolveCwmsCategorySkilled(previewCwmsSite);
+
   const liveChangeRows = useMemo(() => {
     if (!selectedWorker) return [];
     const hr = selectedWorker.hr || {};
@@ -178,11 +188,13 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
       { label: 'Location Code', prev: hr.locationCode || '—', next: resolvedLocationCode || '—' },
       { label: 'Location Name', prev: hr.locationName || '—', next: resolvedLocationName || '—' },
       { label: 'Working Location', prev: hr.workingLocation || '—', next: targetWorkingLocation || hr.workingLocation || '—' },
-      { label: 'CWMS Site', prev: hr.cwmsSite || '—', next: targetCwmsSite || hr.cwmsSite || '—' },
+      { label: 'CWMS Site', prev: hr.cwmsSite || '—', next: previewCwmsSite || '—' },
+      { label: 'CWMS Department', prev: hr.deptCode || '—', next: previewDeptCode || '—' },
+      { label: 'CWMS Category', prev: hr.categoryCode || '—', next: previewCategoryCode || '—' },
       { label: 'CWMS Division', prev: hr.divisionCode || '—', next: targetDivisionCode || hr.divisionCode || '—' }
     ];
     return pairs.map(p => ({ ...p, changed: String(p.prev) !== String(p.next) }));
-  }, [selectedWorker, previewNewEmployeeId, selectedTargetContractor, resolvedLocationCode, resolvedLocationName, targetWorkingLocation, targetCwmsSite, targetDivisionCode]);
+  }, [selectedWorker, previewNewEmployeeId, selectedTargetContractor, resolvedLocationCode, resolvedLocationName, targetWorkingLocation, previewCwmsSite, previewDeptCode, previewCategoryCode, targetDivisionCode]);
 
   const isSameContractorAndLoc = useMemo(() => {
     if (!selectedWorker || !selectedTargetContractor.companyName) return false;
@@ -272,7 +284,9 @@ export const WorkerTransferPage = ({ onSelectWorkerForProcess }) => {
         locationName: resolvedLocationName,
         workingLocation: targetWorkingLocation,
         divisionCode: targetDivisionCode,
-        cwmsSite: targetCwmsSite,
+        cwmsSite: previewCwmsSite,
+        deptCode: previewDeptCode,
+        categoryCode: previewCategoryCode,
         reason,
         remarks
       });

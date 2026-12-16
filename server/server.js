@@ -92,6 +92,12 @@ import {
 } from './emailService.js';
 import { pushWorkerToCwms } from './cwmsService.js';
 import {
+  resolveWorkerCwmsFields,
+  resolveCwmsCategorySkilled,
+  resolveCwmsDeptFromContractor,
+  resolveCwmsSiteFromLocation
+} from '../src/types/cwmsMasters.js';
+import {
   createDriveSyncManager,
   buildDriveOAuthConsentUrl,
   exchangeAuthorizationCodeForTokens,
@@ -2121,19 +2127,19 @@ export const computeStageTransition = (targetStep, currentWorker, stepPayload = 
       if (!isAdmin && curStage < 3) {
         return { error: `Invalid safety stage transition from stage ${curStage}. Medical clearance required first.`, status: 409 };
       }
-      const nextStage = curStage >= 4 ? curStage : 4;
+      const nextStage = curStage >= 5 ? curStage : 5;
       return { stage: nextStage, status: curStage === 7 ? 'COMPLETED' : 'IN_PROGRESS', completedAt: curStage === 7 ? (currentWorker.completedAt || nowIso) : null };
     }
     case 'CWMS': {
-      if (!isAdmin && curStage < 4) {
+      if (!isAdmin && curStage < 3) {
         return { error: `Invalid CWMS transition from stage ${curStage}. Safety induction required first.`, status: 409 };
       }
       const nextStage = curStage >= 5 ? curStage : 5;
       return { stage: nextStage, status: curStage === 7 ? 'COMPLETED' : 'IN_PROGRESS', completedAt: curStage === 7 ? (currentWorker.completedAt || nowIso) : null };
     }
     case 'IT': {
-      if (!isAdmin && curStage < 5) {
-        return { error: `Invalid IT biometric transition from stage ${curStage}. CWMS data entry required first.`, status: 409 };
+      if (!isAdmin && curStage < 4) {
+        return { error: `Invalid IT biometric transition from stage ${curStage}. Safety induction required first.`, status: 409 };
       }
       const enrolled = Boolean(stepPayload.faceBiometricRegistered || stepPayload.itAdminSignature);
       const nextStage = curStage >= 6 ? curStage : (enrolled ? 6 : 5);
@@ -2588,6 +2594,21 @@ app.post('/api/workers', authenticateToken, requireRole(['ADMIN', 'HR', 'CONTRAC
         newWorker.status = existingRecord.status;
       }
 
+      const [contractorsForHr, mastersForHr] = await Promise.all([
+        dbGetAllContractors().catch(() => []),
+        dbGetDropdownMasters().catch(() => ({}))
+      ]);
+      const resolvedHrCwms = resolveWorkerCwmsFields(newWorker, contractorsForHr, mastersForHr || {});
+      newWorker.hr = {
+        ...newWorker.hr,
+        cwmsSite: resolvedHrCwms.cwmsSite,
+        deptCode: resolvedHrCwms.deptCode,
+        categoryCode: resolvedHrCwms.categoryCode,
+        divisionCode: resolvedHrCwms.divisionCode,
+        designationCode: resolvedHrCwms.designationCode,
+        areaCode: resolvedHrCwms.areaCode
+      };
+
       const saved = await dbRegisterWorkerHR(newWorker);
       if (!_isUpdate && newWorker.hr?.clientSubmissionId) {
         recordClientSubmission(newWorker.hr.clientSubmissionId, saved.id);
@@ -2783,7 +2804,19 @@ export const buildWorkerTransferState = ({
   const nextCwmsSite = String(
     overrides.cwmsSite !== undefined && overrides.cwmsSite !== ''
       ? overrides.cwmsSite
-      : (prevHr.cwmsSite || worker.cwms?.cwmsSite || '')
+      : (prevHr.cwmsSite || worker.cwms?.cwmsSite || resolveCwmsSiteFromLocation(requestedLocationCode, nextLocationName, nextWorkingLocation))
+  ).trim();
+  const nextDeptCode = String(
+    overrides.deptCode !== undefined && overrides.deptCode !== ''
+      ? overrides.deptCode
+      : resolveCwmsDeptFromContractor(targetContractor?.department || '', nextCwmsSite)
+  ).trim();
+  const nextCategoryCode = String(
+    overrides.categoryCode !== undefined && overrides.categoryCode !== ''
+      ? overrides.categoryCode
+      : ((prevHr.cwmsSite && prevHr.cwmsSite === nextCwmsSite && prevHr.categoryCode)
+        ? prevHr.categoryCode
+        : resolveCwmsCategorySkilled(nextCwmsSite))
   ).trim();
 
   const prevEmployeeId = String(worker.assignedWorkerId || '').trim();
@@ -2838,7 +2871,9 @@ export const buildWorkerTransferState = ({
     { field: 'locationName', label: 'Location Name', from: String(prevHr.locationName || '') || '—', to: nextLocationName || '—' },
     { field: 'workingLocation', label: 'Working Location', from: String(prevHr.workingLocation || '') || '—', to: nextWorkingLocation || '—' },
     { field: 'divisionCode', label: 'CWMS Division', from: String(prevHr.divisionCode || '') || '—', to: nextDivisionCode || '—' },
-    { field: 'cwmsSite', label: 'CWMS Site', from: String(prevHr.cwmsSite || '') || '—', to: nextCwmsSite || '—' }
+    { field: 'cwmsSite', label: 'CWMS Site', from: String(prevHr.cwmsSite || '') || '—', to: nextCwmsSite || '—' },
+    { field: 'deptCode', label: 'CWMS Department', from: String(prevHr.deptCode || '') || '—', to: nextDeptCode || '—' },
+    { field: 'categoryCode', label: 'CWMS Category', from: String(prevHr.categoryCode || '') || '—', to: nextCategoryCode || '—' }
   ];
   const changes = diffCandidates.filter((c) => c.from !== c.to);
 
@@ -2863,6 +2898,10 @@ export const buildWorkerTransferState = ({
     newWorkingLocation: nextWorkingLocation,
     newDivisionCode: nextDivisionCode,
     newCwmsSite: nextCwmsSite,
+    previousDeptCode: String(prevHr.deptCode || ''),
+    newDeptCode: nextDeptCode,
+    previousCategoryCode: String(prevHr.categoryCode || ''),
+    newCategoryCode: nextCategoryCode,
     carriedForwardStage,
     carriedForwardStatus,
     retainedRecords,
@@ -2895,12 +2934,16 @@ export const buildWorkerTransferState = ({
       locationName: nextLocationName,
       workingLocation: nextWorkingLocation,
       divisionCode: nextDivisionCode,
-      cwmsSite: nextCwmsSite
+      cwmsSite: nextCwmsSite,
+      deptCode: nextDeptCode,
+      categoryCode: nextCategoryCode
     },
     cwms: worker.cwms ? {
       ...worker.cwms,
       divisionCode: nextDivisionCode,
-      cwmsSite: nextCwmsSite
+      cwmsSite: nextCwmsSite,
+      deptCode: nextDeptCode,
+      categoryCode: nextCategoryCode
     } : worker.cwms,
     it: worker.it ? {
       ...worker.it,
@@ -2929,6 +2972,8 @@ app.post('/api/workers/:id/transfer', authenticateToken, requireRole(['ADMIN', '
       workingLocation = '',
       divisionCode = '',
       cwmsSite = '',
+      deptCode = '',
+      categoryCode = '',
       reason = '',
       remarks = ''
     } = req.body || {};
@@ -2964,7 +3009,9 @@ app.post('/api/workers/:id/transfer', authenticateToken, requireRole(['ADMIN', '
           locationName,
           workingLocation,
           divisionCode,
-          cwmsSite
+          cwmsSite,
+          deptCode,
+          categoryCode
         },
         allWorkers,
         actor: req.user,
@@ -3093,7 +3140,158 @@ app.patch('/api/workers/:id/medical', authenticateToken, requireRole(['ADMIN', '
   }
 });
 
-// PATCH Step 3: Safety (Restricted to ADMIN and SAFETY)
+/**
+ * Shared helper that enriches missing CWMS HR codes (contractor-mapped Department, Skilled default Category,
+ * Site, Division, Designation), pushes the worker record to the external CWMS Employee Master API,
+ * persists result metadata onto worker.it, and appends a durable audit/API call log entry in CwmsPushLogs.
+ */
+export const executeAndPersistCwmsPush = async ({
+  worker,
+  actor = {},
+  batchId = 'SINGLE',
+  ipAddress = '127.0.0.1',
+  forceTargetStage = null,
+  forceContractorDeptAndSkilled = false,
+  contractorsCache = null,
+  mastersCache = null
+} = {}) => {
+  const [contractorsList, mastersData] = await Promise.all([
+    contractorsCache ? Promise.resolve(contractorsCache) : dbGetAllContractors().catch(() => []),
+    mastersCache ? Promise.resolve(mastersCache) : dbGetDropdownMasters().catch(() => ({}))
+  ]);
+  const resolutionSeed = forceContractorDeptAndSkilled
+    ? {
+        ...worker,
+        hr: { ...(worker.hr || {}), deptCode: '', categoryCode: '' },
+        cwms: worker.cwms ? { ...worker.cwms, deptCode: '', categoryCode: '' } : worker.cwms
+      }
+    : worker;
+  const resolved = resolveWorkerCwmsFields(resolutionSeed, contractorsList, mastersData || {});
+  const prevHr = worker.hr || {};
+  const targetStage = forceTargetStage !== null ? Number(forceTargetStage) : worker.stage;
+  const needsCwmsHrSync = (
+    (targetStage && Number(worker.stage) !== targetStage) ||
+    String(prevHr.cwmsSite || '').trim() !== resolved.cwmsSite ||
+    String(prevHr.deptCode || '').trim() !== resolved.deptCode ||
+    String(prevHr.categoryCode || '').trim() !== resolved.categoryCode ||
+    String(prevHr.divisionCode || '').trim() !== resolved.divisionCode ||
+    String(prevHr.designationCode || '').trim() !== resolved.designationCode ||
+    String(prevHr.areaCode || '').trim() !== resolved.areaCode
+  );
+  const now = new Date().toISOString();
+  let workingRecord = worker;
+  if (needsCwmsHrSync) {
+    const enrichedCwms = {
+      ...(worker.cwms || {}),
+      cwmsSite: resolved.cwmsSite,
+      deptCode: resolved.deptCode,
+      categoryCode: resolved.categoryCode,
+      divisionCode: resolved.divisionCode,
+      designationCode: resolved.designationCode,
+      areaCode: resolved.areaCode,
+      trade: prevHr.trade || worker.cwms?.trade || '',
+      enteredBy: prevHr.cwmsEnteredBy || actor?.name || actor?.email || 'Auto CWMS Resolver',
+      submittedAt: prevHr.cwmsEnteredAt || now
+    };
+    workingRecord = {
+      ...worker,
+      stage: targetStage || worker.stage,
+      status: Number(targetStage) >= 7 ? 'COMPLETED' : (worker.status || 'IN_PROGRESS'),
+      updatedAt: now,
+      hr: {
+        ...prevHr,
+        cwmsSite: resolved.cwmsSite,
+        deptCode: resolved.deptCode,
+        categoryCode: resolved.categoryCode,
+        divisionCode: resolved.divisionCode,
+        designationCode: resolved.designationCode,
+        areaCode: resolved.areaCode,
+        cwmsEnteredBy: enrichedCwms.enteredBy,
+        cwmsEnteredAt: enrichedCwms.submittedAt
+      },
+      cwms: enrichedCwms
+    };
+    await dbUpdateCwmsData(worker.id, enrichedCwms, workingRecord);
+  }
+
+  const pushResult = await pushWorkerToCwms(workingRecord);
+  const pushNow = new Date().toISOString();
+  const apiStatus = pushResult.apiStatus || pushResult.status || (pushResult.success ? 200 : 400);
+  const rawCwmsObj = pushResult.rawResponse || pushResult.result || {
+    status: apiStatus,
+    ...(pushResult.success ? { message: pushResult.message } : { error: pushResult.error })
+  };
+  const statusLabel = pushResult.success ? 'SYNCED' : 'FAILED';
+  const resultMsg = pushResult.success ? pushResult.message : pushResult.error;
+
+  const updatedIt = {
+    ...(workingRecord.it || {}),
+    assignedWorkerId: workingRecord.assignedWorkerId,
+    cwmsRegistered: pushResult.success ? true : Boolean(workingRecord.it?.cwmsRegistered),
+    cwmsSyncStatus: statusLabel,
+    cwmsSyncedAt: pushResult.success ? pushNow : (workingRecord.it?.cwmsSyncedAt || null),
+    cwmsLastMessage: resultMsg,
+    cwmsLastResponse: rawCwmsObj,
+    cwmsLastResponseJson: JSON.stringify(rawCwmsObj),
+    itDate: workingRecord.it?.itDate || pushNow.slice(0, 10),
+    enrolledAt: workingRecord.it?.enrolledAt || pushNow
+  };
+
+  const updatedWorker = {
+    ...workingRecord,
+    updatedAt: pushNow,
+    it: updatedIt
+  };
+
+  await dbUpdateIT(workingRecord.id, updatedIt, updatedWorker);
+
+  const logEntry = await dbLogCwmsPushResult({
+    timestamp: pushNow,
+    batchId,
+    workerId: workingRecord.id,
+    assignedWorkerId: workingRecord.assignedWorkerId || '',
+    workerName: workingRecord.hr?.fullName || '',
+    contractorName: workingRecord.hr?.contractorName || '',
+    contractorCode: workingRecord.hr?.contractorCode || '',
+    siteCode: workingRecord.hr?.cwmsSite || '',
+    deptCode: workingRecord.hr?.deptCode || '',
+    divisionCode: workingRecord.hr?.divisionCode || '',
+    designationCode: workingRecord.hr?.designationCode || '',
+    categoryCode: workingRecord.hr?.categoryCode || '',
+    status: statusLabel,
+    apiStatus,
+    message: resultMsg,
+    rawResponse: rawCwmsObj,
+    pushedBy: actor?.name || actor?.email || 'Safety Auto-Sync / IT',
+    pushedByEmail: actor?.email || '',
+    pushedByRole: actor?.role || 'IT'
+  });
+
+  await dbLogAudit({
+    role: actor?.role || 'SYSTEM',
+    action: pushResult.success ? 'IT_CWMS_EMPLOYEE_PUSHED' : 'IT_CWMS_PUSH_FAILED',
+    workerId: workingRecord.id,
+    workerName: workingRecord.hr?.fullName || workingRecord.assignedWorkerId,
+    details: pushResult.success
+      ? `Pushed Employee Master (${workingRecord.assignedWorkerId}) to CWMS Site ${workingRecord.hr?.cwmsSite} [${batchId}]: ${pushResult.message}`
+      : `CWMS push failed for ${workingRecord.assignedWorkerId} [${batchId}]: ${pushResult.error}`,
+    userId: actor?.id || '',
+    userEmail: actor?.email || '',
+    ipAddress
+  });
+
+  return {
+    pushResult,
+    apiStatus,
+    statusLabel,
+    resultMsg,
+    rawCwmsObj,
+    logEntry,
+    updatedWorker
+  };
+};
+
+// PATCH Step 3: Safety (Restricted to ADMIN and SAFETY) — transitions directly to IT Stage & auto-pushes CWMS
 app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'SAFETY']), async (req, res) => {
   try {
     const { id } = req.params;
@@ -3130,26 +3328,59 @@ app.patch('/api/workers/:id/safety', authenticateToken, requireRole(['ADMIN', 'S
       action: 'SAFETY_INDUCTION_COMPLETED',
       workerId: id,
       workerName: updated.hr?.fullName || existingWorker.hr?.fullName || id,
-      details: `EHS Safety induction saved (${(serverSafety.topicsCovered || []).length} topics, ${(serverSafety.ppeIssued || []).length} PPE items) by ${serverSafety.safetyOfficerName || req.user.name}.`
+      details: `EHS Safety induction saved (${(serverSafety.topicsCovered || []).length} topics, ${(serverSafety.ppeIssued || []).length} PPE items) by ${serverSafety.safetyOfficerName || req.user.name}. Auto-triggering CWMS API push & routing to IT.`
     });
+
+    let cwmsOutcome = null;
+    try {
+      cwmsOutcome = await executeAndPersistCwmsPush({
+        worker: updated,
+        actor: req.user,
+        batchId: 'SAFETY_AUTO',
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
+      });
+    } catch (cwmsErr) {
+      console.error(`[API PATCH /api/workers/${id}/safety] Auto CWMS push exception:`, cwmsErr.message);
+      cwmsOutcome = {
+        pushResult: { success: false, status: 500, error: cwmsErr.message || 'CWMS auto-push exception.' },
+        apiStatus: 500,
+        statusLabel: 'FAILED',
+        resultMsg: cwmsErr.message || 'CWMS auto-push exception.',
+        logEntry: null,
+        updatedWorker: updated
+      };
+    }
+
+    const finalWorker = cwmsOutcome?.updatedWorker || updated;
     syncAccountsWithStore();
     const emailNotification = await dispatchStageNotification({
-      transitionKey: 'STEP_3_TO_CWMS',
-      nextRoles: ['CWMS'],
-      worker: updated,
+      transitionKey: 'STEP_3_TO_IT',
+      nextRoles: ['IT'],
+      worker: finalWorker,
       accounts: SYSTEM_ACCOUNTS,
       actor: req.user,
-      extraDetails: `Topics: ${(serverSafety.topicsCovered || []).length} | PPE Items: ${(serverSafety.ppeIssued || []).length} | Officer: ${serverSafety.safetyOfficerName || 'EHS Lead'}`
+      extraDetails: `Topics: ${(serverSafety.topicsCovered || []).length} | PPE Items: ${(serverSafety.ppeIssued || []).length} | Officer: ${serverSafety.safetyOfficerName || 'EHS Lead'} | CWMS Auto-Push: ${cwmsOutcome?.statusLabel || 'FAILED'} (${cwmsOutcome?.resultMsg || ''})`
     });
-    res.json({ success: true, data: updated, emailNotification });
+    res.json({
+      success: true,
+      data: finalWorker,
+      cwmsPushResult: {
+        success: Boolean(cwmsOutcome?.pushResult?.success),
+        status: cwmsOutcome?.statusLabel || 'FAILED',
+        apiStatus: cwmsOutcome?.apiStatus || 500,
+        message: cwmsOutcome?.resultMsg || ''
+      },
+      cwmsLogEntry: cwmsOutcome?.logEntry || null,
+      emailNotification
+    });
   } catch (err) {
     console.error('[API PATCH /api/workers/:id/safety] Error:', err.message);
     res.status(500).json({ success: false, error: 'Failed to record EHS safety briefing.' });
   }
 });
 
-// PATCH Step 4: CWMS Data Entry (Restricted to ADMIN and CWMS)
-app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'CWMS']), async (req, res) => {
+// PATCH Legacy CWMS Data Entry endpoint (retained for backward compatibility)
+app.patch('/api/workers/:id/cwms', authenticateToken, requireRole(['ADMIN', 'IT', 'CWMS']), async (req, res) => {
   try {
     const { id } = req.params;
     const { cwms, worker } = req.body || {};
@@ -3227,8 +3458,8 @@ app.get('/api/cwms/logs', authenticateToken, requireRole(['IT', 'ADMIN']), async
   }
 });
 
-// POST Push Worker Employee Master to CWMS (Strictly Restricted to IT Login)
-app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), cwmsPushLimiter, async (req, res) => {
+// POST Push / Re-Push Worker Employee Master to CWMS (Allowed for IT & ADMIN logins)
+app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT', 'ADMIN']), cwmsPushLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const batchId = String(req.body?.batchId || 'SINGLE').trim().slice(0, 80) || 'SINGLE';
@@ -3237,69 +3468,16 @@ app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), c
       return res.status(404).json({ success: false, error: 'Worker record not found.' });
     }
 
-    const pushResult = await pushWorkerToCwms(worker);
-    const now = new Date().toISOString();
-    const apiStatus = pushResult.apiStatus || pushResult.status || (pushResult.success ? 200 : 400);
-    const rawCwmsObj = pushResult.rawResponse || pushResult.result || {
-      status: apiStatus,
-      ...(pushResult.success ? { message: pushResult.message } : { error: pushResult.error })
-    };
-    const statusLabel = pushResult.success ? 'SYNCED' : 'FAILED';
-    const resultMsg = pushResult.success ? pushResult.message : pushResult.error;
-
-    const updatedIt = {
-      ...(worker.it || {}),
-      assignedWorkerId: worker.assignedWorkerId,
-      cwmsRegistered: pushResult.success ? true : Boolean(worker.it?.cwmsRegistered),
-      cwmsSyncStatus: statusLabel,
-      cwmsSyncedAt: pushResult.success ? now : (worker.it?.cwmsSyncedAt || null),
-      cwmsLastMessage: resultMsg,
-      cwmsLastResponse: rawCwmsObj,
-      cwmsLastResponseJson: JSON.stringify(rawCwmsObj),
-      itDate: worker.it?.itDate || now.slice(0, 10),
-      enrolledAt: worker.it?.enrolledAt || now
-    };
-
-    const updatedWorker = {
-      ...worker,
-      updatedAt: now,
-      it: updatedIt
-    };
-
-    await dbUpdateIT(id, updatedIt, updatedWorker);
-
-    const logEntry = await dbLogCwmsPushResult({
-      timestamp: now,
-      batchId,
-      workerId: id,
-      assignedWorkerId: worker.assignedWorkerId || '',
-      workerName: worker.hr?.fullName || '',
-      contractorName: worker.hr?.contractorName || '',
-      contractorCode: worker.hr?.contractorCode || '',
-      siteCode: worker.hr?.cwmsSite || '',
-      deptCode: worker.hr?.deptCode || '',
-      divisionCode: worker.hr?.divisionCode || '',
-      designationCode: worker.hr?.designationCode || '',
-      categoryCode: worker.hr?.categoryCode || '',
-      status: statusLabel,
+    const {
+      pushResult,
       apiStatus,
-      message: resultMsg,
-      rawResponse: rawCwmsObj,
-      pushedBy: req.user?.name || req.user?.email || 'IT Operator',
-      pushedByEmail: req.user?.email || '',
-      pushedByRole: req.user?.role || 'IT'
-    });
-
-    await dbLogAudit({
-      role: req.user.role,
-      action: pushResult.success ? 'IT_CWMS_EMPLOYEE_PUSHED' : 'IT_CWMS_PUSH_FAILED',
-      workerId: id,
-      workerName: worker.hr?.fullName || worker.assignedWorkerId,
-      details: pushResult.success
-        ? `Pushed Employee Master (${worker.assignedWorkerId}) to CWMS Site ${worker.hr?.cwmsSite} [${batchId}]: ${pushResult.message}`
-        : `CWMS push failed for ${worker.assignedWorkerId} [${batchId}]: ${pushResult.error}`,
-      userId: req.user.id,
-      userEmail: req.user.email,
+      rawCwmsObj,
+      logEntry,
+      updatedWorker
+    } = await executeAndPersistCwmsPush({
+      worker,
+      actor: req.user,
+      batchId,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1'
     });
 
@@ -3325,6 +3503,160 @@ app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), c
   } catch (err) {
     console.error('[API POST /api/workers/:id/push-cwms] Error:', err.message);
     res.status(500).json({ success: false, error: err.message || 'Failed to push worker master to CWMS.' });
+  }
+});
+
+// One-time / idempotent Admin runner to populate Contractor-mapped Department + Skilled Category,
+// push all legacy Stage-4 CWMS-block workers live to CWMS Employee Master API, save logs in IT, and advance to Stage 5 (IT).
+const cwmsBlockMigrationState = {
+  running: false,
+  startedAt: null,
+  finishedAt: null,
+  batchId: '',
+  total: 0,
+  processed: 0,
+  synced: 0,
+  failed: 0,
+  skipped: 0,
+  currentWorkerId: '',
+  lastError: '',
+  sampleFailures: []
+};
+
+app.get('/api/admin/migrate-cwms-block/status', authenticateToken, requireRole(['ADMIN']), (req, res) => {
+  res.json({ success: true, data: cwmsBlockMigrationState });
+});
+
+app.post('/api/admin/migrate-cwms-block', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    if (cwmsBlockMigrationState.running) {
+      return res.json({ success: true, alreadyRunning: true, data: cwmsBlockMigrationState });
+    }
+    const dryRun = Boolean(req.body?.dryRun);
+    const limit = Number(req.body?.limit || 0) || 0;
+    const allWorkers = await dbGetAllWorkers();
+    let targets = allWorkers.filter(w => Number(w.stage) === 4);
+    if (limit > 0) {
+      targets = targets.slice(0, limit);
+    }
+
+    if (dryRun) {
+      return res.json({
+        success: true,
+        dryRun: true,
+        stage4Count: allWorkers.filter(w => Number(w.stage) === 4).length,
+        targetCount: targets.length
+      });
+    }
+
+    if (targets.length === 0) {
+      cwmsBlockMigrationState.running = false;
+      cwmsBlockMigrationState.total = 0;
+      cwmsBlockMigrationState.processed = 0;
+      cwmsBlockMigrationState.synced = 0;
+      cwmsBlockMigrationState.failed = 0;
+      return res.json({
+        success: true,
+        message: 'No Stage-4 CWMS-block workers remaining.',
+        data: cwmsBlockMigrationState
+      });
+    }
+
+    const batchId = `CWMS_BLOCK_MIG_${Date.now()}`;
+    Object.assign(cwmsBlockMigrationState, {
+      running: true,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      batchId,
+      total: targets.length,
+      processed: 0,
+      synced: 0,
+      failed: 0,
+      skipped: 0,
+      currentWorkerId: '',
+      lastError: '',
+      sampleFailures: []
+    });
+
+    const actorSnapshot = { ...req.user };
+    const ipSnapshot = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
+
+    void (async () => {
+      try {
+        const [contractorsCache, mastersCache] = await Promise.all([
+          dbGetAllContractors().catch(() => []),
+          dbGetDropdownMasters().catch(() => ({}))
+        ]);
+        const queue = [...targets];
+        const concurrency = 2;
+
+        const runWorker = async () => {
+          while (queue.length > 0) {
+            const target = queue.shift();
+            if (!target) break;
+            cwmsBlockMigrationState.currentWorkerId = target.assignedWorkerId || target.id;
+            try {
+              const liveWorker = (await dbGetWorkerById(target.id)) || target;
+              const outcome = await executeAndPersistCwmsPush({
+                worker: liveWorker,
+                actor: actorSnapshot,
+                batchId,
+                ipAddress: ipSnapshot,
+                forceTargetStage: 5,
+                forceContractorDeptAndSkilled: true,
+                contractorsCache,
+                mastersCache
+              });
+              if (outcome.pushResult?.success) {
+                cwmsBlockMigrationState.synced += 1;
+              } else {
+                cwmsBlockMigrationState.failed += 1;
+                if (cwmsBlockMigrationState.sampleFailures.length < 50) {
+                  cwmsBlockMigrationState.sampleFailures.push({
+                    workerId: target.id,
+                    assignedWorkerId: target.assignedWorkerId || '',
+                    error: outcome.resultMsg || 'CWMS push failed'
+                  });
+                }
+              }
+            } catch (wErr) {
+              cwmsBlockMigrationState.failed += 1;
+              cwmsBlockMigrationState.lastError = wErr.message || String(wErr);
+              if (cwmsBlockMigrationState.sampleFailures.length < 50) {
+                cwmsBlockMigrationState.sampleFailures.push({
+                  workerId: target.id,
+                  assignedWorkerId: target.assignedWorkerId || '',
+                  error: wErr.message || String(wErr)
+                });
+              }
+            } finally {
+              cwmsBlockMigrationState.processed += 1;
+              await new Promise(r => setTimeout(r, 25));
+            }
+          }
+        };
+
+        await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+        console.log(`[Migration] ${batchId} finished: total=${cwmsBlockMigrationState.total}, synced=${cwmsBlockMigrationState.synced}, failed=${cwmsBlockMigrationState.failed}`);
+      } catch (outerErr) {
+        cwmsBlockMigrationState.lastError = outerErr.message || String(outerErr);
+        console.error('[Migration] Fatal batch error:', outerErr);
+      } finally {
+        cwmsBlockMigrationState.currentWorkerId = '';
+        cwmsBlockMigrationState.finishedAt = new Date().toISOString();
+        cwmsBlockMigrationState.running = false;
+      }
+    })();
+
+    return res.status(202).json({
+      success: true,
+      started: true,
+      message: `Started background migration & live CWMS push for ${targets.length} Stage-4 workers.`,
+      data: cwmsBlockMigrationState
+    });
+  } catch (err) {
+    console.error('[API POST /api/admin/migrate-cwms-block] Error:', err.message);
+    res.status(500).json({ success: false, error: err.message || 'Failed to start CWMS block migration.' });
   }
 });
 

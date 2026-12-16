@@ -1,6 +1,6 @@
 import React from 'react';
 import { BadgeCheck, User, Briefcase, MapPin, Phone, FileCheck2 } from 'lucide-react';
-import { CWMS_DIVISIONS, CWMS_SITES } from '../../types/cwmsMasters';
+import { CWMS_DIVISIONS, CWMS_SITES, CWMS_DEPTS, CWMS_CATEGORIES } from '../../types/cwmsMasters';
 import { resolveAutoWorkingLocation } from '../../services/validationService';
 
 const SummaryRow = ({ label, value, mono = false }) => (
@@ -33,6 +33,10 @@ export const SubmittedHrSummary = ({ data = {}, assignedWorkerId = '', divisionM
   const sites = Array.isArray(siteMasters) && siteMasters.length > 0 ? siteMasters : CWMS_SITES;
   const divMatch = divisions.find(d => String(d.value) === String(data.divisionCode || ''));
   const siteMatch = sites.find(s => String(s.value) === String(data.cwmsSite || ''));
+  const deptMatch = CWMS_DEPTS.find(d => String(d.value) === String(data.deptCode || '') && (!data.cwmsSite || String(d.site) === String(data.cwmsSite)))
+    || CWMS_DEPTS.find(d => String(d.value) === String(data.deptCode || ''));
+  const catMatch = CWMS_CATEGORIES.find(c => String(c.value) === String(data.categoryCode || '') && (!data.cwmsSite || String(c.site) === String(data.cwmsSite)))
+    || CWMS_CATEGORIES.find(c => String(c.value) === String(data.categoryCode || ''));
   const resolvedWorkingLocation = data.workingLocation || resolveAutoWorkingLocation({
     divisionCode: data.divisionCode,
     cwmsSite: data.cwmsSite,
@@ -143,6 +147,8 @@ export const SubmittedHrSummary = ({ data = {}, assignedWorkerId = '', divisionM
           <SummaryRow label="Working Location" value={resolvedWorkingLocation} />
           <SummaryRow label="Trade / Activity" value={[data.trade, data.activity].filter(Boolean).join(' — ')} />
           <SummaryRow label="CWMS Site" value={siteMatch ? `${siteMatch.value} — ${siteMatch.label}` : data.cwmsSite} />
+          <SummaryRow label="CWMS Department" value={deptMatch ? `${deptMatch.value} — ${deptMatch.label}` : data.deptCode} />
+          <SummaryRow label="CWMS Category" value={catMatch ? `${catMatch.value} — ${catMatch.label}` : data.categoryCode} />
           <SummaryRow label="CWMS Division" value={divMatch ? `${divMatch.value} — ${divMatch.label}` : data.divisionCode} />
           <SummaryRow label="ESIC / UAN" value={[data.esicNo ? `ESIC: ${data.esicNo}` : '', data.uanNo ? `UAN: ${data.uanNo}` : ''].filter(Boolean).join(' | ')} mono />
         </div>
