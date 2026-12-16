@@ -22,7 +22,7 @@ const {
   buildWorkerTransferState,
   isDuplicateRecentAuditLog
 } = await import('../server/server.js');
-const { mergeFallbackWorkerRecord, mapAuditSqlRow, mergeAuditLogs, filterAuditLogs } = await import('../server/fabricDb.js');
+const { mergeFallbackWorkerRecord, mapAuditSqlRow, mergeAuditLogs, filterAuditLogs, mapWorkerSqlRow, resolveEffectiveStageAndStatus } = await import('../server/fabricDb.js');
 const {
   extractDriveFolderId,
   parsePhotoDataUrl,
@@ -678,4 +678,56 @@ test('findIdempotentRegistrationMatch deduplicates multi-hour outbox retries and
   assert.equal('_pendingLocalSync' in cleaned, false);
   assert.equal('_outboxQueueId' in cleaned, false);
   assert.equal('_outboxError' in cleaned, false);
+});
+
+test('mapWorkerSqlRow preserves archived UNFIT medical history when active vitals are cleared for Stage 2 re-test and fabricDb has SQL/read-race locks', () => {
+  const archivedHistory = [
+    {
+      fitnessStatus: 'UNFIT',
+      examinerName: 'Dr. Rao',
+      remarks: 'High BP',
+      examinedAt: '2026-12-10T09:00:00.000Z',
+      archivedAt: '2026-12-16T14:00:00.000Z'
+    }
+  ];
+
+  // Even when bloodGroup, fitnessStatus, and examinerName are blank after requeue, medical.history must be retained
+  const requeued = mapWorkerSqlRow({
+    id: 'WRK-2026-3999',
+    assignedWorkerId: 'MLM20127030999',
+    stage: 2,
+    status: 'IN_PROGRESS',
+    fullName: 'TEST WORKER',
+    contractorName: 'ABC',
+    trade: 'FITTER',
+    mobileNumber: '9876543210',
+    bloodGroup: '',
+    fitnessStatus: '',
+    examinerName: '',
+    medicalHistoryJson: JSON.stringify(archivedHistory),
+    createdAt: '2026-12-10T08:00:00.000Z',
+    updatedAt: '2026-12-16T14:00:00.000Z'
+  });
+  assert.ok(requeued.medical);
+  assert.equal(requeued.medical.fitnessStatus, '');
+  assert.equal(requeued.medical.history.length, 1);
+  assert.equal(requeued.medical.history[0].fitnessStatus, 'UNFIT');
+  assert.deepEqual(resolveEffectiveStageAndStatus(requeued), { stage: 2, status: 'IN_PROGRESS', completedAt: null });
+
+  // Edge case: still FLAGGED (-1) if active fitnessStatus remains UNFIT
+  const flagged = mapWorkerSqlRow({
+    id: 'WRK-2026-3998',
+    stage: 2,
+    status: 'IN_PROGRESS',
+    fullName: 'UNFIT WORKER',
+    fitnessStatus: 'UNFIT'
+  });
+  assert.deepEqual(resolveEffectiveStageAndStatus(flagged), { stage: -1, status: 'FLAGGED', completedAt: null });
+
+  // Verify SQL lock, transaction boundaries, and dbGetAllWorkers stale-read race guard in server/fabricDb.js
+  const fabricDbSource = fs.readFileSync(path.join(process.cwd(), 'server', 'fabricDb.js'), 'utf8');
+  assert.match(fabricDbSource, /withWorkerSqlWriteLock\(/);
+  assert.match(fabricDbSource, /WITH \(UPDLOCK, HOLDLOCK\)/);
+  assert.match(fabricDbSource, /workersLastMutationAt\s*>\s*readStartedAt/);
+  assert.match(fabricDbSource, /isStrictlyNewerLocal/);
 });

@@ -246,12 +246,28 @@ let workersMemoryCache = null;
 let workersWatermarkCache = null;
 let workersCacheVerifiedAt = 0;
 let workersCacheDirty = true;
+let workersLastMutationAt = 0;
 let workersReadInFlightPromise = null;
+const workerSqlWriteLocks = new Map();
+
+const withWorkerSqlWriteLock = (workerId, fn) => {
+  const key = String(workerId || '').trim() || '__default__';
+  const prev = workerSqlWriteLocks.get(key) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const cleanup = next.finally(() => {
+    if (workerSqlWriteLocks.get(key) === cleanup) {
+      workerSqlWriteLocks.delete(key);
+    }
+  });
+  workerSqlWriteLocks.set(key, cleanup);
+  return next;
+};
 
 export const invalidateWorkersReadCache = (updatedWorkersList = null) => {
   workersCacheDirty = true;
   workersCacheVerifiedAt = 0;
   workersWatermarkCache = null;
+  workersLastMutationAt = Date.now();
   if (Array.isArray(updatedWorkersList)) {
     workersMemoryCache = updatedWorkersList;
   }
@@ -1533,7 +1549,7 @@ const WORKER_JOIN_TABLES_SQL = `
   LEFT JOIN dbo.WorkerCampAllocation c ON w.id = c.workerId
 `;
 
-const mapWorkerSqlRow = (row, resolvedPhoto = '', resolvedAadhaarUrl = '', transferHistory = []) => {
+export const mapWorkerSqlRow = (row, resolvedPhoto = '', resolvedAadhaarUrl = '', transferHistory = []) => {
   let parsedMedicalHistory = [];
   try {
     if (row.medicalHistoryJson) {
@@ -1626,7 +1642,7 @@ const mapWorkerSqlRow = (row, resolvedPhoto = '', resolvedAadhaarUrl = '', trans
       enteredBy: row.cwmsEnteredBy || '',
       submittedAt: row.cwmsEnteredAt || null
     } : null,
-    medical: (row.bloodGroup || row.fitnessStatus || row.examinerName) ? {
+    medical: (row.bloodGroup || row.fitnessStatus || row.examinerName || parsedMedicalHistory.length > 0) ? {
       bloodGroup: row.bloodGroup,
       heightCm: row.heightCm,
       weightKg: row.weightKg,
@@ -1827,6 +1843,7 @@ export const dbGetAllWorkers = async () => {
       `;
 
       try {
+        const readStartedAt = Date.now();
         const currentWatermark = await fetchFabricWorkersWatermark(pool).catch(() => null);
         const hasPendingLocal = (fallbackWorkersCache || []).some(w => w && w._fabricPendingSync);
         if (
@@ -1834,6 +1851,7 @@ export const dbGetAllWorkers = async () => {
           currentWatermark &&
           currentWatermark === workersWatermarkCache &&
           !hasPendingLocal &&
+          workersLastMutationAt <= readStartedAt &&
           Array.isArray(workersMemoryCache) &&
           workersMemoryCache.length > 0
         ) {
@@ -1945,17 +1963,19 @@ export const dbGetAllWorkers = async () => {
           const stillPending = Boolean(liveLocal ? liveLocal._fabricPendingSync : localRec._fabricPendingSync);
           const localUpdatedMs = toTimeMs(localRec.updatedAt);
           const fabricUpdatedMs = toTimeMs(existing.updatedAt);
-          const isLocalNewer = stillPending && (
-            localUpdatedMs > fabricUpdatedMs ||
-            (localUpdatedMs === fabricUpdatedMs && Number(localRec.stage || 0) > Number(existing.stage || 0))
+          // Any strictly newer local mutation (including already-flushed writes that raced an in-flight Fabric read) must beat the stale Fabric snapshot
+          const isStrictlyNewerLocal = localUpdatedMs > fabricUpdatedMs;
+          const isPendingNewer = stillPending && (
+            localUpdatedMs >= fabricUpdatedMs ||
+            Number(localRec.stage || 0) > Number(existing.stage || 0)
           );
-          const hasNewerLocalStage = localUpdatedMs > fabricUpdatedMs && (
+          const hasNewerLocalStage = localUpdatedMs >= fabricUpdatedMs && (
             Number(localRec.stage || 0) > Number(existing.stage || 0) ||
             (!existing.it && Boolean(localRec.it)) ||
             (!existing.cwms && Boolean(localRec.cwms)) ||
             (!existing.camp && Boolean(localRec.camp))
           );
-          if (isLocalNewer || hasNewerLocalStage) {
+          if (isStrictlyNewerLocal || isPendingNewer || hasNewerLocalStage) {
             const resolved = resolveEffectiveStageAndStatus({
               ...existing,
               ...localRec,
@@ -1966,7 +1986,7 @@ export const dbGetAllWorkers = async () => {
               it: localRec.it || existing.it,
               camp: localRec.camp || existing.camp
             });
-            mergedById.set(localRec.id, {
+            const nextMerged = {
               ...existing,
               ...localRec,
               ...resolved,
@@ -1975,21 +1995,27 @@ export const dbGetAllWorkers = async () => {
               safety: localRec.safety || existing.safety,
               cwms: localRec.cwms || existing.cwms,
               it: localRec.it || existing.it,
-              camp: localRec.camp || existing.camp,
-              _fabricPendingSync: true
-            });
+              camp: localRec.camp || existing.camp
+            };
+            if (stillPending) {
+              nextMerged._fabricPendingSync = true;
+            } else {
+              delete nextMerged._fabricPendingSync;
+            }
+            mergedById.set(localRec.id, nextMerged);
           }
         });
         const finalRecords = Array.from(mergedById.values()).sort(
           (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
         );
 
+        const mutatedDuringRead = workersLastMutationAt > readStartedAt;
         const changedFromFallback = finalRecords.length !== fallbackWorkersCache.length || idsNeedingPhoto.length > 0 || currentWatermark !== workersWatermarkCache || workersCacheDirty;
         fallbackWorkersCache = finalRecords;
         workersMemoryCache = finalRecords;
-        workersWatermarkCache = currentWatermark;
-        workersCacheVerifiedAt = Date.now();
-        workersCacheDirty = false;
+        workersWatermarkCache = mutatedDuringRead ? null : currentWatermark;
+        workersCacheVerifiedAt = mutatedDuringRead ? 0 : Date.now();
+        workersCacheDirty = mutatedDuringRead;
         if (changedFromFallback) {
           saveJsonStore(WORKERS_STORE_PATH, finalRecords);
         }
@@ -2040,7 +2066,7 @@ export const dbRegisterWorkerHR = async (newWorker, { skipUnchangedMedia = false
     upsertFallbackWorker(newWorker.id, newWorker, true);
   }
 
-  const executeFabricWrite = () => runFabricWriteWithRetry(`Register HR ${newWorker.id}`, async (targetPool) => {
+  const executeFabricWrite = () => withWorkerSqlWriteLock(newWorker.id, () => runFabricWriteWithRetry(`Register HR ${newWorker.id}`, async (targetPool) => {
     const request = new sql.Request(targetPool);
     await request
       .input('id', sql.VarChar(50), clipStr(newWorker.id, 50))
@@ -2094,35 +2120,43 @@ export const dbRegisterWorkerHR = async (newWorker, { skipUnchangedMedia = false
       .input('leaveGroup', sql.VarChar(50), clipStr(newWorker.hr.leaveGroup, 50))
       .input('emailId', sql.VarChar(200), clipStr(newWorker.hr.emailId, 200))
       .query(`
-        IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WHERE id = @id)
-        BEGIN
-          INSERT INTO dbo.WorkersMaster (id, assignedWorkerId, stage, status, fullName, contractorName, trade, mobileNumber, createdAt, updatedAt)
-          VALUES (@id, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @updatedAt);
-        END
-        ELSE
-        BEGIN
-          UPDATE dbo.WorkersMaster 
-          SET assignedWorkerId = @assignedWorkerId,
-              stage = CASE WHEN @stage <= 2 AND stage > @stage THEN stage ELSE @stage END,
-              status = CASE WHEN @stage <= 2 AND stage > @stage THEN status ELSE @status END,
-              fullName = @fullName, contractorName = @contractorName, trade = @trade, mobileNumber = @mobileNumber, updatedAt = @updatedAt
-          WHERE id = @id;
-        END;
+        BEGIN TRY
+          BEGIN TRANSACTION;
+          IF NOT EXISTS (SELECT 1 FROM dbo.WorkersMaster WITH (UPDLOCK, HOLDLOCK) WHERE id = @id)
+          BEGIN
+            INSERT INTO dbo.WorkersMaster (id, assignedWorkerId, stage, status, fullName, contractorName, trade, mobileNumber, createdAt, updatedAt)
+            VALUES (@id, @assignedWorkerId, @stage, @status, @fullName, @contractorName, @trade, @mobileNumber, @createdAt, @updatedAt);
+          END
+          ELSE
+          BEGIN
+            UPDATE dbo.WorkersMaster 
+            SET assignedWorkerId = @assignedWorkerId,
+                stage = CASE WHEN @stage <= 2 AND stage > @stage THEN stage ELSE @stage END,
+                status = CASE WHEN @stage <= 2 AND stage > @stage THEN status ELSE @status END,
+                fullName = @fullName, contractorName = @contractorName, trade = @trade, mobileNumber = @mobileNumber, updatedAt = @updatedAt
+            WHERE id = @id;
+          END;
 
-        IF NOT EXISTS (SELECT 1 FROM dbo.WorkerHRData WHERE workerId = @id)
-        BEGIN
-          INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, aadhaarCardUrl, aadhaarCardName, tokenNumber, registeredAt, formLanguage, declarationAccepted, submittedByRole, submittedBy, submittedByEmail, submittedAt, hrReviewedBy, hrReviewedAt, cwmsSite, deptCode, designationCode, areaCode, categoryCode, divisionCode, esicNo, uanNo, functionCode, leaveGroup, emailId)
-          VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @aadhaarCardUrl, @aadhaarCardName, @tokenNumber, @createdAt, @formLanguage, @declarationAccepted, @submittedByRole, @submittedBy, @submittedByEmail, @submittedAt, @hrReviewedBy, @hrReviewedAt, @cwmsSite, @deptCode, @designationCode, @areaCode, @categoryCode, @divisionCode, @esicNo, @uanNo, @functionCode, @leaveGroup, @emailId);
-        END
-        ELSE
-        BEGIN
-          UPDATE dbo.WorkerHRData
-          SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), aadhaarCardUrl = CASE WHEN @clearAadhaarDoc = 1 THEN '' ELSE COALESCE(NULLIF(@aadhaarCardUrl, ''), aadhaarCardUrl) END, aadhaarCardName = CASE WHEN @clearAadhaarDoc = 1 THEN '' ELSE COALESCE(NULLIF(@aadhaarCardName, ''), aadhaarCardName) END, tokenNumber = @tokenNumber, formLanguage = @formLanguage, declarationAccepted = @declarationAccepted, submittedByRole = COALESCE(NULLIF(@submittedByRole, ''), submittedByRole), submittedBy = COALESCE(NULLIF(@submittedBy, ''), submittedBy), submittedByEmail = COALESCE(NULLIF(@submittedByEmail, ''), submittedByEmail), submittedAt = COALESCE(NULLIF(@submittedAt, ''), submittedAt), hrReviewedBy = COALESCE(NULLIF(@hrReviewedBy, ''), hrReviewedBy), hrReviewedAt = COALESCE(NULLIF(@hrReviewedAt, ''), hrReviewedAt), cwmsSite = @cwmsSite, deptCode = @deptCode, designationCode = @designationCode, areaCode = @areaCode, categoryCode = @categoryCode, divisionCode = @divisionCode, esicNo = @esicNo, uanNo = @uanNo, functionCode = @functionCode, leaveGroup = @leaveGroup, emailId = @emailId
-          WHERE workerId = @id;
-        END;
+          IF NOT EXISTS (SELECT 1 FROM dbo.WorkerHRData WITH (UPDLOCK, HOLDLOCK) WHERE workerId = @id)
+          BEGIN
+            INSERT INTO dbo.WorkerHRData (workerId, fullName, fatherHusbandName, dob, age, gender, mobileNumber, idProofType, idProofRef, contractorName, contractorCode, locationCode, locationName, contractorLicense, address, workingLocation, activity, emergencyPerson, emergencyRelationship, emergencyMobile, photo, aadhaarCardUrl, aadhaarCardName, tokenNumber, registeredAt, formLanguage, declarationAccepted, submittedByRole, submittedBy, submittedByEmail, submittedAt, hrReviewedBy, hrReviewedAt, cwmsSite, deptCode, designationCode, areaCode, categoryCode, divisionCode, esicNo, uanNo, functionCode, leaveGroup, emailId)
+            VALUES (@id, @fullName, @fatherHusbandName, @dob, @age, @gender, @mobileNumber, @idProofType, @idProofRef, @contractorName, @contractorCode, @locationCode, @locationName, @contractorLicense, @address, @workingLocation, @activity, @emergencyPerson, @emergencyRelationship, @emergencyMobile, @photo, @aadhaarCardUrl, @aadhaarCardName, @tokenNumber, @createdAt, @formLanguage, @declarationAccepted, @submittedByRole, @submittedBy, @submittedByEmail, @submittedAt, @hrReviewedBy, @hrReviewedAt, @cwmsSite, @deptCode, @designationCode, @areaCode, @categoryCode, @divisionCode, @esicNo, @uanNo, @functionCode, @leaveGroup, @emailId);
+          END
+          ELSE
+          BEGIN
+            UPDATE dbo.WorkerHRData
+            SET fullName = @fullName, fatherHusbandName = @fatherHusbandName, dob = @dob, age = @age, gender = @gender, mobileNumber = @mobileNumber, idProofType = @idProofType, idProofRef = @idProofRef, contractorName = @contractorName, contractorCode = @contractorCode, locationCode = @locationCode, locationName = @locationName, contractorLicense = @contractorLicense, address = @address, workingLocation = @workingLocation, activity = @activity, emergencyPerson = @emergencyPerson, emergencyRelationship = @emergencyRelationship, emergencyMobile = @emergencyMobile, photo = COALESCE(NULLIF(@photo, ''), photo), aadhaarCardUrl = CASE WHEN @clearAadhaarDoc = 1 THEN '' ELSE COALESCE(NULLIF(@aadhaarCardUrl, ''), aadhaarCardUrl) END, aadhaarCardName = CASE WHEN @clearAadhaarDoc = 1 THEN '' ELSE COALESCE(NULLIF(@aadhaarCardName, ''), aadhaarCardName) END, tokenNumber = @tokenNumber, formLanguage = @formLanguage, declarationAccepted = @declarationAccepted, submittedByRole = COALESCE(NULLIF(@submittedByRole, ''), submittedByRole), submittedBy = COALESCE(NULLIF(@submittedBy, ''), submittedBy), submittedByEmail = COALESCE(NULLIF(@submittedByEmail, ''), submittedByEmail), submittedAt = COALESCE(NULLIF(@submittedAt, ''), submittedAt), hrReviewedBy = COALESCE(NULLIF(@hrReviewedBy, ''), hrReviewedBy), hrReviewedAt = COALESCE(NULLIF(@hrReviewedAt, ''), hrReviewedAt), cwmsSite = @cwmsSite, deptCode = @deptCode, designationCode = @designationCode, areaCode = @areaCode, categoryCode = @categoryCode, divisionCode = @divisionCode, esicNo = @esicNo, uanNo = @uanNo, functionCode = @functionCode, leaveGroup = @leaveGroup, emailId = @emailId
+            WHERE workerId = @id;
+          END;
+          COMMIT TRANSACTION;
+        END TRY
+        BEGIN CATCH
+          IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+          THROW;
+        END CATCH;
       `);
     console.log(`[Microsoft Fabric] Live Insert: Worker ${newWorker.id} saved in Fabric SQL database.`);
-  });
+  }));
 
   if (fastReturnTimeoutMs > 0) {
     let timedOut = false;
