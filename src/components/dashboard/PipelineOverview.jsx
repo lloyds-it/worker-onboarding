@@ -1,19 +1,38 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { UserPlus, Stethoscope, HardHat, Fingerprint, Home, CheckCircle2, AlertOctagon } from 'lucide-react';
 import { STAGES } from '../../types/constants';
 import { useWorkers } from '../../context/WorkerContext';
+import { filterWorkersByDateRange } from '../../services/reportService';
 
 export const PipelineOverview = () => {
-  const { workers, selectedStageFilter, setSelectedStageFilter, isSyncing } = useWorkers();
+  const {
+    workers,
+    selectedStageFilter,
+    setSelectedStageFilter,
+    pipelineFromDate = '',
+    setPipelineFromDate,
+    pipelineToDate = '',
+    setPipelineToDate,
+    pipelineDateBasis = 'CREATED',
+    isSyncing
+  } = useWorkers();
+
+  const isDateFiltered = Boolean(pipelineFromDate || pipelineToDate);
+  const dateScopedWorkers = useMemo(
+    () => (isDateFiltered
+      ? filterWorkersByDateRange(workers, pipelineFromDate, pipelineToDate, { dateBasis: pipelineDateBasis, role: 'ADMIN' })
+      : workers),
+    [workers, isDateFiltered, pipelineFromDate, pipelineToDate, pipelineDateBasis]
+  );
 
   const counts = {
-    hr: workers.filter(w => w.stage === STAGES.HR).length,
-    medical: workers.filter(w => w.stage === STAGES.MEDICAL).length,
-    safety: workers.filter(w => w.stage === STAGES.SAFETY).length,
-    it: workers.filter(w => w.stage === STAGES.IT || w.stage === STAGES.CWMS).length,
-    camp: workers.filter(w => w.stage === STAGES.CAMP).length,
-    completed: workers.filter(w => w.stage === STAGES.COMPLETED).length,
-    flagged: workers.filter(w => w.stage === STAGES.FLAGGED).length,
+    hr: dateScopedWorkers.filter(w => w.stage === STAGES.HR).length,
+    medical: dateScopedWorkers.filter(w => w.stage === STAGES.MEDICAL).length,
+    safety: dateScopedWorkers.filter(w => w.stage === STAGES.SAFETY).length,
+    it: dateScopedWorkers.filter(w => w.stage === STAGES.IT || w.stage === STAGES.CWMS).length,
+    camp: dateScopedWorkers.filter(w => w.stage === STAGES.CAMP).length,
+    completed: dateScopedWorkers.filter(w => w.stage === STAGES.COMPLETED).length,
+    flagged: dateScopedWorkers.filter(w => w.stage === STAGES.FLAGGED).length,
   };
 
   const steps = [
@@ -75,24 +94,48 @@ export const PipelineOverview = () => {
         justifyContent: 'space-between',
         marginBottom: '0.75rem'
       }}>
-        <h3 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+        <h3 style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
           <span>5-Stage Sequential Pipeline Tracker</span>
+          {isDateFiltered && (
+            <span className="badge badge-info" style={{ textTransform: 'none', fontSize: '0.72rem' }}>
+              Date Filter: {dateScopedWorkers.length} of {workers.length} records
+            </span>
+          )}
           {isSyncing && workers.length === 0 && (
             <span className="badge badge-info" style={{ textTransform: 'none', fontSize: '0.72rem' }}>
               Loading live records...
             </span>
           )}
         </h3>
-        <button
-          style={{
-            fontSize: '0.775rem',
-            fontWeight: 600,
-            color: selectedStageFilter === 'ALL' ? 'var(--brand-primary)' : 'var(--text-muted)'
-          }}
-          onClick={() => setSelectedStageFilter('ALL')}
-        >
-          {selectedStageFilter === 'ALL' ? '● Showing All Stages' : 'Reset Stage Filter'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          {isDateFiltered && setPipelineFromDate && setPipelineToDate && (
+            <button
+              type="button"
+              style={{
+                fontSize: '0.775rem',
+                fontWeight: 600,
+                color: 'var(--brand-primary)'
+              }}
+              onClick={() => {
+                setPipelineFromDate('');
+                setPipelineToDate('');
+              }}
+            >
+              Clear Date Filter
+            </button>
+          )}
+          <button
+            type="button"
+            style={{
+              fontSize: '0.775rem',
+              fontWeight: 600,
+              color: selectedStageFilter === 'ALL' ? 'var(--brand-primary)' : 'var(--text-muted)'
+            }}
+            onClick={() => setSelectedStageFilter('ALL')}
+          >
+            {selectedStageFilter === 'ALL' ? '● Showing All Stages' : 'Reset Stage Filter'}
+          </button>
+        </div>
       </div>
 
       <div style={{

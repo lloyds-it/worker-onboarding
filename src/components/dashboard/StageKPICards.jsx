@@ -17,14 +17,27 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkers } from '../../context/WorkerContext';
-import { getDepartmentStats } from '../../services/reportService';
+import { getDepartmentStats, filterWorkersByDateRange } from '../../services/reportService';
 import { ROLES } from '../../types/constants';
 
 export const StageKPICards = () => {
   const { currentRole } = useAuth();
-  const { workers = [], isSyncing } = useWorkers();
+  const {
+    workers = [],
+    pipelineFromDate = '',
+    pipelineToDate = '',
+    pipelineDateBasis = 'CREATED',
+    isSyncing
+  } = useWorkers();
 
-  const stats = useMemo(() => getDepartmentStats(workers), [workers]);
+  const dateScopedWorkers = useMemo(
+    () => ((pipelineFromDate || pipelineToDate)
+      ? filterWorkersByDateRange(workers, pipelineFromDate, pipelineToDate, { dateBasis: pipelineDateBasis, role: currentRole })
+      : workers),
+    [workers, pipelineFromDate, pipelineToDate, pipelineDateBasis, currentRole]
+  );
+
+  const stats = useMemo(() => getDepartmentStats(dateScopedWorkers), [dateScopedWorkers]);
 
   const cards = useMemo(() => {
     if (currentRole === ROLES.HR) {

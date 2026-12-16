@@ -47,7 +47,23 @@ import { DateFilterBar } from '../common/DateFilterBar';
 
 export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerateIdCard, onOpenAdminOverride }) => {
   const { currentRole } = useAuth();
-  const { workers, searchQuery, setSearchQuery, selectedStageFilter, isSyncing, refreshWorkers, pushWorkerToCwms, ensureWorkerPhotos, ensureWorkerAadhaarDoc } = useWorkers();
+  const {
+    workers,
+    searchQuery,
+    setSearchQuery,
+    selectedStageFilter,
+    pipelineFromDate,
+    setPipelineFromDate,
+    pipelineToDate,
+    setPipelineToDate,
+    pipelineDateBasis,
+    setPipelineDateBasis,
+    isSyncing,
+    refreshWorkers,
+    pushWorkerToCwms,
+    ensureWorkerPhotos,
+    ensureWorkerAadhaarDoc
+  } = useWorkers();
   const [pushingCwmsId, setPushingCwmsId] = useState(null);
   const [lastCwmsPushResult, setLastCwmsPushResult] = useState(null);
   const getDefaultTab = (role) => (
@@ -64,9 +80,15 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   const [showColumnFilters, setShowColumnFilters] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const [dateBasis, setDateBasis] = useState('CREATED');
+  const [localFromDate, setLocalFromDate] = useState('');
+  const [localToDate, setLocalToDate] = useState('');
+  const [localDateBasis, setLocalDateBasis] = useState('CREATED');
+  const fromDate = setPipelineFromDate ? (pipelineFromDate || '') : localFromDate;
+  const setFromDate = setPipelineFromDate || setLocalFromDate;
+  const toDate = setPipelineToDate ? (pipelineToDate || '') : localToDate;
+  const setToDate = setPipelineToDate || setLocalToDate;
+  const dateBasis = setPipelineDateBasis ? (pipelineDateBasis || 'CREATED') : localDateBasis;
+  const setDateBasis = setPipelineDateBasis || setLocalDateBasis;
   const [sortConfig, setSortConfig] = useState({ key: 'createdAt', direction: 'desc' });
   const [colFilters, setColFilters] = useState({
     workerId: '',
@@ -295,6 +317,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
     (currentRole === ROLES.ADMIN ? selectedStageFilter !== 'ALL' : stageQueueTab !== 'ALL')
   );
   const filteredWorkers = isCrossTabSearchFallback ? searchAndColumnMatchedAll : tabFilteredWorkers;
+  const viewPendingCount = filteredWorkers.filter(w => canProcessWorker(w)).length;
   const rankQuery = activeIdColQuery || activeQuery;
 
   const sortedWorkers = [...filteredWorkers].sort((a, b) => {
@@ -483,7 +506,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
             )}
           </div>
           <p>
-            Showing {filteredWorkers.length} candidate record{filteredWorkers.length === 1 ? '' : 's'} ({pendingCount} pending, {completedByStageCount} completed by your stage)
+            {filteredWorkers.length} {filteredWorkers.length === 1 ? 'record' : 'records'} ({viewPendingCount} pending)
           </p>
         </div>
 
@@ -946,7 +969,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
                       <span>
                         {stageQueueTab === 'PENDING' && scopedWorkers.length > 0
-                          ? `All caught up! No pending candidates right now (${completedByStageCount} completed by your stage).`
+                          ? `All caught up! No pending candidates right now (${dateScopedWorkers.length} total in range).`
                           : 'No candidates currently matching your department queue or search filter.'}
                       </span>
                       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>

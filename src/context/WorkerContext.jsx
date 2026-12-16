@@ -115,6 +115,9 @@ export const WorkerProvider = ({ children }) => {
   const [activeWorker, setActiveWorker] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStageFilter, setSelectedStageFilter] = useState('ALL');
+  const [pipelineFromDate, setPipelineFromDate] = useState('');
+  const [pipelineToDate, setPipelineToDate] = useState('');
+  const [pipelineDateBasis, setPipelineDateBasis] = useState('CREATED');
   const [toasts, setToasts] = useState([]);
   const toastMessage = toasts[toasts.length - 1] || null;
   const [fabricStatus, setFabricStatus] = useState({
@@ -1788,6 +1791,12 @@ export const WorkerProvider = ({ children }) => {
     setSearchQuery,
     selectedStageFilter,
     setSelectedStageFilter,
+    pipelineFromDate,
+    setPipelineFromDate,
+    pipelineToDate,
+    setPipelineToDate,
+    pipelineDateBasis,
+    setPipelineDateBasis,
     toasts,
     toastMessage,
     showToast,
@@ -1833,6 +1842,9 @@ export const WorkerProvider = ({ children }) => {
     activeWorker,
     searchQuery,
     selectedStageFilter,
+    pipelineFromDate,
+    pipelineToDate,
+    pipelineDateBasis,
     toasts,
     toastMessage,
     fabricStatus,

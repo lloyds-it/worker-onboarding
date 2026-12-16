@@ -296,6 +296,20 @@ test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety aut
 
   const workerTableSrc = readSrc('src/components/dashboard/WorkerTable.jsx');
   assert.match(workerTableSrc, /currentRole === ROLES\.IT && \(\s*<button\s+id=\{`btn-push-cwms-row-/);
+  assert.doesNotMatch(workerTableSrc, /completed by your stage/);
+  assert.match(workerTableSrc, /viewPendingCount/);
+
+  const overviewSrc = readSrc('src/components/dashboard/PipelineOverview.jsx');
+  assert.match(overviewSrc, /filterWorkersByDateRange/);
+  assert.match(overviewSrc, /pipelineFromDate/);
+
+  const stageKpiSrc = readSrc('src/components/dashboard/StageKPICards.jsx');
+  assert.match(stageKpiSrc, /filterWorkersByDateRange/);
+  assert.match(stageKpiSrc, /pipelineFromDate/);
+
+  const ctxSrc = readSrc('src/context/WorkerContext.jsx');
+  assert.match(ctxSrc, /pipelineFromDate/);
+
   const pushCenterSrc = readSrc('src/components/stages/CwmsPushCenter.jsx');
   assert.match(pushCenterSrc, /const isITRole = currentRole === ROLES\.IT;/);
   assert.match(step4ItSrc, /const isITRole = currentRole === ROLES\.IT;/);
