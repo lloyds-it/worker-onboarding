@@ -443,7 +443,7 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
   };
 
   const handleRowCwmsPush = async (worker) => {
-    if (!worker?.id || pushingCwmsId || (currentRole !== ROLES.IT && currentRole !== ROLES.ADMIN) || !pushWorkerToCwms) return;
+    if (!worker?.id || pushingCwmsId || currentRole !== ROLES.IT || !pushWorkerToCwms) return;
     setPushingCwmsId(worker.id);
     try {
       const res = await pushWorkerToCwms(worker.id);
@@ -1315,8 +1315,8 @@ export const WorkerTable = ({ onOpenProcessModal, onViewInductionDoc, onGenerate
                           </button>
                         )}
 
-                        {/* IT / Admin Role: One-Click Push / Re-Push to CWMS API button directly from queue */}
-                        {(currentRole === ROLES.IT || currentRole === ROLES.ADMIN) && (
+                        {/* IT Role Only: One-Click Push / Re-Push to CWMS API button directly from queue */}
+                        {currentRole === ROLES.IT && (
                           <button
                             id={`btn-push-cwms-row-${worker.id}`}
                             type="button"

@@ -9,7 +9,7 @@ import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   const { currentUser, currentRole } = useAuth();
   const { updateWorkerPhoto, pushWorkerToCwms, fetchCwmsLogs } = useWorkers();
-  const canPushCwms = currentRole === ROLES.IT || currentRole === ROLES.ADMIN;
+  const isITRole = currentRole === ROLES.IT;
   const loggedInIT = currentUser?.name
     ? `${currentUser.name}${currentUser.designation ? ` (${currentUser.designation})` : ''}`
     : '';
@@ -83,7 +83,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
   }, [loggedInIT, initialData]);
 
   const handlePushCwms = async () => {
-    if (!worker?.id || isPushingCwms || !canPushCwms) return;
+    if (!worker?.id || isPushingCwms || !isITRole) return;
     setIsPushingCwms(true);
     setCwmsFeedback(null);
     try {
@@ -354,7 +354,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
               </div>
             </div>
 
-            {canPushCwms ? (
+            {isITRole ? (
               <button
                 id="btn-push-cwms-step4"
                 type="button"
@@ -374,7 +374,7 @@ export const Step4IT = ({ initialData, worker, onSave, isReadOnly }) => {
               </button>
             ) : (
               <span className="badge badge-info" style={{ fontSize: '0.72rem' }}>
-                IT / Admin Login Required to Push Live
+                IT Login Required to Push Live
               </span>
             )}
           </div>

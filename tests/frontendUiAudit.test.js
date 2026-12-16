@@ -285,6 +285,7 @@ test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety aut
   const serverSrc = readSrc('server/server.js');
   assert.match(serverSrc, /export const executeAndPersistCwmsPush/);
   assert.match(serverSrc, /batchId:\s*'SAFETY_AUTO'/);
+  assert.match(serverSrc, /app\.post\('\/api\/workers\/:id\/push-cwms',\s*authenticateToken,\s*requireRole\(\['IT'\]\)/);
   const safetyRouteIdx = serverSrc.indexOf("app.patch('/api/workers/:id/safety'");
   const safetyResIdx = serverSrc.indexOf('queued: true', safetyRouteIdx);
   const safetyBgIdx = serverSrc.indexOf("batchId: 'SAFETY_AUTO'", safetyRouteIdx);
@@ -292,4 +293,10 @@ test('CWMS Stage is consolidated into HR (Dept + Skilled Category) -> Safety aut
     safetyRouteIdx > 0 && safetyResIdx > safetyRouteIdx && safetyBgIdx > safetyResIdx,
     'PATCH /api/workers/:id/safety must respond immediately and execute CWMS API push in background'
   );
+
+  const workerTableSrc = readSrc('src/components/dashboard/WorkerTable.jsx');
+  assert.match(workerTableSrc, /currentRole === ROLES\.IT && \(\s*<button\s+id=\{`btn-push-cwms-row-/);
+  const pushCenterSrc = readSrc('src/components/stages/CwmsPushCenter.jsx');
+  assert.match(pushCenterSrc, /const isITRole = currentRole === ROLES\.IT;/);
+  assert.match(step4ItSrc, /const isITRole = currentRole === ROLES\.IT;/);
 });

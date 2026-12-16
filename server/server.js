@@ -3497,8 +3497,8 @@ app.get('/api/cwms/logs', authenticateToken, requireRole(['IT', 'ADMIN']), async
   }
 });
 
-// POST Push / Re-Push Worker Employee Master to CWMS (Allowed for IT & ADMIN logins)
-app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT', 'ADMIN']), cwmsPushLimiter, async (req, res) => {
+// POST Push / Re-Push Worker Employee Master to CWMS (Strictly Restricted to IT Login)
+app.post('/api/workers/:id/push-cwms', authenticateToken, requireRole(['IT']), cwmsPushLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const batchId = String(req.body?.batchId || 'SINGLE').trim().slice(0, 80) || 'SINGLE';

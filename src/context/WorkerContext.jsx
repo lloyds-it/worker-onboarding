@@ -1374,14 +1374,14 @@ export const WorkerProvider = ({ children }) => {
     return { ok: true };
   };
 
-  // Step 4 (IT / Admin): Push Employee Master to CWMS AtTrackPlusAPI
+  // Step 4 (IT Only): Push Employee Master to CWMS AtTrackPlusAPI
   const pushWorkerToCwms = async (workerId, options = {}) => {
     const { batchId = 'SINGLE', silentToast = false, skipBackgroundSync = false } = options || {};
-    if (currentRole !== ROLES.IT && currentRole !== ROLES.ADMIN) {
+    if (currentRole !== ROLES.IT) {
       if (!silentToast) {
-        showToast('Access Restricted: Only IT or System Admin login is authorized to push Employee Master to CWMS.', 'danger');
+        showToast('Access Restricted: Only IT login is authorized to push Employee Master to CWMS.', 'danger');
       }
-      return { ok: false, error: 'Unauthorized: IT or Admin login required.' };
+      return { ok: false, error: 'Unauthorized: IT login required.' };
     }
 
     try {

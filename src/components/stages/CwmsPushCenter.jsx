@@ -63,7 +63,7 @@ export const CwmsPushCenter = () => {
     showToast
   } = useWorkers();
 
-  const isITRole = currentRole === ROLES.IT || currentRole === ROLES.ADMIN;
+  const isITRole = currentRole === ROLES.IT;
 
   const [activeTab, setActiveTab] = useState('QUEUE'); // 'QUEUE' | 'LOGS'
   const [searchQuery, setSearchQuery] = useState('');
@@ -470,7 +470,7 @@ export const CwmsPushCenter = () => {
             fontWeight: 600
           }}
         >
-          Read-Only View: Live CWMS API pushes require an IT Operations or System Admin login. You can still inspect saved CWMS API push logs below.
+          Read-Only View: Live CWMS API pushes require an IT Operations login. You can still inspect saved CWMS API push logs below.
         </div>
       )}
 
@@ -644,17 +644,21 @@ export const CwmsPushCenter = () => {
                     <Square size={14} aria-hidden="true" />
                     <span>Stop After Current Employee</span>
                   </button>
-                ) : (
+                ) : isITRole ? (
                   <button
                     id="btn-cwms-start-batch"
                     type="button"
                     className="btn btn-primary"
-                    disabled={!isITRole || selectedIds.length === 0 || Boolean(singlePushWorkerId)}
+                    disabled={selectedIds.length === 0 || Boolean(singlePushWorkerId)}
                     onClick={handleRunSequentialBatch}
                   >
                     <UploadCloud size={15} aria-hidden="true" />
                     <span>Push Selected One by One ({selectedIds.length})</span>
                   </button>
+                ) : (
+                  <span className="badge badge-info" style={{ fontSize: '0.75rem' }}>
+                    IT Login Required for Live CWMS Push
+                  </span>
                 )}
               </div>
             </div>
@@ -897,16 +901,18 @@ export const CwmsPushCenter = () => {
                         </td>
                         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
-                            <button
-                              type="button"
-                              className={`btn ${syncState === 'SYNCED' ? 'btn-secondary' : 'btn-primary'}`}
-                              style={{ padding: '0.32rem 0.65rem', fontSize: '0.74rem' }}
-                              disabled={!isITRole || isBatchRunning || Boolean(singlePushWorkerId)}
-                              onClick={() => handleSinglePush(w)}
-                            >
-                              {isCurrentlyPushing ? <RefreshCw size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={12} />}
-                              <span>{(syncState === 'SYNCED' || syncState === 'FAILED') ? 'Re-Push' : 'Push'}</span>
-                            </button>
+                            {isITRole && (
+                              <button
+                                type="button"
+                                className={`btn ${syncState === 'SYNCED' ? 'btn-secondary' : 'btn-primary'}`}
+                                style={{ padding: '0.32rem 0.65rem', fontSize: '0.74rem' }}
+                                disabled={isBatchRunning || Boolean(singlePushWorkerId)}
+                                onClick={() => handleSinglePush(w)}
+                              >
+                                {isCurrentlyPushing ? <RefreshCw size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <UploadCloud size={12} />}
+                                <span>{(syncState === 'SYNCED' || syncState === 'FAILED') ? 'Re-Push' : 'Push'}</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-secondary"
